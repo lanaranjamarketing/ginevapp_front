@@ -1,0 +1,825 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class ApiService {
+  static const String baseUrl = 'https://api.ginevapp.com/api';
+
+  static Future obtenerSesion() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token');
+      final usuarioStr = prefs.getString('usuario');
+      if (token != null && token.isNotEmpty && usuarioStr != null && usuarioStr.isNotEmpty) {
+        return jsonDecode(usuarioStr);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future obtenerUsuarioGuardado() => obtenerSesion();
+
+  static Future enviarOtp(String identificador) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/enviar-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'identificador': identificador.trim()}),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future verificarOtp(String whatsapp, String codigo) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/verificar-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'whatsapp': whatsapp.trim(),
+          'codigo': codigo.trim(),
+        }),
+      );
+
+      final data = jsonDecode(response.body);
+      if (data['status'] == 'success') {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('token', data['token'] ?? '');
+        await prefs.setString('usuario', jsonEncode(data['usuario']));
+      }
+      return data;
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future registroEnviarOtp(String cedula, String whatsapp) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/registro-enviar-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'cedula': cedula.trim(),
+          'whatsapp': whatsapp.trim(),
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future registroCompletar(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/registro-completar'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+
+      final data = jsonDecode(response.body);
+      if (data['status'] == 'success') {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('token', data['token'] ?? '');
+        await prefs.setString('usuario', jsonEncode(data['usuario']));
+      }
+      return data;
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerCatalogos() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/catalogos'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  // --- MÓDULO BIOLINK PÚBLICO Y AGENDA EXTERNA ---
+  static Future obtenerBiolinkMedico(String slugOId) async {
+    try {
+      final uri = Uri.parse('$baseUrl/publico/biolink').replace(queryParameters: {
+        'slug': slugOId.trim(),
+      });
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future verificarPacienteWhatsappBiolink({
+    required int medicoId,
+    required String whatsappNormalizado,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/publico/biolink/verificar-whatsapp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'medico_id': medicoId,
+          'whatsapp': whatsappNormalizado,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future agendarCitaBiolink(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/publico/biolink/agendar'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future solicitarPresupuestoBiolink(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/publico/biolink/presupuesto'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  // --- MÓDULO PERFIL / AJUSTES DEL PACIENTE ---
+  static Future obtenerPerfilPaciente(int pacienteId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/paciente/perfil?paciente_id=$pacienteId'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarPerfilPaciente(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/paciente/perfil'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future subirAvatarPaciente(int pacienteId, List bytes, String filename) async {
+    try {
+      final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/paciente/avatar'));
+      request.fields['paciente_id'] = pacienteId.toString();
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'avatar',
+          bytes.cast(),
+          filename: filename,
+        ),
+      );
+      final streamed = await request.send();
+      final response = await http.Response.fromStream(streamed);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al subir imagen: $e'};
+    }
+  }
+
+  // --- MÓDULO MARKETPLACE, CITAS, SERVICIOS E HISTORIAS DEL PACIENTE ---
+  static Future obtenerMarketplaceMedicos() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/marketplace/medicos'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al cargar catálogo médico: $e'};
+    }
+  }
+
+  static Future obtenerMedicosDisponibles() async {
+    try {
+      final res = await obtenerMarketplaceMedicos();
+      if (res is Map && (res['status'] == 'success' || res['ok'] == true)) {
+        return res;
+      }
+    } catch (_) {}
+
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/calendarios'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al cargar médicos disponibles: $e'};
+    }
+  }
+
+  static Future obtenerCitasPaciente(int pacienteId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/citas?paciente_id=$pacienteId&user_id=$pacienteId'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al obtener citas: $e'};
+    }
+  }
+
+  static Future agendarCitaPaciente(Map payload) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/citas'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al agendar cita: $e'};
+    }
+  }
+
+  static Future modificarCitaPaciente(Map payload) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/citas'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al modificar cita: $e'};
+    }
+  }
+
+  static Future cancelarCitaPaciente(int citaId, int pacienteId) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/citas'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'id': citaId,
+          'cita_id': citaId,
+          'paciente_id': pacienteId,
+          'estado_cita': 'cancelada',
+          'estado': 'cancelada',
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al cancelar cita: $e'};
+    }
+  }
+
+  static Future obtenerHistoriasPaciente(int pacienteId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/historias?paciente_id=$pacienteId&user_id=$pacienteId'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al cargar resumen clínico: $e'};
+    }
+  }
+
+  static Future obtenerDisponibilidadFecha(int medicoId, String fecha) async {
+    try {
+      final uri = Uri.parse('$baseUrl/calendarios/disponibilidad').replace(queryParameters: {
+        'medico_id': medicoId.toString(),
+        'fecha': fecha,
+      });
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al consultar disponibilidad: $e'};
+    }
+  }
+
+  // --- MÓDULO AJUSTES DEL MÉDICO ---
+  static Future obtenerAjustesMedico(int medicoId) async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/medico/ajustes?medico_id=$medicoId'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarPerfilMedico(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/medico/perfil'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future subirAvatarMedico(int medicoId, Uint8List bytes, String filename) async {
+    try {
+      final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/medico/avatar'));
+      request.fields['medico_id'] = medicoId.toString();
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'avatar',
+          bytes,
+          filename: filename,
+        ),
+      );
+      final streamed = await request.send();
+      final response = await http.Response.fromStream(streamed);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al subir imagen: $e'};
+    }
+  }
+
+  static Future guardarCalendarioMedico(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/medico/calendarios'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future eliminarCalendarioMedico(int id, int medicoId) async {
+    try {
+      final response =
+          await http.delete(Uri.parse('$baseUrl/medico/calendarios?id=$id&medico_id=$medicoId'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future crearAsistenteMedico(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/medico/asistentes'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future eliminarAsistenteMedico(int userId, int medicoId) async {
+    try {
+      final response = await http
+          .delete(Uri.parse('$baseUrl/medico/asistentes?user_id=$userId&medico_id=$medicoId'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  // --- MÓDULO SERVICIOS Y COMBOS MÉDICOS ---
+  static Future obtenerServiciosMedico(int medicoId) async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/servicios?medico_id=$medicoId'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarServicioMedico(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/servicios'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future cambiarEstadoServicioMedico(int id, int medicoId, String estado) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/servicios/estado'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'id': id,
+          'medico_id': medicoId,
+          'estado': estado,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future eliminarServicioMedico(int id, int medicoId) async {
+    try {
+      final response =
+          await http.delete(Uri.parse('$baseUrl/servicios?id=$id&medico_id=$medicoId'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  // --- MÓDULO MIS PACIENTES ---
+  static Future obtenerPacientesMedico({
+    required int medicoId,
+    String search = '',
+    String orden = 'apellido_asc',
+    String limit = '25',
+    int page = 1,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/pacientes').replace(queryParameters: {
+        'medico_id': medicoId.toString(),
+        'search': search,
+        'orden': orden,
+        'limit': limit,
+        'page': page.toString(),
+      });
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future crearPacienteMedico(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/pacientes'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  // --- MÓDULO MIS CITAS Y CALENDARIOS ---
+  static Future obtenerCitasMedico({
+    required int medicoId,
+    String fecha = '',
+    String estado = '',
+    String search = '',
+  }) async {
+    try {
+      final query = <String, String>{
+        'medico_id': medicoId.toString(),
+      };
+      if (fecha.trim().isNotEmpty) query['fecha'] = fecha.trim();
+      if (estado.trim().isNotEmpty) query['estado'] = estado.trim();
+      if (search.trim().isNotEmpty) query['search'] = search.trim();
+
+      final uri = Uri.parse('$baseUrl/citas').replace(queryParameters: query);
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerCalendariosMedico(int medicoId) async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/calendarios?medico_id=$medicoId'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerDisponibilidadCalendario({
+    required int medicoId,
+    required String fecha,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/calendarios/disponibilidad').replace(queryParameters: {
+        'medico_id': medicoId.toString(),
+        'fecha': fecha,
+      });
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarBloqueoCalendarioMedico(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/calendarios/bloqueos'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future actualizarDiaCalendarioMedico(Map datos) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/calendarios/dia'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future crearCitaMedico(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/citas'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future actualizarEstadoCitaMedico({
+    required int citaId,
+    required int medicoId,
+    required String estadoCita,
+    String? fechaCita,
+    String? horaCita,
+  }) async {
+    try {
+      final payload = <String, dynamic>{
+        'id': citaId,
+        'cita_id': citaId,
+        'medico_id': medicoId,
+        'estado_cita': estadoCita,
+        'estado': estadoCita,
+      };
+      if (fechaCita != null && fechaCita.isNotEmpty) payload['fecha_cita'] = fechaCita;
+      if (horaCita != null && horaCita.isNotEmpty) payload['hora_cita'] = horaCita;
+
+      final response = await http.put(
+        Uri.parse('$baseUrl/citas'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  // --- MÓDULO SALA DE ESPERA (QR) Y TIEMPO DE ATENCIÓN ---
+  static Future checkInQr(int medicoId, int pacienteId) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/citas/check-in-qr'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'medico_id': medicoId,
+          'paciente_id': pacienteId,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future iniciarAtencionCita({
+    required int citaId,
+    required int medicoId,
+    int pacienteId = 0,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/citas/iniciar-atencion'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'cita_id': citaId,
+          'medico_id': medicoId,
+          'paciente_id': pacienteId,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  // --- MÓDULO ARCHIVO (HISTORIAS MÉDICAS Y EXÁMENES) ---
+  static Future obtenerHistoriasMedico({
+    required int medicoId,
+    int? pacienteId,
+    String search = '',
+  }) async {
+    try {
+      final query = <String, String>{
+        'medico_id': medicoId.toString(),
+      };
+      if (pacienteId != null && pacienteId > 0) {
+        query['paciente_id'] = pacienteId.toString();
+      }
+      if (search.trim().isNotEmpty) {
+        query['search'] = search.trim();
+      }
+
+      final uri = Uri.parse('$baseUrl/historias').replace(queryParameters: query);
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerUltimoAntecedentePaciente(int pacienteId) async {
+    try {
+      final uri = Uri.parse('$baseUrl/historias/ultimo-antecedente').replace(queryParameters: {
+        'paciente_id': pacienteId.toString(),
+      });
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarHistoriaCompletaMedico({
+    required Map datos,
+    List? archivosExamenes,
+  }) async {
+    try {
+      if (archivosExamenes != null && archivosExamenes.isNotEmpty) {
+        final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/historias'));
+        datos.forEach((key, value) {
+          if (value != null) {
+            request.fields[key.toString()] = value is String ? value : jsonEncode(value);
+          }
+        });
+
+        for (final item in archivosExamenes) {
+          if (item is Map) {
+            final int index = int.tryParse((item['index'] ?? '0').toString()) ?? 0;
+            final Uint8List? bytes = item['bytes'] as Uint8List?;
+            final String filename = (item['filename'] ?? 'examen.pdf').toString();
+            if (bytes != null && bytes.isNotEmpty) {
+              request.files.add(
+                http.MultipartFile.fromBytes(
+                  'examenes_archivo_$index',
+                  bytes,
+                  filename: filename,
+                ),
+              );
+            }
+          }
+        }
+
+        final streamed = await request.send();
+        final response = await http.Response.fromStream(streamed);
+        return jsonDecode(response.body);
+      }
+
+      final response = await http.post(
+        Uri.parse('$baseUrl/historias'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  // --- MÓDULO FINANZAS, CUENTAS POR COBRAR Y TASA BCV ---
+  static Future obtenerFinanzasMedico({
+    required int medicoId,
+    int? pacienteId,
+  }) async {
+    try {
+      final query = <String, String>{
+        'medico_id': medicoId.toString(),
+      };
+      if (pacienteId != null && pacienteId > 0) {
+        query['paciente_id'] = pacienteId.toString();
+      }
+      final uri = Uri.parse('$baseUrl/finanzas').replace(queryParameters: query);
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerCuentasPorCobrarMedico({
+    required int medicoId,
+    int? pacienteId,
+  }) async {
+    try {
+      final query = <String, String>{
+        'medico_id': medicoId.toString(),
+      };
+      if (pacienteId != null && pacienteId > 0) {
+        query['paciente_id'] = pacienteId.toString();
+      }
+      final uri =
+          Uri.parse('$baseUrl/finanzas/cuentas-por-cobrar').replace(queryParameters: query);
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future registrarAbonoCuentaPorCobrar(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/finanzas/cuentas-por-cobrar/abono'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future registrarMovimientoFinanciero(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/finanzas'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerTasaBcvActual() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/tasa-bcv'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarTasaBcvManual(double tasaUsd) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/tasa-bcv'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'tasa_usd': tasaUsd}),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future sincronizarTasaBcv() async {
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/tasa-bcv/sincronizar'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future cerrarSesion() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('token');
+    await prefs.remove('usuario');
+  }
+}

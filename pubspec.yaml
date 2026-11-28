@@ -1,0 +1,29 @@
+name: gievapp_front
+description: "Aplicación móvil de gestión médica GinevApp."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.0
+  shared_preferences: ^2.3.2
+  image_picker: ^1.2.4
+  file_picker: ^13.4.1
+  url_launcher: ^6.3.3
+  mobile_scanner: ^7.5.0
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
