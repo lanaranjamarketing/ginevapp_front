@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/api_service.dart';
 import '../core/theme_service.dart';
 import '../auth/login_screen.dart';
+import 'tabs/notificaciones_master_tab.dart';
 
 class MasterDashboardScreen extends StatefulWidget {
   final Map usuario;
@@ -26,17 +27,23 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
   int _totalPacientesGlobalCount = 0;
   int _citasHoyGlobalCount = 0;
   double _ingresosPlataformaMes = 0.0;
-  List _solicitudesMedicos = [];
+  final List _solicitudesMedicos = [];
 
   final List _itemsMenu = [
     {'icono': Icons.dashboard_outlined, 'label': 'Home'},
     {'icono': Icons.medical_services_outlined, 'label': 'Médicos'},
     {'icono': Icons.people_outline, 'label': 'Pacientes'},
-    {'icono': Icons.calendar_month_outlined, 'label': 'Citas Global'},
-    {'icono': Icons.account_balance_wallet_outlined, 'label': 'Finanzas'},
-    {'icono': Icons.category_outlined, 'label': 'Catálogos'},
+    {'icono': Icons.card_membership_outlined, 'label': 'Planes'},
+    {'icono': Icons.mark_email_read_outlined, 'label': 'Notificaciones'},
+    {'icono': Icons.palette_outlined, 'label': 'Apariencia'},
     {'icono': Icons.settings_outlined, 'label': 'Ajustes'},
   ];
+
+  int get _masterId {
+    final uid = int.tryParse((_usuarioActual['user_id'] ?? '0').toString()) ?? 0;
+    if (uid > 0) return uid;
+    return int.tryParse((_usuarioActual['id'] ?? '0').toString()) ?? 0;
+  }
 
   @override
   void initState() {
@@ -94,13 +101,23 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
   }
 
   Future _cargarDatosGlobalesHome() async {
+    if (_masterId <= 0) return;
     setState(() => _cargandoHome = true);
-    // Aquí conectaremos los endpoints globales de Master Admin
-    await Future.delayed(const Duration(milliseconds: 250));
+    final res = await ApiService.obtenerResumenMaster(_masterId);
     if (!mounted) return;
-    setState(() {
-      _cargandoHome = false;
-    });
+    if (res is Map && res['status'] == 'success' && res['kpis'] is Map) {
+      final kpis = res['kpis'] as Map;
+      setState(() {
+        _totalMedicosCount = int.tryParse((kpis['medicos'] ?? '0').toString()) ?? 0;
+        _medicosPendientesCount = int.tryParse((kpis['pendientes_aprobacion'] ?? '0').toString()) ?? 0;
+        _totalPacientesGlobalCount = int.tryParse((kpis['pacientes'] ?? '0').toString()) ?? 0;
+        _citasHoyGlobalCount = int.tryParse((kpis['total_citas'] ?? '0').toString()) ?? 0;
+        _ingresosPlataformaMes = double.tryParse((kpis['ingresos_planes_usd'] ?? '0').toString()) ?? 0.0;
+        _cargandoHome = false;
+      });
+    } else {
+      setState(() => _cargandoHome = false);
+    }
   }
 
   String _capitalizar(String texto) {
@@ -271,14 +288,14 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
                   label: _itemsMenu[1]['label'] as String,
                 ),
                 NavigationDestination(
-                  icon: Icon(_itemsMenu[2]['icono'] as IconData, color: tema.textSecondary),
-                  selectedIcon: Icon(_itemsMenu[2]['icono'] as IconData, color: tema.primary),
-                  label: _itemsMenu[2]['label'] as String,
+                  icon: Icon(_itemsMenu[4]['icono'] as IconData, color: tema.textSecondary),
+                  selectedIcon: Icon(_itemsMenu[4]['icono'] as IconData, color: tema.primary),
+                  label: 'Correo',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.apps_rounded, color: _indiceTab >= 3 ? tema.primary : tema.textSecondary),
+                  icon: Icon(Icons.apps_rounded, color: _indiceTab >= 2 && _indiceTab != 4 ? tema.primary : tema.textSecondary),
                   selectedIcon: Icon(Icons.apps_rounded, color: tema.primary),
-                  label: _indiceTab >= 3 ? (_itemsMenu[_indiceTab]['label'] as String) : 'Más',
+                  label: 'Más',
                 ),
               ],
             ),
@@ -289,6 +306,8 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
     switch (_indiceTab) {
       case 0:
         return _construirVistaHome(tema, esEscritorio);
+      case 4:
+        return NotificacionesMasterTab(usuario: _usuarioActual);
       default:
         final label = _itemsMenu[_indiceTab]['label'] as String;
         final icono = _itemsMenu[_indiceTab]['icono'] as IconData;
@@ -554,13 +573,13 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
         'badge': 'PG',
       },
       {
-        'titulo': 'CITAS HOY',
+        'titulo': 'TOTAL CITAS',
         'valor': '$_citasHoyGlobalCount',
         'sub': 'En toda la red',
-        'badge': 'CH',
+        'badge': 'CT',
       },
       {
-        'titulo': 'INGRESOS MES',
+        'titulo': 'INGRESOS PLANES',
         'valor': '\$${_ingresosPlataformaMes.toStringAsFixed(2)}',
         'sub': 'Consolidado USD',
         'badge': '\$',
@@ -742,10 +761,10 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
 
   Widget _construirTarjetaAccionesRapidas(AppThemeController tema) {
     final List acciones = [
+      {'icono': Icons.mark_email_read_outlined, 'label': 'Correo y Plantillas HTML', 'tab': 4},
       {'icono': Icons.person_add_alt_1_outlined, 'label': 'Gestionar Médicos', 'tab': 1},
-      {'icono': Icons.currency_exchange_outlined, 'label': 'Actualizar Tasa BCV', 'tab': 5},
-      {'icono': Icons.bar_chart_outlined, 'label': 'Finanzas Globales', 'tab': 4},
-      {'icono': Icons.tune_outlined, 'label': 'Ajustes Plataforma', 'tab': 6},
+      {'icono': Icons.card_membership_outlined, 'label': 'Planes y Suscripciones', 'tab': 3},
+      {'icono': Icons.palette_outlined, 'label': 'Paleta de Colores', 'tab': 5},
     ];
 
     return Container(
