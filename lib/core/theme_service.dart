@@ -60,6 +60,15 @@ class AppThemeController extends ChangeNotifier {
     }
   }
 
+  /// Aplica y guarda en caché local una paleta actualizada desde Master Admin
+  Future<void> aplicarTemaEnVivo(Map<String, dynamic> temaMap) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('app_theme_cache', jsonEncode(temaMap));
+    } catch (_) {}
+    _aplicarMapaColores(temaMap);
+  }
+
   void _aplicarMapaColores(Map<String, dynamic> mapa) {
     final nuevoPrimary = _hexToColor(mapa['theme_primary']?.toString() ?? '', primary);
     final nuevoPrimaryDark = _hexToColor(mapa['theme_primary_dark']?.toString() ?? '', primaryDark);

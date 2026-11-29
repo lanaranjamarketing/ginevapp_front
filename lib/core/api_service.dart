@@ -882,6 +882,244 @@ class ApiService {
     }
   }
 
+  // ===========================================================================
+  // --- MÓDULO MASTER ADMIN (gm_masteradmin) ---
+  // ===========================================================================
+  static Future obtenerResumenMaster(int masterId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/master/resumen?master_id=$masterId'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerUsuariosMaster({
+    required int masterId,
+    String rol = '',
+    String q = '',
+    String estatus = '',
+  }) async {
+    try {
+      final query = <String, String>{
+        'master_id': masterId.toString(),
+      };
+      if (rol.isNotEmpty) query['rol'] = rol;
+      if (q.trim().isNotEmpty) query['q'] = q.trim();
+      if (estatus.isNotEmpty) query['estatus'] = estatus;
+
+      final uri = Uri.parse('$baseUrl/master/usuarios').replace(queryParameters: query);
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarUsuarioMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map<String, dynamic>.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/usuarios'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future cambiarEstadoUsuarioMaster({
+    required int masterId,
+    required int id,
+    required String estatus,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/usuarios/estado'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'master_id': masterId,
+          'id': id,
+          'estatus': estatus,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future eliminarUsuarioMaster(int masterId, int id) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/master/usuarios?master_id=$masterId&id=$id'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerConfiguracionMaster(int masterId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/master/configuracion?master_id=$masterId'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarNotificacionesMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map<String, dynamic>.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/notificaciones'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future probarWhatsappMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map<String, dynamic>.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/notificaciones/test-whatsapp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future probarEmailMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map<String, dynamic>.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/notificaciones/test-email'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarTemaMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map<String, dynamic>.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/tema'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerPlanesMaster(int masterId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/master/planes?master_id=$masterId'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarPlanMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map<String, dynamic>.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/planes'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future eliminarPlanMaster(int masterId, int id) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/master/planes?master_id=$masterId&id=$id'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerSuscripcionesMaster(int masterId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/master/suscripciones?master_id=$masterId'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future asignarSuscripcionMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map<String, dynamic>.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/suscripciones'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future cambiarEstadoSuscripcionMaster({
+    required int masterId,
+    required int id,
+    required String estatus,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/suscripciones/estado'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'master_id': masterId,
+          'id': id,
+          'estatus': estatus,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
   static Future cerrarSesion() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('token');
