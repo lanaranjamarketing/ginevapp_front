@@ -147,6 +147,14 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     });
   }
 
+  String _formatearDuracion(int totalSegundos) {
+    final seg = totalSegundos < 0 ? 0 : totalSegundos;
+    final horas = (seg ~/ 3600).toString().padLeft(2, '0');
+    final minutos = ((seg % 3600) ~/ 60).toString().padLeft(2, '0');
+    final segundos = (seg % 60).toString().padLeft(2, '0');
+    return '$horas:$minutos:$segundos';
+  }
+
   Future _cargarDatosOperativosHome() async {
     if (_medicoId <= 0) return;
     setState(() => _cargandoHome = true);
@@ -170,25 +178,38 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     double ingMes = 0.0;
 
     final resFin = results[0];
-    if (resFin is Map && resFin['status'] == 'success' && resFin['data'] is List) {
-      for (final raw in resFin['data']) {
-        if (raw is! Map) continue;
-        final haber = double.tryParse((raw['haber'] ?? '0').toString()) ?? 0.0;
-        if (haber <= 0) continue;
+    if (resFin is Map && resFin['status'] == 'success') {
+      if (resFin['kpis_medico'] is Map) {
+        final kpisSql = resFin['kpis_medico'] as Map;
+        ingHoy = double.tryParse((kpisSql['ingresos_hoy_usd'] ?? '0').toString()) ?? 0.0;
+        pagosHoy = int.tryParse((kpisSql['pagos_hoy_count'] ?? '0').toString()) ?? 0;
+        ingSem = double.tryParse((kpisSql['ingresos_semana_usd'] ?? '0').toString()) ?? 0.0;
+        ingMes = double.tryParse((kpisSql['ingresos_mes_usd'] ?? '0').toString()) ?? 0.0;
+      } else if (resFin['data'] is List) {
+        for (final raw in resFin['data']) {
+          if (raw is! Map) continue;
+          final concepto = (raw['concepto'] ?? '').toString();
+          if (concepto.contains('[EGRESO]')) continue;
 
-        final fechaStr = (raw['fecha'] ?? '').toString().trim();
-        final fechaMov = DateTime.tryParse(fechaStr.length >= 10 ? fechaStr.substring(0, 10) : fechaStr);
-        if (fechaMov == null) continue;
+          final debe = double.tryParse((raw['debe'] ?? '0').toString()) ?? 0.0;
+          final haber = double.tryParse((raw['haber'] ?? '0').toString()) ?? 0.0;
+          final monto = debe > 0 ? debe : haber;
+          if (monto <= 0) continue;
 
-        if (fechaStr.startsWith(hoyStr)) {
-          ingHoy += haber;
-          pagosHoy++;
-        }
-        if (!fechaMov.isBefore(inicioSemana) && !fechaMov.isAfter(finSemana)) {
-          ingSem += haber;
-        }
-        if (fechaMov.year == hoy.year && fechaMov.month == hoy.month) {
-          ingMes += haber;
+          final fechaStr = (raw['fecha'] ?? '').toString().trim();
+          final fechaMov = DateTime.tryParse(fechaStr.length >= 10 ? fechaStr.substring(0, 10) : fechaStr);
+          if (fechaMov == null) continue;
+
+          if (fechaStr.startsWith(hoyStr)) {
+            ingHoy += monto;
+            pagosHoy++;
+          }
+          if (!fechaMov.isBefore(inicioSemana) && !fechaMov.isAfter(finSemana)) {
+            ingSem += monto;
+          }
+          if (fechaMov.year == hoy.year && fechaMov.month == hoy.month) {
+            ingMes += monto;
+          }
         }
       }
     }
@@ -940,7 +961,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
       {
         'titulo': 'INGRESOS HOY',
         'valor': '\$${_ingresosHoy.toStringAsFixed(2)}',
-        'sub': '$_pagosHoyCount pago(s) • ${_citasAtendidasHoy.length}/$totalCitasHoy citas',
+        'sub': '$_pagosHoyCount mov. • ${_citasAtendidasHoy.length}/$totalCitasHoy citas',
         'badge': '\$',
       },
       {
@@ -1122,6 +1143,12 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                     0.0;
                 final montoTexto = '\$${montoVal.toStringAsFixed(2)}';
 
+                final duracionSeg = int.tryParse((c['duracion_segundos'] ?? '0').toString()) ?? 0;
+                final duracionTexto = (c['duracion_formateada'] != null &&
+                        c['duracion_formateada'].toString().trim().isNotEmpty)
+                    ? c['duracion_formateada'].toString().trim()
+                    : _formatearDuracion(duracionSeg);
+
                 Color badgeBg = tema.primary.withValues(alpha: 0.12);
                 Color badgeFg = tema.primary;
                 if (estadoUpper.contains('ESPERA')) {
@@ -1202,6 +1229,30 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                             ),
                           ),
                         ),
+                        if (esAtendida)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: Colors.indigo.shade50,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: Colors.indigo.shade200),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.timer_outlined, size: 12, color: Colors.indigo.shade900),
+                                const SizedBox(width: 4),
+                                Text(
+                                  duracionTexto,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.indigo.shade900,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
