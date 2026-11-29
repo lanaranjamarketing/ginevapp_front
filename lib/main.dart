@@ -4,6 +4,7 @@ import 'core/theme_service.dart';
 import 'core/role_router.dart';
 import 'auth/login_screen.dart';
 import 'publico/medico_biolink_screen.dart';
+import 'publico/registro_medico_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,10 +18,39 @@ class GinevApp extends StatelessWidget {
 
   const GinevApp({super.key, this.usuarioInicial});
 
-  String? _detectarSlugBiolinkInicial() {
-    final uri = Uri.base;
+  bool _esRutaRegistroMedico(Uri uri) {
+    final regParam = (uri.queryParameters['registro'] ?? '').trim().toLowerCase();
+    if (regParam == 'medico' || regParam == 'especialista') {
+      return true;
+    }
 
-    // 1. Query parameters directos: ?dr=slug, ?medico=slug, ?biolink=slug o ?slug=slug
+    if (uri.fragment.isNotEmpty) {
+      final fragUri = Uri.tryParse(
+        uri.fragment.startsWith('/') ? uri.fragment : '/${uri.fragment}',
+      );
+      if (fragUri != null) {
+        final fragReg = (fragUri.queryParameters['registro'] ?? '').trim().toLowerCase();
+        if (fragReg == 'medico' || fragReg == 'especialista') {
+          return true;
+        }
+        final segs = fragUri.pathSegments;
+        if (segs.isNotEmpty &&
+            (segs[0] == 'registro-medico' || segs[0] == 'unete-como-especialista')) {
+          return true;
+        }
+      }
+    }
+
+    final pathSegs = uri.pathSegments;
+    if (pathSegs.isNotEmpty &&
+        (pathSegs[0] == 'registro-medico' || pathSegs[0] == 'unete-como-especialista')) {
+      return true;
+    }
+
+    return false;
+  }
+
+  String? _detectarSlugBiolinkInicial(Uri uri) {
     final querySlug = uri.queryParameters['dr'] ??
         uri.queryParameters['medico'] ??
         uri.queryParameters['biolink'] ??
@@ -29,7 +59,6 @@ class GinevApp extends StatelessWidget {
       return querySlug.trim();
     }
 
-    // 2. Fragmento hash en Flutter Web: #/dr/slug, #/medico/slug o #/biolink/slug
     if (uri.fragment.isNotEmpty) {
       final fragUri = Uri.tryParse(
         uri.fragment.startsWith('/') ? uri.fragment : '/${uri.fragment}',
@@ -50,7 +79,6 @@ class GinevApp extends StatelessWidget {
       }
     }
 
-    // 3. Ruta directa sin hash: /dr/slug, /medico/slug o /biolink/slug
     final pathSegs = uri.pathSegments;
     if (pathSegs.length >= 2 &&
         (pathSegs[0] == 'dr' || pathSegs[0] == 'medico' || pathSegs[0] == 'biolink')) {
@@ -62,13 +90,17 @@ class GinevApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final slugPublico = _detectarSlugBiolinkInicial();
+    final uriActual = Uri.base;
+    final esRegistroMedico = _esRutaRegistroMedico(uriActual);
+    final slugPublico = _detectarSlugBiolinkInicial(uriActual);
 
-    final Widget pantallaInicial = slugPublico != null
-        ? MedicoBiolinkScreen(slugOId: slugPublico)
-        : (usuarioInicial != null
-            ? RoleRouter(usuario: usuarioInicial!)
-            : const LoginScreen());
+    final Widget pantallaInicial = esRegistroMedico
+        ? const RegistroMedicoScreen()
+        : (slugPublico != null
+            ? MedicoBiolinkScreen(slugOId: slugPublico)
+            : (usuarioInicial != null
+                ? RoleRouter(usuario: usuarioInicial!)
+                : const LoginScreen()));
 
     return AnimatedBuilder(
       animation: AppThemeController.instance,
@@ -83,6 +115,11 @@ class GinevApp extends StatelessWidget {
             final nombreRuta = settings.name ?? '';
             final rutaUri = Uri.tryParse(nombreRuta);
             if (rutaUri != null) {
+              if (_esRutaRegistroMedico(rutaUri)) {
+                return MaterialPageRoute(
+                  builder: (_) => const RegistroMedicoScreen(),
+                );
+              }
               final segs = rutaUri.pathSegments;
               if (segs.length >= 2 &&
                   (segs[0] == 'dr' || segs[0] == 'medico' || segs[0] == 'biolink')) {
