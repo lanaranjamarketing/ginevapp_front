@@ -817,6 +817,71 @@ class ApiService {
     }
   }
 
+  // --- MÓDULO REGISTRO PÚBLICO DE MÉDICOS (VALIDACIÓN SACS + SUSCRIPCIÓN) ---
+  static Future validarMedicoSacs({
+    required String pais,
+    required String tipoIdentificacion,
+    required String cedula,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/publico/registro-medico/validar-sacs'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'pais': pais.trim(),
+          'tipo_identificacion': tipoIdentificacion.trim(),
+          'cedula': cedula.trim(),
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future enviarOtpRegistroMedico({
+    required String codigoPais,
+    required String whatsapp,
+    required String email,
+    required String cedula,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/publico/registro-medico/enviar-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'codigo_pais': codigoPais.trim(),
+          'whatsapp': whatsapp.trim(),
+          'email': email.trim(),
+          'cedula': cedula.trim(),
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future completarRegistroMedico(Map datos) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/publico/registro-medico/completar'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
+
+      final data = jsonDecode(response.body);
+      if (data['status'] == 'success') {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('token', data['token'] ?? '');
+        await prefs.setString('usuario', jsonEncode(data['usuario']));
+      }
+      return data;
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
   static Future cerrarSesion() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('token');
