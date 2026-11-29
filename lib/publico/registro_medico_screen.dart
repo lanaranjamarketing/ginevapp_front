@@ -1,6 +1,109 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../core/api_service.dart';
 import '../core/role_router.dart';
+
+const List _kPrefijosMundiales = [
+  {'id': 'VE', 'bandera': '🇻🇪', 'prefijo': '58'},
+  {'id': 'US', 'bandera': '🇺🇸', 'prefijo': '1'},
+  {'id': 'CO', 'bandera': '🇨🇴', 'prefijo': '57'},
+  {'id': 'ES', 'bandera': '🇪🇸', 'prefijo': '34'},
+  {'id': 'CL', 'bandera': '🇨🇱', 'prefijo': '56'},
+  {'id': 'AR', 'bandera': '🇦🇷', 'prefijo': '54'},
+  {'id': 'PE', 'bandera': '🇵🇪', 'prefijo': '51'},
+  {'id': 'EC', 'bandera': '🇪🇨', 'prefijo': '593'},
+  {'id': 'MX', 'bandera': '🇲🇽', 'prefijo': '52'},
+  {'id': 'PA', 'bandera': '🇵🇦', 'prefijo': '507'},
+  {'id': 'BR', 'bandera': '🇧🇷', 'prefijo': '55'},
+  {'id': 'UY', 'bandera': '🇺🇾', 'prefijo': '598'},
+  {'id': 'PY', 'bandera': '🇵🇾', 'prefijo': '595'},
+  {'id': 'BO', 'bandera': '🇧🇴', 'prefijo': '591'},
+  {'id': 'CR', 'bandera': '🇨🇷', 'prefijo': '506'},
+  {'id': 'DO', 'bandera': '🇩🇴', 'prefijo': '1809'},
+  {'id': 'PR', 'bandera': '🇵🇷', 'prefijo': '1787'},
+  {'id': 'GT', 'bandera': '🇬🇹', 'prefijo': '502'},
+  {'id': 'HN', 'bandera': '🇭🇳', 'prefijo': '504'},
+  {'id': 'SV', 'bandera': '🇸🇻', 'prefijo': '503'},
+  {'id': 'NI', 'bandera': '🇳🇮', 'prefijo': '505'},
+  {'id': 'CU', 'bandera': '🇨🇺', 'prefijo': '53'},
+  {'id': 'CA', 'bandera': '🇨🇦', 'prefijo': '1'},
+  {'id': 'PT', 'bandera': '🇵🇹', 'prefijo': '351'},
+  {'id': 'IT', 'bandera': '🇮🇹', 'prefijo': '39'},
+  {'id': 'FR', 'bandera': '🇫🇷', 'prefijo': '33'},
+  {'id': 'DE', 'bandera': '🇩🇪', 'prefijo': '49'},
+  {'id': 'GB', 'bandera': '🇬🇧', 'prefijo': '44'},
+  {'id': 'CH', 'bandera': '🇨🇭', 'prefijo': '41'},
+  {'id': 'NL', 'bandera': '🇳🇱', 'prefijo': '31'},
+  {'id': 'BE', 'bandera': '🇧🇪', 'prefijo': '32'},
+  {'id': 'AT', 'bandera': '🇦🇹', 'prefijo': '43'},
+  {'id': 'SE', 'bandera': '🇸🇪', 'prefijo': '46'},
+  {'id': 'NO', 'bandera': '🇳🇴', 'prefijo': '47'},
+  {'id': 'DK', 'bandera': '🇩🇰', 'prefijo': '45'},
+  {'id': 'FI', 'bandera': '🇫🇮', 'prefijo': '358'},
+  {'id': 'IE', 'bandera': '🇮🇪', 'prefijo': '353'},
+  {'id': 'PL', 'bandera': '🇵🇱', 'prefijo': '48'},
+  {'id': 'GR', 'bandera': '🇬🇷', 'prefijo': '30'},
+  {'id': 'TR', 'bandera': '🇹🇷', 'prefijo': '90'},
+  {'id': 'RU', 'bandera': '🇷🇺', 'prefijo': '7'},
+  {'id': 'UA', 'bandera': '🇺🇦', 'prefijo': '380'},
+  {'id': 'RO', 'bandera': '🇷🇴', 'prefijo': '40'},
+  {'id': 'CZ', 'bandera': '🇨🇿', 'prefijo': '420'},
+  {'id': 'HU', 'bandera': '🇭🇺', 'prefijo': '36'},
+  {'id': 'HR', 'bandera': '🇭🇷', 'prefijo': '385'},
+  {'id': 'BG', 'bandera': '🇧🇬', 'prefijo': '359'},
+  {'id': 'RS', 'bandera': '🇷🇸', 'prefijo': '381'},
+  {'id': 'AU', 'bandera': '🇦🇺', 'prefijo': '61'},
+  {'id': 'NZ', 'bandera': '🇳🇿', 'prefijo': '64'},
+  {'id': 'JP', 'bandera': '🇯🇵', 'prefijo': '81'},
+  {'id': 'KR', 'bandera': '🇰🇷', 'prefijo': '82'},
+  {'id': 'CN', 'bandera': '🇨🇳', 'prefijo': '86'},
+  {'id': 'HK', 'bandera': '🇭🇰', 'prefijo': '852'},
+  {'id': 'TW', 'bandera': '🇹🇼', 'prefijo': '886'},
+  {'id': 'IN', 'bandera': '🇮🇳', 'prefijo': '91'},
+  {'id': 'PK', 'bandera': '🇵🇰', 'prefijo': '92'},
+  {'id': 'BD', 'bandera': '🇧🇩', 'prefijo': '880'},
+  {'id': 'ID', 'bandera': '🇮🇩', 'prefijo': '62'},
+  {'id': 'MY', 'bandera': '🇲🇾', 'prefijo': '60'},
+  {'id': 'SG', 'bandera': '🇸🇬', 'prefijo': '65'},
+  {'id': 'TH', 'bandera': '🇹🇭', 'prefijo': '66'},
+  {'id': 'VN', 'bandera': '🇻🇳', 'prefijo': '84'},
+  {'id': 'PH', 'bandera': '🇵🇭', 'prefijo': '63'},
+  {'id': 'AE', 'bandera': '🇦🇪', 'prefijo': '971'},
+  {'id': 'SA', 'bandera': '🇸🇦', 'prefijo': '966'},
+  {'id': 'QA', 'bandera': '🇶🇦', 'prefijo': '974'},
+  {'id': 'KW', 'bandera': '🇰🇼', 'prefijo': '965'},
+  {'id': 'BH', 'bandera': '🇧🇭', 'prefijo': '973'},
+  {'id': 'OM', 'bandera': '🇴🇲', 'prefijo': '968'},
+  {'id': 'IL', 'bandera': '🇮🇱', 'prefijo': '972'},
+  {'id': 'JO', 'bandera': '🇯🇴', 'prefijo': '962'},
+  {'id': 'LB', 'bandera': '🇱🇧', 'prefijo': '961'},
+  {'id': 'EG', 'bandera': '🇪🇬', 'prefijo': '20'},
+  {'id': 'MA', 'bandera': '🇲🇦', 'prefijo': '212'},
+  {'id': 'DZ', 'bandera': '🇩🇿', 'prefijo': '213'},
+  {'id': 'TN', 'bandera': '🇹🇳', 'prefijo': '216'},
+  {'id': 'NG', 'bandera': '🇳🇬', 'prefijo': '234'},
+  {'id': 'GH', 'bandera': '🇬🇭', 'prefijo': '233'},
+  {'id': 'KE', 'bandera': '🇰🇪', 'prefijo': '254'},
+  {'id': 'ZA', 'bandera': '🇿🇦', 'prefijo': '27'},
+  {'id': 'ET', 'bandera': '🇪🇹', 'prefijo': '251'},
+  {'id': 'TZ', 'bandera': '🇹🇿', 'prefijo': '255'},
+  {'id': 'UG', 'bandera': '🇺🇬', 'prefijo': '256'},
+  {'id': 'SN', 'bandera': '🇸🇳', 'prefijo': '221'},
+  {'id': 'CI', 'bandera': '🇨🇮', 'prefijo': '225'},
+  {'id': 'CM', 'bandera': '🇨🇲', 'prefijo': '237'},
+  {'id': 'AO', 'bandera': '🇦🇴', 'prefijo': '244'},
+  {'id': 'MZ', 'bandera': '🇲🇿', 'prefijo': '258'},
+  {'id': 'TT', 'bandera': '🇹🇹', 'prefijo': '1868'},
+  {'id': 'JM', 'bandera': '🇯🇲', 'prefijo': '1876'},
+  {'id': 'BB', 'bandera': '🇧🇧', 'prefijo': '1246'},
+  {'id': 'BS', 'bandera': '🇧🇸', 'prefijo': '1242'},
+  {'id': 'AW', 'bandera': '🇦🇼', 'prefijo': '297'},
+  {'id': 'CW', 'bandera': '🇨🇼', 'prefijo': '599'},
+  {'id': 'BZ', 'bandera': '🇧🇿', 'prefijo': '501'},
+  {'id': 'GY', 'bandera': '🇬🇾', 'prefijo': '592'},
+  {'id': 'SR', 'bandera': '🇸🇷', 'prefijo': '597'},
+  {'id': 'HT', 'bandera': '🇭🇹', 'prefijo': '509'},
+];
 
 class RegistroMedicoScreen extends StatefulWidget {
   const RegistroMedicoScreen({super.key});
@@ -18,7 +121,8 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
   String _paisSeleccionado = 'Venezuela';
   String _tipoIdentificacion = 'V';
   String _sexoSeleccionado = 'Femenino';
-  String _codigoPaisWa = '58';
+  String _paisWaId = 'VE';
+  String _rifTipo = 'V';
   String? _especialidadSeleccionada;
   String? _universidadSeleccionada;
 
@@ -31,7 +135,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
   final _ocupacionCtrl = TextEditingController();
   final _mppsCtrl = TextEditingController();
   final _cmmCtrl = TextEditingController();
-  final _rifCtrl = TextEditingController();
+  final _rifNumeroCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _whatsappCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
@@ -102,45 +206,6 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     'Otra Universidad (Extranjera / Reválida)',
   ];
 
-  final List _codigosWaCompletos = [
-    {'pais': 'Venezuela (+58)', 'cod': '58'},
-    {'pais': 'Estados Unidos / Canadá (+1)', 'cod': '1'},
-    {'pais': 'Colombia (+57)', 'cod': '57'},
-    {'pais': 'España (+34)', 'cod': '34'},
-    {'pais': 'Chile (+56)', 'cod': '56'},
-    {'pais': 'Argentina (+54)', 'cod': '54'},
-    {'pais': 'Perú (+51)', 'cod': '51'},
-    {'pais': 'Ecuador (+593)', 'cod': '593'},
-    {'pais': 'México (+52)', 'cod': '52'},
-    {'pais': 'Panamá (+507)', 'cod': '507'},
-    {'pais': 'Brasil (+55)', 'cod': '55'},
-    {'pais': 'Uruguay (+598)', 'cod': '598'},
-    {'pais': 'Paraguay (+595)', 'cod': '595'},
-    {'pais': 'Bolivia (+591)', 'cod': '591'},
-    {'pais': 'Costa Rica (+506)', 'cod': '506'},
-    {'pais': 'Rep. Dominicana (+1809)', 'cod': '1809'},
-    {'pais': 'Guatemala (+502)', 'cod': '502'},
-    {'pais': 'Honduras (+504)', 'cod': '504'},
-    {'pais': 'El Salvador (+503)', 'cod': '503'},
-    {'pais': 'Nicaragua (+505)', 'cod': '505'},
-    {'pais': 'Cuba (+53)', 'cod': '53'},
-    {'pais': 'Portugal (+351)', 'cod': '351'},
-    {'pais': 'Italia (+39)', 'cod': '39'},
-    {'pais': 'Francia (+33)', 'cod': '33'},
-    {'pais': 'Alemania (+49)', 'cod': '49'},
-    {'pais': 'Reino Unido (+44)', 'cod': '44'},
-    {'pais': 'Suiza (+41)', 'cod': '41'},
-    {'pais': 'Países Bajos (+31)', 'cod': '31'},
-    {'pais': 'Bélgica (+32)', 'cod': '32'},
-    {'pais': 'Australia (+61)', 'cod': '61'},
-    {'pais': 'Japón (+81)', 'cod': '81'},
-    {'pais': 'China (+86)', 'cod': '86'},
-    {'pais': 'India (+91)', 'cod': '91'},
-    {'pais': 'Emiratos Árabes (+971)', 'cod': '971'},
-    {'pais': 'Israel (+972)', 'cod': '972'},
-    {'pais': 'Sudáfrica (+27)', 'cod': '27'},
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -184,7 +249,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     _ocupacionCtrl.dispose();
     _mppsCtrl.dispose();
     _cmmCtrl.dispose();
-    _rifCtrl.dispose();
+    _rifNumeroCtrl.dispose();
     _emailCtrl.dispose();
     _whatsappCtrl.dispose();
     _otpCtrl.dispose();
@@ -201,6 +266,15 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     );
   }
 
+  String _obtenerPrefijoWaActual() {
+    for (final item in _kPrefijosMundiales) {
+      if (item is Map && item['id'] == _paisWaId) {
+        return (item['prefijo'] ?? '58').toString();
+      }
+    }
+    return '58';
+  }
+
   String _normalizarWhatsappPreview(String codigoPais, String rawTel) {
     final cod = codigoPais.replaceAll(RegExp(r'\D+'), '');
     var num = rawTel.replaceAll(RegExp(r'\D+'), '');
@@ -209,6 +283,28 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     }
     num = num.replaceFirst(RegExp(r'^0+'), '');
     return '$cod$num';
+  }
+
+  List _separarPrimeroYSegundo(String texto) {
+    final limpio = texto.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (limpio.isEmpty) return ['', ''];
+    final tokens = limpio.split(' ');
+    if (tokens.length == 1) return [tokens[0], ''];
+
+    const particulas = {'DE', 'DEL', 'LA', 'LAS', 'LOS', 'SAN', 'SANTA', 'MC', 'MAC', 'VAN', 'VON'};
+    final primerGrupo = [tokens[0]];
+    int idx = 1;
+
+    if (particulas.contains(tokens[0].toUpperCase())) {
+      while (idx < tokens.length) {
+        primerGrupo.add(tokens[idx]);
+        final esPart = particulas.contains(tokens[idx].toUpperCase());
+        idx++;
+        if (!esPart) break;
+      }
+    }
+
+    return [primerGrupo.join(' '), tokens.sublist(idx).join(' ')];
   }
 
   Future<void> _validarIdentidadSacs() async {
@@ -230,12 +326,28 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     final status = (res['status'] ?? '').toString();
     if (status == 'success') {
       final data = res['data'] is Map ? res['data'] as Map : {};
+      var nom1 = (data['nombre'] ?? '').toString().trim();
+      var nom2 = (data['segundo_nombre'] ?? '').toString().trim();
+      var ape1 = (data['apellido'] ?? '').toString().trim();
+      var ape2 = (data['segundo_apellido'] ?? '').toString().trim();
+
+      if (nom2.isEmpty && nom1.contains(' ')) {
+        final sep = _separarPrimeroYSegundo(nom1);
+        nom1 = sep[0].toString();
+        nom2 = sep[1].toString();
+      }
+      if (ape2.isEmpty && ape1.contains(' ')) {
+        final sep = _separarPrimeroYSegundo(ape1);
+        ape1 = sep[0].toString();
+        ape2 = sep[1].toString();
+      }
+
       setState(() {
         _sacsVerificado = res['sacs_verificado'] == true;
-        _nombreCtrl.text = (data['nombre'] ?? '').toString();
-        _segundoNombreCtrl.text = (data['segundo_nombre'] ?? '').toString();
-        _apellidoCtrl.text = (data['apellido'] ?? '').toString();
-        _segundoApellidoCtrl.text = (data['segundo_apellido'] ?? '').toString();
+        _nombreCtrl.text = nom1;
+        _segundoNombreCtrl.text = nom2;
+        _apellidoCtrl.text = ape1;
+        _segundoApellidoCtrl.text = ape2;
         _ocupacionCtrl.text = (data['ocupacion'] ?? '').toString();
         _mppsCtrl.text = (data['mpps'] ?? '').toString();
         _pasoActual = 1;
@@ -258,7 +370,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     }
     setState(() => _cargando = true);
     final res = await ApiService.enviarOtpRegistroMedico(
-      codigoPais: _codigoPaisWa,
+      codigoPais: _obtenerPrefijoWaActual(),
       whatsapp: _whatsappCtrl.text.trim(),
       email: _emailCtrl.text.trim(),
       cedula: _cedulaCtrl.text.trim(),
@@ -295,6 +407,9 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
 
   Future<void> _finalizarYActivarTrial() async {
     setState(() => _cargando = true);
+    final rifNum = _rifNumeroCtrl.text.trim().replaceAll(RegExp(r'\D+'), '');
+    final rifCompleto = rifNum.isNotEmpty ? '$_rifTipo-$rifNum' : '';
+
     final res = await ApiService.completarRegistroMedico({
       'pais': _paisSeleccionado,
       'tipo_identificacion': _tipoIdentificacion,
@@ -310,9 +425,11 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
       'universidad': _universidadSeleccionada ?? '',
       'mpps': _mppsCtrl.text.trim(),
       'cmm': _cmmCtrl.text.trim(),
-      'rif': _rifCtrl.text.trim(),
+      'rif_tipo': _rifTipo,
+      'rif_numero': rifNum,
+      'rif': rifCompleto,
       'email': _emailCtrl.text.trim(),
-      'codigo_pais': _codigoPaisWa,
+      'codigo_pais': _obtenerPrefijoWaActual(),
       'whatsapp': _whatsappCtrl.text.trim(),
       'codigo_otp': _otpCtrl.text.trim(),
       'sacs_verificado': _sacsVerificado,
@@ -474,7 +591,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
               setState(() {
                 _paisSeleccionado = val;
                 _tipoIdentificacion = val == 'Venezuela' ? 'V' : 'P';
-                _codigoPaisWa = val == 'Venezuela' ? '58' : _codigoPaisWa;
+                _paisWaId = val == 'Venezuela' ? 'VE' : _paisWaId;
               });
             }
           },
@@ -560,8 +677,9 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
             'Urología',
           ];
 
+    final prefijoActual = _obtenerPrefijoWaActual();
     final waPreview = _whatsappCtrl.text.trim().isNotEmpty
-        ? _normalizarWhatsappPreview(_codigoPaisWa, _whatsappCtrl.text.trim())
+        ? _normalizarWhatsappPreview(prefijoActual, _whatsappCtrl.text.trim())
         : '';
 
     return Column(
@@ -744,12 +862,33 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
         const SizedBox(height: 12),
         Row(
           children: [
+            SizedBox(
+              width: 78,
+              child: DropdownButtonFormField<String>(
+                value: _rifTipo,
+                decoration: const InputDecoration(
+                  labelText: 'RIF',
+                  border: OutlineInputBorder(),
+                ),
+                items: ['V', 'E', 'J', 'G']
+                    .map<DropdownMenuItem<String>>(
+                      (t) => DropdownMenuItem<String>(value: t, child: Text(t)),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val != null) setState(() => _rifTipo = val);
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: TextFormField(
-                controller: _rifCtrl,
+                controller: _rifNumeroCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: const InputDecoration(
-                  labelText: 'RIF (Opcional)',
-                  hintText: 'V-12345678-0',
+                  labelText: 'Número RIF (Opcional)',
+                  hintText: '137208310',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -777,24 +916,24 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
         Row(
           children: [
             SizedBox(
-              width: 170,
+              width: 125,
               child: DropdownButtonFormField<String>(
-                value: _codigoPaisWa,
+                value: _paisWaId,
                 isExpanded: true,
                 decoration: const InputDecoration(
-                  labelText: 'País / Prefijo',
+                  labelText: 'Prefijo',
                   border: OutlineInputBorder(),
                 ),
-                items: _codigosWaCompletos
+                items: _kPrefijosMundiales
                     .map<DropdownMenuItem<String>>(
                       (c) => DropdownMenuItem<String>(
-                        value: c['cod'].toString(),
-                        child: Text(c['pais'].toString(), overflow: TextOverflow.ellipsis),
+                        value: c['id'].toString(),
+                        child: Text('${c['bandera']} +${c['prefijo']}'),
                       ),
                     )
                     .toList(),
                 onChanged: (v) {
-                  if (v != null) setState(() => _codigoPaisWa = v);
+                  if (v != null) setState(() => _paisWaId = v);
                 },
               ),
             ),
@@ -803,6 +942,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
               child: TextFormField(
                 controller: _whatsappCtrl,
                 keyboardType: TextInputType.phone,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
                   labelText: 'Número WhatsApp *',
