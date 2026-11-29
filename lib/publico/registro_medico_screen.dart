@@ -10,29 +10,33 @@ class RegistroMedicoScreen extends StatefulWidget {
 }
 
 class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
-  int _pasoActual = 0; // 0: País y SACS | 1: Datos Consultorio y OTP | 2: Plan Básico 30 días gratis
+  int _pasoActual = 0; // 0: Validación SACS | 1: Perfil Médico y OTP | 2: Plan Básico 30 días gratis
   bool _cargando = false;
   bool _sacsVerificado = false;
-  bool _modoContingenciaSacs = false;
   bool _otpEnviado = false;
 
   String _paisSeleccionado = 'Venezuela';
   String _tipoIdentificacion = 'V';
   String _sexoSeleccionado = 'Femenino';
   String _codigoPaisWa = '58';
+  String? _especialidadSeleccionada;
+  String? _universidadSeleccionada;
 
   final _cedulaCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
+  final _segundoNombreCtrl = TextEditingController();
   final _apellidoCtrl = TextEditingController();
+  final _segundoApellidoCtrl = TextEditingController();
   final _fechaNacCtrl = TextEditingController();
-  final _especialidadCtrl = TextEditingController();
-  final _universidadCtrl = TextEditingController();
+  final _ocupacionCtrl = TextEditingController();
   final _mppsCtrl = TextEditingController();
   final _cmmCtrl = TextEditingController();
   final _rifCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _whatsappCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
+
+  List _especialidadesCatalogo = [];
 
   final List _paises = [
     'Venezuela',
@@ -45,30 +49,139 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     'México',
     'Panamá',
     'Estados Unidos',
+    'Brasil',
+    'Uruguay',
+    'Paraguay',
+    'Bolivia',
+    'Costa Rica',
+    'República Dominicana',
+    'Guatemala',
+    'Honduras',
+    'El Salvador',
+    'Nicaragua',
+    'Puerto Rico',
+    'Canadá',
+    'Portugal',
+    'Italia',
+    'Francia',
+    'Alemania',
+    'Reino Unido',
     'Otro',
   ];
 
-  final List _codigosWa = [
-    {'pais': 'VE (+58)', 'cod': '58'},
-    {'pais': 'CO (+57)', 'cod': '57'},
-    {'pais': 'ES (+34)', 'cod': '34'},
-    {'pais': 'CL (+56)', 'cod': '56'},
-    {'pais': 'AR (+54)', 'cod': '54'},
-    {'pais': 'PE (+51)', 'cod': '51'},
-    {'pais': 'EC (+593)', 'cod': '593'},
-    {'pais': 'MX (+52)', 'cod': '52'},
-    {'pais': 'PA (+507)', 'cod': '507'},
-    {'pais': 'US (+1)', 'cod': '1'},
+  final List _universidadesVenezuela = [
+    'Universidad Central de Venezuela (UCV)',
+    'Universidad de Los Andes (ULA)',
+    'Universidad del Zulia (LUZ)',
+    'Universidad de Carabobo (UC)',
+    'Universidad de Oriente (UDO)',
+    'Universidad Centroccidental Lisandro Alvarado (UCLA)',
+    'Universidad Nacional Experimental Francisco de Miranda (UNEFM)',
+    'Universidad Nacional Experimental Rómulo Gallegos (UNERG)',
+    'Universidad Nacional Experimental de los Llanos Centrales Rómulo Gallegos',
+    'Universidad Nacional Experimental de Guayana (UNEG)',
+    'Universidad Nacional Experimental Politécnica de la Fuerza Armada (UNEFA)',
+    'Universidad de las Ciencias de la Salud Hugo Chávez Frías (UCS)',
+    'Escuela Latinoamericana de Medicina Dr. Salvador Allende (ELAM)',
+    'Universidad Católica Andrés Bello (UCAB)',
+    'Universidad Metropolitana (UNIMET)',
+    'Universidad Monteávila (UMA)',
+    'Universidad Santa María (USM)',
+    'Universidad José Antonio Páez (UJAP)',
+    'Universidad Arturo Michelena (UAM)',
+    'Universidad Rafael Urdaneta (URU)',
+    'Universidad Dr. Rafael Belloso Chacín (URBE)',
+    'Universidad Católica del Táchira (UCAT)',
+    'Universidad Nacional Experimental del Táchira (UNET)',
+    'Universidad Yacambú (UNY)',
+    'Universidad Fermín Toro (UFT)',
+    'Universidad Bicentenaria de Aragua (UBA)',
+    'Universidad Gran Mariscal de Ayacucho (UGMA)',
+    'Universidad de Margarita (UNIMAR)',
+    'Universidad Tecnológica del Centro (UNITEC)',
+    'Otra Universidad (Extranjera / Reválida)',
   ];
+
+  final List _codigosWaCompletos = [
+    {'pais': 'Venezuela (+58)', 'cod': '58'},
+    {'pais': 'Estados Unidos / Canadá (+1)', 'cod': '1'},
+    {'pais': 'Colombia (+57)', 'cod': '57'},
+    {'pais': 'España (+34)', 'cod': '34'},
+    {'pais': 'Chile (+56)', 'cod': '56'},
+    {'pais': 'Argentina (+54)', 'cod': '54'},
+    {'pais': 'Perú (+51)', 'cod': '51'},
+    {'pais': 'Ecuador (+593)', 'cod': '593'},
+    {'pais': 'México (+52)', 'cod': '52'},
+    {'pais': 'Panamá (+507)', 'cod': '507'},
+    {'pais': 'Brasil (+55)', 'cod': '55'},
+    {'pais': 'Uruguay (+598)', 'cod': '598'},
+    {'pais': 'Paraguay (+595)', 'cod': '595'},
+    {'pais': 'Bolivia (+591)', 'cod': '591'},
+    {'pais': 'Costa Rica (+506)', 'cod': '506'},
+    {'pais': 'Rep. Dominicana (+1809)', 'cod': '1809'},
+    {'pais': 'Guatemala (+502)', 'cod': '502'},
+    {'pais': 'Honduras (+504)', 'cod': '504'},
+    {'pais': 'El Salvador (+503)', 'cod': '503'},
+    {'pais': 'Nicaragua (+505)', 'cod': '505'},
+    {'pais': 'Cuba (+53)', 'cod': '53'},
+    {'pais': 'Portugal (+351)', 'cod': '351'},
+    {'pais': 'Italia (+39)', 'cod': '39'},
+    {'pais': 'Francia (+33)', 'cod': '33'},
+    {'pais': 'Alemania (+49)', 'cod': '49'},
+    {'pais': 'Reino Unido (+44)', 'cod': '44'},
+    {'pais': 'Suiza (+41)', 'cod': '41'},
+    {'pais': 'Países Bajos (+31)', 'cod': '31'},
+    {'pais': 'Bélgica (+32)', 'cod': '32'},
+    {'pais': 'Australia (+61)', 'cod': '61'},
+    {'pais': 'Japón (+81)', 'cod': '81'},
+    {'pais': 'China (+86)', 'cod': '86'},
+    {'pais': 'India (+91)', 'cod': '91'},
+    {'pais': 'Emiratos Árabes (+971)', 'cod': '971'},
+    {'pais': 'Israel (+972)', 'cod': '972'},
+    {'pais': 'Sudáfrica (+27)', 'cod': '27'},
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarEspecialidadesCatalogo();
+  }
+
+  Future<void> _cargarEspecialidadesCatalogo() async {
+    try {
+      final res = await ApiService.obtenerCatalogos();
+      if (!mounted) return;
+      if (res is Map) {
+        final rawList = res['especialidades'] ??
+            (res['data'] is Map ? res['data']['especialidades'] : null);
+        if (rawList is List) {
+          final nombres = <String>[];
+          for (final item in rawList) {
+            if (item is Map) {
+              final n = (item['nombre'] ?? item['especialidad'] ?? item['titulo'] ?? '').toString().trim();
+              if (n.isNotEmpty && !nombres.contains(n)) nombres.add(n);
+            } else if (item != null) {
+              final n = item.toString().trim();
+              if (n.isNotEmpty && !nombres.contains(n)) nombres.add(n);
+            }
+          }
+          if (nombres.isNotEmpty) {
+            setState(() => _especialidadesCatalogo = nombres);
+          }
+        }
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
     _cedulaCtrl.dispose();
     _nombreCtrl.dispose();
+    _segundoNombreCtrl.dispose();
     _apellidoCtrl.dispose();
+    _segundoApellidoCtrl.dispose();
     _fechaNacCtrl.dispose();
-    _especialidadCtrl.dispose();
-    _universidadCtrl.dispose();
+    _ocupacionCtrl.dispose();
     _mppsCtrl.dispose();
     _cmmCtrl.dispose();
     _rifCtrl.dispose();
@@ -88,6 +201,16 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     );
   }
 
+  String _normalizarWhatsappPreview(String codigoPais, String rawTel) {
+    final cod = codigoPais.replaceAll(RegExp(r'\D+'), '');
+    var num = rawTel.replaceAll(RegExp(r'\D+'), '');
+    if (num.startsWith(cod) && num.length > cod.length + 5) {
+      num = num.substring(cod.length);
+    }
+    num = num.replaceFirst(RegExp(r'^0+'), '');
+    return '$cod$num';
+  }
+
   Future<void> _validarIdentidadSacs() async {
     final cedula = _cedulaCtrl.text.trim();
     if (cedula.isEmpty) {
@@ -105,39 +228,31 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     setState(() => _cargando = false);
 
     final status = (res['status'] ?? '').toString();
-    if (status == 'success' || status == 'warning') {
+    if (status == 'success') {
       final data = res['data'] is Map ? res['data'] as Map : {};
       setState(() {
         _sacsVerificado = res['sacs_verificado'] == true;
-        _modoContingenciaSacs = res['contingencia'] == true;
-        if ((data['nombre'] ?? '').toString().isNotEmpty) {
-          _nombreCtrl.text = data['nombre'].toString();
-        }
-        if ((data['apellido'] ?? '').toString().isNotEmpty) {
-          _apellidoCtrl.text = data['apellido'].toString();
-        }
-        if ((data['profesion'] ?? '').toString().isNotEmpty) {
-          _especialidadCtrl.text = data['profesion'].toString();
-        }
-        if ((data['mpps'] ?? '').toString().isNotEmpty) {
-          _mppsCtrl.text = data['mpps'].toString();
-        }
+        _nombreCtrl.text = (data['nombre'] ?? '').toString();
+        _segundoNombreCtrl.text = (data['segundo_nombre'] ?? '').toString();
+        _apellidoCtrl.text = (data['apellido'] ?? '').toString();
+        _segundoApellidoCtrl.text = (data['segundo_apellido'] ?? '').toString();
+        _ocupacionCtrl.text = (data['ocupacion'] ?? '').toString();
+        _mppsCtrl.text = (data['mpps'] ?? '').toString();
         _pasoActual = 1;
       });
       _mostrarMensaje(
-        (res['mensaje'] ?? 'Identidad verificada correctamente.').toString(),
-        esError: status == 'warning',
+        (res['mensaje'] ?? 'Profesional Verificado y Acreditado').toString(),
       );
     } else {
       _mostrarMensaje(
-        (res['mensaje'] ?? 'No se pudo validar el documento en el SACS.').toString(),
+        (res['mensaje'] ?? 'Tu documento de identidad no pertenece a un médico acreditado en Venezuela.').toString(),
         esError: true,
       );
     }
   }
 
   Future<void> _enviarCodigoOtp() async {
-    if (_whatsappCtrl.text.trim().length < 7) {
+    if (_whatsappCtrl.text.trim().length < 6) {
       _mostrarMensaje('Ingresa un número de WhatsApp válido.', esError: true);
       return;
     }
@@ -162,9 +277,13 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
   void _avanzarAPasoSuscripcion() {
     if (_nombreCtrl.text.trim().isEmpty ||
         _apellidoCtrl.text.trim().isEmpty ||
-        _especialidadCtrl.text.trim().isEmpty ||
+        _ocupacionCtrl.text.trim().isEmpty ||
+        (_especialidadSeleccionada == null || _especialidadSeleccionada!.isEmpty) ||
         _mppsCtrl.text.trim().isEmpty) {
-      _mostrarMensaje('Completa Nombre, Apellido, Especialidad y Matrícula MPPS.', esError: true);
+      _mostrarMensaje(
+        'Completa Nombre, Apellido, Profesión/Ocupación, Especialidad y Matrícula MPPS.',
+        esError: true,
+      );
       return;
     }
     if (!_otpEnviado || _otpCtrl.text.trim().length < 4) {
@@ -181,11 +300,14 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
       'tipo_identificacion': _tipoIdentificacion,
       'cedula': _cedulaCtrl.text.trim(),
       'nombre': _nombreCtrl.text.trim(),
+      'segundo_nombre': _segundoNombreCtrl.text.trim(),
       'apellido': _apellidoCtrl.text.trim(),
+      'segundo_apellido': _segundoApellidoCtrl.text.trim(),
       'sexo': _sexoSeleccionado,
       'fecha_nacimiento': _fechaNacCtrl.text.trim(),
-      'especialidad': _especialidadCtrl.text.trim(),
-      'universidad': _universidadCtrl.text.trim(),
+      'ocupacion': _ocupacionCtrl.text.trim(),
+      'especialidad': _especialidadSeleccionada ?? '',
+      'universidad': _universidadSeleccionada ?? '',
       'mpps': _mppsCtrl.text.trim(),
       'cmm': _cmmCtrl.text.trim(),
       'rif': _rifCtrl.text.trim(),
@@ -239,7 +361,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
+              constraints: const BoxConstraints(maxWidth: 660),
               child: Card(
                 elevation: 3,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -264,7 +386,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Registro de Especialistas',
+                                  'Registro de Médicos',
                                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                                 ),
                                 Text(
@@ -330,11 +452,9 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
-        Text(
-          esVenezuela
-              ? 'Validaremos tu cédula directamente ante el registro oficial del SACS (sistemas.sacs.gob.ve).'
-              : 'Selecciona tu país e ingresa tu documento de identidad profesional.',
-          style: const TextStyle(fontSize: 13, color: Colors.black54),
+        const Text(
+          'Validaremos tu documento de identidad automáticamente para proteger tu cuenta y acreditar tu perfil médico.',
+          style: TextStyle(fontSize: 13, color: Colors.black54),
         ),
         const SizedBox(height: 18),
         DropdownButtonFormField<String>(
@@ -387,7 +507,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
                 keyboardType: esVenezuela ? TextInputType.number : TextInputType.text,
                 decoration: InputDecoration(
                   labelText: esVenezuela ? 'Cédula de Identidad' : 'Documento de Identidad',
-                  hintText: esVenezuela ? 'Ej. 15432198' : 'Número de documento',
+                  hintText: esVenezuela ? 'Ej. 13720831' : 'Número de documento',
                   border: const OutlineInputBorder(),
                   prefixIcon: const Icon(Icons.badge_outlined),
                 ),
@@ -414,7 +534,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
                 : const Icon(Icons.verified_user_outlined),
             label: Text(
               _cargando
-                  ? 'Consultando registro...'
+                  ? 'Validando acreditación...'
                   : (esVenezuela ? 'Validar en SACS y Continuar' : 'Continuar'),
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
@@ -425,6 +545,25 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
   }
 
   Widget _construirPaso2Datos(Color primary) {
+    final listaEspecialidades = _especialidadesCatalogo.isNotEmpty
+        ? _especialidadesCatalogo
+        : [
+            'Ginecología y Obstetricia',
+            'Medicina General',
+            'Medicina Interna',
+            'Pediatría',
+            'Cardiología',
+            'Dermatología',
+            'Endocrinología',
+            'Gastroenterología',
+            'Mastología',
+            'Urología',
+          ];
+
+    final waPreview = _whatsappCtrl.text.trim().isNotEmpty
+        ? _normalizarWhatsappPreview(_codigoPaisWa, _whatsappCtrl.text.trim())
+        : '';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -443,25 +582,11 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
                 const SizedBox(width: 10),
                 const Expanded(
                   child: Text(
-                    'Profesional verificado en el portal oficial del SACS.',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    'Profesional Verificado y Acreditado',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                   ),
                 ),
               ],
-            ),
-          ),
-        if (_modoContingenciaSacs)
-          Container(
-            padding: const EdgeInsets.all(12),
-            margin: const EdgeInsets.only(bottom: 16),
-            decoration: BoxDecoration(
-              color: Colors.amber.shade50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.amber.shade400),
-            ),
-            child: const Text(
-              'El portal del SACS está temporalmente lento. Completa tu matrícula MPPS manualmente.',
-              style: TextStyle(fontSize: 12),
             ),
           ),
         Row(
@@ -470,7 +595,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
               child: TextFormField(
                 controller: _nombreCtrl,
                 decoration: const InputDecoration(
-                  labelText: 'Nombres *',
+                  labelText: 'Primer Nombre *',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -478,9 +603,33 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: TextFormField(
+                controller: _segundoNombreCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Segundo Nombre',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextFormField(
                 controller: _apellidoCtrl,
                 decoration: const InputDecoration(
-                  labelText: 'Apellidos *',
+                  labelText: 'Primer Apellido *',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextFormField(
+                controller: _segundoApellidoCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Segundo Apellido',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -523,12 +672,49 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
         ),
         const SizedBox(height: 12),
         TextFormField(
-          controller: _especialidadCtrl,
+          controller: _ocupacionCtrl,
           decoration: const InputDecoration(
-            labelText: 'Especialidad / Profesión *',
-            hintText: 'Ej. Ginecología y Obstetricia',
+            labelText: 'Profesión/Ocupación *',
+            hintText: 'Ej. Médico(a) Cirujano(a)',
             border: OutlineInputBorder(),
           ),
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          value: _especialidadSeleccionada,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Especialidad *',
+            border: OutlineInputBorder(),
+          ),
+          items: listaEspecialidades
+              .map<DropdownMenuItem<String>>(
+                (e) => DropdownMenuItem<String>(value: e.toString(), child: Text(e.toString())),
+              )
+              .toList(),
+          onChanged: (val) {
+            setState(() => _especialidadSeleccionada = val);
+          },
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          value: _universidadSeleccionada,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Universidad de Egreso',
+            border: OutlineInputBorder(),
+          ),
+          items: _universidadesVenezuela
+              .map<DropdownMenuItem<String>>(
+                (u) => DropdownMenuItem<String>(
+                  value: u.toString(),
+                  child: Text(u.toString(), overflow: TextOverflow.ellipsis),
+                ),
+              )
+              .toList(),
+          onChanged: (val) {
+            setState(() => _universidadSeleccionada = val);
+          },
         ),
         const SizedBox(height: 12),
         Row(
@@ -571,24 +757,16 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: TextFormField(
-                controller: _universidadCtrl,
+                controller: _emailCtrl,
+                keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(
-                  labelText: 'Universidad',
+                  labelText: 'Correo Electrónico',
                   border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.email_outlined),
                 ),
               ),
             ),
           ],
-        ),
-        const SizedBox(height: 12),
-        TextFormField(
-          controller: _emailCtrl,
-          keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(
-            labelText: 'Correo Electrónico',
-            border: OutlineInputBorder(),
-            prefixIcon: Icon(Icons.email_outlined),
-          ),
         ),
         const SizedBox(height: 14),
         const Text(
@@ -599,18 +777,19 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
         Row(
           children: [
             SizedBox(
-              width: 130,
+              width: 170,
               child: DropdownButtonFormField<String>(
                 value: _codigoPaisWa,
+                isExpanded: true,
                 decoration: const InputDecoration(
-                  labelText: 'País',
+                  labelText: 'País / Prefijo',
                   border: OutlineInputBorder(),
                 ),
-                items: _codigosWa
+                items: _codigosWaCompletos
                     .map<DropdownMenuItem<String>>(
                       (c) => DropdownMenuItem<String>(
                         value: c['cod'].toString(),
-                        child: Text(c['pais'].toString()),
+                        child: Text(c['pais'].toString(), overflow: TextOverflow.ellipsis),
                       ),
                     )
                     .toList(),
@@ -624,9 +803,10 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
               child: TextFormField(
                 controller: _whatsappCtrl,
                 keyboardType: TextInputType.phone,
+                onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
                   labelText: 'Número WhatsApp *',
-                  hintText: '4121234567',
+                  hintText: '4126543211',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -645,6 +825,14 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
             ),
           ],
         ),
+        if (waPreview.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Formato normalizado de registro: $waPreview',
+              style: const TextStyle(fontSize: 11, color: Colors.black54),
+            ),
+          ),
         if (_otpEnviado) ...[
           const SizedBox(height: 12),
           TextFormField(
