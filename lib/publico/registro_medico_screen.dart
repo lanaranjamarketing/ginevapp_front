@@ -730,7 +730,7 @@ class _RegistroMedicoScreenState extends State {
             label: Text(
               _cargando
                   ? 'Validando acreditación...'
-                  : (esVenezuela ? 'Validar en SACS y Continuar' : 'Continuar'),
+                  : (esVenezuela ? 'Validar en Registro y Continuar' : 'Continuar'),
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
@@ -1123,9 +1123,20 @@ class _RegistroMedicoScreenState extends State {
           final limPac = int.tryParse((plan['limite_pacientes'] ?? '0').toString()) ?? 0;
           final limCitas = int.tryParse((plan['limite_citas_mes'] ?? '0').toString()) ?? 0;
           final limAsis = int.tryParse((plan['limite_asistentes'] ?? '1').toString()) ?? 1;
-          final caract = (plan['caracteristicas'] is List)
-              ? (plan['caracteristicas'] as List).map((e) => e.toString()).toList()
-              : [];
+          final caract = <String>[];
+          if (plan['caracteristicas'] is List) {
+            for (final item in (plan['caracteristicas'] as List)) {
+              for (final parte in item.toString().split(',')) {
+                final limpio = parte.replaceAll(RegExp(r'^[\[\]\s]+|[\[\]\s]+$'), '').trim();
+                if (limpio.isNotEmpty) caract.add(limpio);
+              }
+            }
+          } else if (plan['caracteristicas'] != null) {
+            for (final parte in plan['caracteristicas'].toString().split(',')) {
+              final limpio = parte.replaceAll(RegExp(r'^[\[\]\s]+|[\[\]\s]+$'), '').trim();
+              if (limpio.isNotEmpty) caract.add(limpio);
+            }
+          }
 
           return GestureDetector(
             onTap: () => setState(() => _planSeleccionadoId = pid),
