@@ -8,6 +8,7 @@ import 'tabs/medicos_master_tab.dart';
 import 'tabs/pacientes_master_tab.dart';
 import 'tabs/apariencia_master_tab.dart';
 import 'tabs/planes_master_tab.dart';
+import 'tabs/ajustes_master_tab.dart';
 
 class MasterDashboardScreen extends StatefulWidget {
   final Map usuario;
@@ -338,6 +339,11 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
       case 5:
         return AparienciaMasterTab(
           key: const ValueKey('tab-apariencia-master'),
+          usuario: _usuarioActual,
+        );
+        case 6:
+        return AjustesMasterTab(
+          key: const ValueKey('tab-ajustes-master'),
           usuario: _usuarioActual,
         );
       default:

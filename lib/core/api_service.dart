@@ -895,6 +895,18 @@ class ApiService {
     }
   }
 
+  // --- CATÁLOGO PÚBLICO DE UBICACIONES PERMITIDAS (PAÍS / ESTADO / CIUDAD) ---
+  static Future obtenerUbicacionesPublicas() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/publico/ubicaciones-permitidas'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
   // ===========================================================================
   // --- MÓDULO MASTER ADMIN (gm_masteradmin) ---
   // ===========================================================================
@@ -1126,6 +1138,88 @@ class ApiService {
           'id': id,
           'estatus': estatus,
         }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future obtenerUbicacionesMaster(int masterId) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/master/ubicaciones?master_id=$masterId'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarUbicacionMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/ubicaciones'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future cambiarEstadoUbicacionMaster(int masterId, int id, bool activo) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/ubicaciones/estado'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'master_id': masterId,
+          'id': id,
+          'activo': activo ? 1 : 0,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future eliminarUbicacionMaster(int masterId, int id) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/master/ubicaciones?master_id=$masterId&id=$id'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future precargarVenezuelaMaster(int masterId) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/ubicaciones/precargar-venezuela'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'master_id': masterId}),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future guardarAjustesOperativosMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/ajustes-operativos'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
       );
       return jsonDecode(response.body);
     } catch (e) {
