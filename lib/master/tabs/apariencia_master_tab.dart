@@ -9,15 +9,15 @@ class AparienciaMasterTab extends StatefulWidget {
   const AparienciaMasterTab({super.key, required this.usuario});
 
   @override
-  State<AparienciaMasterTab> createState() => _AparienciaMasterTabState();
+  State createState() => _AparienciaMasterTabState();
 }
 
-class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
+class _AparienciaMasterTabState extends State {
   bool _cargando = true;
   bool _guardando = false;
 
   // Paleta por defecto institucional (GinevApp)
-  static const Map<String, String> _paletaDefault = {
+  static const Map _paletaDefault = {
     'theme_primary': '#C2186B',
     'theme_primary_dark': '#4A0E2E',
     'theme_secondary': '#E91E63',
@@ -29,7 +29,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
   };
 
   // Presets rápidos de un clic
-  static const List> _presets = [
+  static const List _presets = [
     {
       'nombre': 'Magenta Clínico (Original)',
       'colores': _paletaDefault,
@@ -75,7 +75,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
     },
   ];
 
-  final List> _camposColor = const [
+  final List _camposColor = const [
     {
       'key': 'theme_primary',
       'titulo': 'Color Primario (Acento Principal)',
@@ -118,20 +118,22 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
     },
   ];
 
-  late Map<String, String> _coloresEditando;
-  final Map<String, TextEditingController> _hexControllers = {};
+  final Map _coloresEditando = {};
+  final Map _hexControllers = {};
+
+  Map get _usuarioActual => (widget as AparienciaMasterTab).usuario;
 
   int get _masterId {
-    final uid = int.tryParse((widget.usuario['user_id'] ?? '0').toString()) ?? 0;
+    final uid = int.tryParse((_usuarioActual['user_id'] ?? '0').toString()) ?? 0;
     if (uid > 0) return uid;
-    return int.tryParse((widget.usuario['id'] ?? '0').toString()) ?? 0;
+    return int.tryParse((_usuarioActual['id'] ?? '0').toString()) ?? 0;
   }
 
   @override
   void initState() {
     super.initState();
     final temaActual = AppThemeController.instance;
-    _coloresEditando = {
+    _coloresEditando.addAll({
       'theme_primary': _colorToHex(temaActual.primary),
       'theme_primary_dark': _colorToHex(temaActual.primaryDark),
       'theme_secondary': _colorToHex(temaActual.secondary),
@@ -140,10 +142,10 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
       'theme_text_primary': _colorToHex(temaActual.textPrimary),
       'theme_text_secondary': _colorToHex(temaActual.textSecondary),
       'theme_border_soft': _colorToHex(temaActual.borderSoft),
-    };
+    });
 
     for (final entry in _coloresEditando.entries) {
-      _hexControllers[entry.key] = TextEditingController(text: entry.value);
+      _hexControllers[entry.key] = TextEditingController(text: entry.value.toString());
     }
 
     _cargarConfiguracionActual();
@@ -152,7 +154,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
   @override
   void dispose() {
     for (final c in _hexControllers.values) {
-      c.dispose();
+      (c as TextEditingController).dispose();
     }
     super.dispose();
   }
@@ -182,7 +184,15 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
     return RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(limpio);
   }
 
-  Future<void> _cargarConfiguracionActual() async {
+  Map<String, dynamic> _mapaStringDynamic() {
+    final res = <String, dynamic>{};
+    _coloresEditando.forEach((k, v) {
+      res[k.toString()] = v.toString();
+    });
+    return res;
+  }
+
+  Future _cargarConfiguracionActual() async {
     if (_masterId <= 0) {
       setState(() => _cargando = false);
       return;
@@ -202,7 +212,8 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
           if (_esHexValido(raw)) {
             final normalizado = raw.startsWith('#') ? raw.toUpperCase() : '#${raw.toUpperCase()}';
             _coloresEditando[key] = normalizado;
-            _hexControllers[key]?.text = normalizado;
+            final ctrl = _hexControllers[key] as TextEditingController?;
+            if (ctrl != null) ctrl.text = normalizado;
           }
         }
         _cargando = false;
@@ -220,33 +231,35 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
 
     setState(() {
       _coloresEditando[key] = limpio;
-      if (_hexControllers[key]?.text != limpio) {
-        _hexControllers[key]?.text = limpio;
+      final ctrl = _hexControllers[key] as TextEditingController?;
+      if (ctrl != null && ctrl.text != limpio) {
+        ctrl.text = limpio;
       }
     });
 
     if (aplicarEnVivo) {
-      AppThemeController.instance.aplicarTemaEnVivo(_coloresEditando);
+      AppThemeController.instance.aplicarTemaEnVivo(_mapaStringDynamic());
     }
   }
 
-  void _aplicarPreset(Map<String, String> coloresPreset) {
+  void _aplicarPreset(Map coloresPreset) {
     setState(() {
-      for (final entry in coloresPreset.entries) {
-        _coloresEditando[entry.key] = entry.value.toUpperCase();
-        _hexControllers[entry.key]?.text = entry.value.toUpperCase();
-      }
+      coloresPreset.forEach((k, v) {
+        final hexVal = v.toString().toUpperCase();
+        _coloresEditando[k.toString()] = hexVal;
+        final ctrl = _hexControllers[k.toString()] as TextEditingController?;
+        if (ctrl != null) ctrl.text = hexVal;
+      });
     });
-    AppThemeController.instance.aplicarTemaEnVivo(_coloresEditando);
-    _mostrarSnack('Vista previa aplicada. Pulsa "Guardar Paleta" para fijarla globalmente.', esError: false);
+    AppThemeController.instance.aplicarTemaEnVivo(_mapaStringDynamic());
+    _mostrarSnack('Vista previa aplicada. Pulsa "Guardar Paleta Global" para fijarla en toda la app.');
   }
 
-  Future<void> _guardarPaletaGlobal() async {
+  Future _guardarPaletaGlobal() async {
     if (_masterId <= 0) return;
 
-    // Validar que todos los campos tengan formato Hex válido
     for (final entry in _coloresEditando.entries) {
-      if (!_esHexValido(entry.value)) {
+      if (!_esHexValido(entry.value.toString())) {
         _mostrarSnack('El color de ${entry.key} no tiene un código Hexadecimal válido (#RRGGBB).', esError: true);
         return;
       }
@@ -254,20 +267,15 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
 
     setState(() => _guardando = true);
 
-    final payload = <String, dynamic>{
-      'master_id': _masterId,
-      ..._coloresEditando,
-    };
-
-    final res = await ApiService.guardarTemaMaster(payload);
+    final datosGuardar = _mapaStringDynamic();
+    final res = await ApiService.guardarTemaMaster(_masterId, datosGuardar);
     if (!mounted) return;
     setState(() => _guardando = false);
 
     if (res is Map && res['status'] == 'success') {
-      await AppThemeController.instance.aplicarTemaEnVivo(_coloresEditando);
+      await AppThemeController.instance.aplicarTemaEnVivo(datosGuardar);
       _mostrarSnack(
         (res['mensaje'] ?? 'Paleta de colores guardada y aplicada en toda la plataforma.').toString(),
-        esError: false,
       );
     } else {
       _mostrarSnack(
@@ -288,8 +296,8 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
     );
   }
 
-  Future<void> _abrirSelectorColor(String key, String titulo) async {
-    Color colorActual = _hexToColor(_coloresEditando[key] ?? '#C2186B');
+  Future _abrirSelectorColor(String key, String titulo) async {
+    Color colorActual = _hexToColor((_coloresEditando[key] ?? '#C2186B').toString());
     double r = colorActual.r * 255;
     double g = colorActual.g * 255;
     double b = colorActual.b * 255;
@@ -303,7 +311,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
       '#6E4B5B', '#64748B', '#F3D1DF', '#E2E8F0', '#CBD5E1',
     ];
 
-    final seleccionado = await showDialog<String>(
+    final seleccionado = await showDialog(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
@@ -321,7 +329,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Muestra grande del color + código Hex
                       Container(
                         height: 64,
                         decoration: BoxDecoration(
@@ -347,8 +354,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
                         ),
                       ),
                       const SizedBox(height: 14),
-
-                      // Input directo Hex
                       TextField(
                         controller: modalHexCtrl,
                         decoration: const InputDecoration(
@@ -371,8 +376,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
                         },
                       ),
                       const SizedBox(height: 14),
-
-                      // Deslizadores RGB
                       _sliderCanal('Rojo (R)', r, Colors.red, (v) {
                         setModalState(() {
                           r = v;
@@ -391,7 +394,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
                           modalHexCtrl.text = _colorToHex(Color.fromARGB(255, r.round(), g.round(), b.round()));
                         });
                       }),
-
                       const SizedBox(height: 10),
                       const Text(
                         'Muestras rápidas:',
@@ -454,12 +456,12 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
 
     modalHexCtrl.dispose();
 
-    if (seleccionado != null) {
+    if (seleccionado is String && seleccionado.isNotEmpty) {
       _actualizarColorLocal(key, seleccionado);
     }
   }
 
-  Widget _sliderCanal(String label, double valor, Color activeColor, ValueChanged<double> onChanged) {
+  Widget _sliderCanal(String label, double valor, Color activeColor, ValueChanged onChanged) {
     return Row(
       children: [
         SizedBox(
@@ -472,7 +474,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
             min: 0,
             max: 255,
             activeColor: activeColor,
-            onChanged: onChanged,
+            onChanged: (v) => onChanged(v),
           ),
         ),
         SizedBox(
@@ -509,7 +511,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // CABECERA Y BOTONES DE ACCIÓN GLOBAL
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -580,10 +581,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
             ],
           ),
         ),
-
         const SizedBox(height: 16),
-
-        // TEMAS PREESTABLECIDOS (PRESETS)
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -602,11 +600,12 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
-                children: _presets.map((preset) {
-                  final colores = preset['colores'] as Map<String, String>;
-                  final cPrimario = _hexToColor(colores['theme_primary']!);
-                  final cOscuro = _hexToColor(colores['theme_primary_dark']!);
-                  final cFondo = _hexToColor(colores['theme_background']!);
+                children: _presets.map((presetRaw) {
+                  final preset = presetRaw as Map;
+                  final colores = preset['colores'] as Map;
+                  final cPrimario = _hexToColor(colores['theme_primary'].toString());
+                  final cOscuro = _hexToColor(colores['theme_primary_dark'].toString());
+                  final cFondo = _hexToColor(colores['theme_background'].toString());
 
                   return InkWell(
                     onTap: () => _aplicarPreset(colores),
@@ -628,7 +627,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
                           _circuloMuestra(cFondo),
                           const SizedBox(width: 10),
                           Text(
-                            preset['nombre'] as String,
+                            preset['nombre'].toString(),
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tema.textPrimary),
                           ),
                         ],
@@ -640,10 +639,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
             ],
           ),
         ),
-
         const SizedBox(height: 18),
-
-        // CUERPO PRINCIPAL: EDITOR DE 8 TOKENS + VISTA PREVIA EN VIVO
         if (esEscritorio)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -686,12 +682,13 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
       ),
       itemCount: _camposColor.length,
       itemBuilder: (_, index) {
-        final item = _camposColor[index];
-        final key = item['key']!;
-        final titulo = item['titulo']!;
-        final desc = item['desc']!;
-        final hexActual = _coloresEditando[key] ?? '#C2186B';
+        final item = _camposColor[index] as Map;
+        final key = item['key'].toString();
+        final titulo = item['titulo'].toString();
+        final desc = item['desc'].toString();
+        final hexActual = (_coloresEditando[key] ?? '#C2186B').toString();
         final colorObj = _hexToColor(hexActual);
+        final ctrl = _hexControllers[key] as TextEditingController?;
 
         return Container(
           padding: const EdgeInsets.all(14),
@@ -702,7 +699,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
           ),
           child: Row(
             children: [
-              // Botón circular selector visual
               InkWell(
                 onTap: () => _abrirSelectorColor(key, titulo),
                 borderRadius: BorderRadius.circular(12),
@@ -751,7 +747,7 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
                     SizedBox(
                       height: 34,
                       child: TextField(
-                        controller: _hexControllers[key],
+                        controller: ctrl,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
@@ -795,14 +791,14 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
   }
 
   Widget _construirVistaPreviaEnVivo(AppThemeController tema) {
-    final cPrimary = _hexToColor(_coloresEditando['theme_primary']!);
-    final cPrimaryDark = _hexToColor(_coloresEditando['theme_primary_dark']!);
-    final cSecondary = _hexToColor(_coloresEditando['theme_secondary']!);
-    final cBg = _hexToColor(_coloresEditando['theme_background']!);
-    final cSurface = _hexToColor(_coloresEditando['theme_surface']!);
-    final cTextPrimary = _hexToColor(_coloresEditando['theme_text_primary']!);
-    final cTextSecondary = _hexToColor(_coloresEditando['theme_text_secondary']!);
-    final cBorder = _hexToColor(_coloresEditando['theme_border_soft']!);
+    final cPrimary = _hexToColor((_coloresEditando['theme_primary'] ?? '#C2186B').toString());
+    final cPrimaryDark = _hexToColor((_coloresEditando['theme_primary_dark'] ?? '#4A0E2E').toString());
+    final cSecondary = _hexToColor((_coloresEditando['theme_secondary'] ?? '#E91E63').toString());
+    final cBg = _hexToColor((_coloresEditando['theme_background'] ?? '#FDF6F8').toString());
+    final cSurface = _hexToColor((_coloresEditando['theme_surface'] ?? '#FFFFFF').toString());
+    final cTextPrimary = _hexToColor((_coloresEditando['theme_text_primary'] ?? '#2D1320').toString());
+    final cTextSecondary = _hexToColor((_coloresEditando['theme_text_secondary'] ?? '#6E4B5B').toString());
+    final cBorder = _hexToColor((_coloresEditando['theme_border_soft'] ?? '#F3D1DF').toString());
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -825,8 +821,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
             ],
           ),
           const SizedBox(height: 12),
-
-          // Simulación de pantalla
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -837,7 +831,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Simulación Navbar Oscuro
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
@@ -865,8 +858,6 @@ class _AparienciaMasterTabState extends State<AparienciaMasterTab> {
                   ),
                 ),
                 const SizedBox(height: 12),
-
-                // Simulación Tarjeta Clínica
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
