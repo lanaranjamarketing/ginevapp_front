@@ -4,6 +4,7 @@ import '../core/api_service.dart';
 import '../core/theme_service.dart';
 import '../auth/login_screen.dart';
 import 'tabs/notificaciones_master_tab.dart';
+import 'tabs/medicos_master_tab.dart';
 
 class MasterDashboardScreen extends StatefulWidget {
   final Map usuario;
@@ -293,7 +294,10 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
                   label: 'Correo',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.apps_rounded, color: _indiceTab >= 2 && _indiceTab != 4 ? tema.primary : tema.textSecondary),
+                  icon: Icon(
+                    Icons.apps_rounded,
+                    color: _indiceTab >= 2 && _indiceTab != 4 ? tema.primary : tema.textSecondary,
+                  ),
                   selectedIcon: Icon(Icons.apps_rounded, color: tema.primary),
                   label: 'Más',
                 ),
@@ -306,8 +310,16 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
     switch (_indiceTab) {
       case 0:
         return _construirVistaHome(tema, esEscritorio);
+      case 1:
+      return MedicosMasterTab(
+      key: const ValueKey('tab-medicos-master'),
+       usuario: _usuarioActual,
+      );
       case 4:
-        return NotificacionesMasterTab(usuario: _usuarioActual);
+        return NotificacionesMasterTab(
+          key: const ValueKey('tab-notificaciones-master'),
+          usuario: _usuarioActual,
+        );
       default:
         final label = _itemsMenu[_indiceTab]['label'] as String;
         final icono = _itemsMenu[_indiceTab]['icono'] as IconData;
