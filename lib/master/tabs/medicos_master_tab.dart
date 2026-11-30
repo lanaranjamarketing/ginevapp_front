@@ -766,6 +766,7 @@ class _MedicosMasterTabState extends State<MedicosMasterTab> {
 
   Widget _construirTablaEscritorio(AppThemeController tema) {
     return Container(
+      width: double.infinity,
       decoration: BoxDecoration(
         color: tema.surface,
         borderRadius: BorderRadius.circular(14),
@@ -773,117 +774,128 @@ class _MedicosMasterTabState extends State<MedicosMasterTab> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(14),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: DataTable(
-            headingRowColor: WidgetStateProperty.all(tema.primary.withValues(alpha: 0.08)),
-            columns: const [
-              DataColumn(label: Text('Especialista', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Identificación', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Especialidad / MPPS', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Contacto', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Plan Activo', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Estatus', style: TextStyle(fontWeight: FontWeight.bold))),
-              DataColumn(label: Text('Acciones', style: TextStyle(fontWeight: FontWeight.bold))),
-            ],
-            rows: _medicos.map((raw) {
-              final m = raw as Map;
-              final prefijo = (m['sexo'] ?? '').toString().toLowerCase() == 'femenino' ? 'Dra.' : 'Dr.';
-              final nombre = '$prefijo ${m['nombre'] ?? ''} ${m['apellido'] ?? ''}'.trim();
-              final cedula = '${m['tipo_identificacion'] ?? 'V'}-${m['cedula'] ?? ''}';
-              final esp = (m['especialidad'] ?? 'Sin especialidad').toString();
-              final mpps = (m['mpps'] ?? '').toString();
-              final wa = (m['whatsapp'] ?? '').toString();
-              final email = (m['email'] ?? '').toString();
-              final plan = (m['plan_activo'] ?? 'Sin plan').toString();
-              final planVence = (m['plan_vence'] ?? '').toString();
-              final estatus = (m['estatus'] ?? 'activo').toString();
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: DataTable(
+                  columnSpacing: 24,
+                  horizontalMargin: 20,
+                  dataRowMinHeight: 58,
+                  dataRowMaxHeight: 72,
+                  headingRowColor: WidgetStateProperty.all(tema.primary.withValues(alpha: 0.08)),
+                  columns: const [
+                    DataColumn(label: Text('Especialista', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Identificación', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Especialidad / MPPS', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Contacto', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Plan Activo', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Estatus', style: TextStyle(fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Acciones', style: TextStyle(fontWeight: FontWeight.bold))),
+                  ],
+                  rows: _medicos.map((raw) {
+                    final m = raw as Map;
+                    final prefijo = (m['sexo'] ?? '').toString().toLowerCase() == 'femenino' ? 'Dra.' : 'Dr.';
+                    final nombre = '$prefijo ${m['nombre'] ?? ''} ${m['apellido'] ?? ''}'.trim();
+                    final cedula = '${m['tipo_identificacion'] ?? 'V'}-${m['cedula'] ?? ''}';
+                    final esp = (m['especialidad'] ?? 'Sin especialidad').toString();
+                    final mpps = (m['mpps'] ?? '').toString();
+                    final wa = (m['whatsapp'] ?? '').toString();
+                    final email = (m['email'] ?? '').toString();
+                    final plan = (m['plan_activo'] ?? 'Sin plan').toString();
+                    final planVence = (m['plan_vence'] ?? '').toString();
+                    final estatus = (m['estatus'] ?? 'activo').toString();
 
-              return DataRow(
-                cells: [
-                  DataCell(
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(nombre, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                        Text('ID Usuario: ${m['user_id'] ?? m['id']}', style: TextStyle(fontSize: 11, color: tema.textSecondary)),
-                      ],
-                    ),
-                  ),
-                  DataCell(Text(cedula, style: const TextStyle(fontSize: 13))),
-                  DataCell(
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(esp, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                        if (mpps.isNotEmpty)
-                          Text('MPPS: $mpps', style: TextStyle(fontSize: 11, color: tema.textSecondary)),
-                      ],
-                    ),
-                  ),
-                  DataCell(
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text('+$wa', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                        if (email.isNotEmpty)
-                          Text(email, style: TextStyle(fontSize: 11, color: tema.textSecondary)),
-                      ],
-                    ),
-                  ),
-                  DataCell(
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(plan, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.primary)),
-                        if (planVence.isNotEmpty)
-                          Text('Vence: $planVence', style: TextStyle(fontSize: 11, color: tema.textSecondary)),
-                      ],
-                    ),
-                  ),
-                  DataCell(_badgeEstatus(estatus)),
-                  DataCell(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (estatus == 'pendiente' || estatus == 'suspendido')
-                          IconButton(
-                            tooltip: 'Aprobar / Activar Médico',
-                            onPressed: () => _cambiarEstatus(m, 'activo'),
-                            icon: Icon(Icons.check_circle_outline, color: Colors.green.shade700, size: 20),
+                    return DataRow(
+                      cells: [
+                        DataCell(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(nombre, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              Text('ID Usuario: ${m['user_id'] ?? m['id']}', style: TextStyle(fontSize: 11, color: tema.textSecondary)),
+                            ],
                           ),
-                        if (estatus == 'activo')
-                          IconButton(
-                            tooltip: 'Suspender Médico',
-                            onPressed: () => _cambiarEstatus(m, 'suspendido'),
-                            icon: Icon(Icons.block_outlined, color: Colors.orange.shade800, size: 20),
+                        ),
+                        DataCell(Text(cedula, style: const TextStyle(fontSize: 13))),
+                        DataCell(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(esp, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                              if (mpps.isNotEmpty)
+                                Text('MPPS: $mpps', style: TextStyle(fontSize: 11, color: tema.textSecondary)),
+                            ],
                           ),
-                        IconButton(
-                          tooltip: 'Asignar Plan / Suscripción',
-                          onPressed: () => _abrirModalAsignarPlan(m),
-                          icon: Icon(Icons.card_membership_outlined, color: tema.primary, size: 20),
                         ),
-                        IconButton(
-                          tooltip: 'Editar Ficha',
-                          onPressed: () => _abrirModalMedico(medico: m),
-                          icon: Icon(Icons.edit_outlined, color: Colors.blue.shade700, size: 20),
+                        DataCell(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text('+$wa', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                              if (email.isNotEmpty)
+                                Text(email, style: TextStyle(fontSize: 11, color: tema.textSecondary)),
+                            ],
+                          ),
                         ),
-                        IconButton(
-                          tooltip: 'Eliminar',
-                          onPressed: () => _confirmarEliminar(m),
-                          icon: Icon(Icons.delete_outline, color: Colors.red.shade700, size: 20),
+                        DataCell(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(plan, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.primary)),
+                              if (planVence.isNotEmpty)
+                                Text('Vence: $planVence', style: TextStyle(fontSize: 11, color: tema.textSecondary)),
+                            ],
+                          ),
+                        ),
+                        DataCell(_badgeEstatus(estatus)),
+                        DataCell(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (estatus == 'pendiente' || estatus == 'suspendido')
+                                IconButton(
+                                  tooltip: 'Aprobar / Activar Médico',
+                                  onPressed: () => _cambiarEstatus(m, 'activo'),
+                                  icon: Icon(Icons.check_circle_outline, color: Colors.green.shade700, size: 20),
+                                ),
+                              if (estatus == 'activo')
+                                IconButton(
+                                  tooltip: 'Suspender Médico',
+                                  onPressed: () => _cambiarEstatus(m, 'suspendido'),
+                                  icon: Icon(Icons.block_outlined, color: Colors.orange.shade800, size: 20),
+                                ),
+                              IconButton(
+                                tooltip: 'Asignar Plan / Suscripción',
+                                onPressed: () => _abrirModalAsignarPlan(m),
+                                icon: Icon(Icons.card_membership_outlined, color: tema.primary, size: 20),
+                              ),
+                              IconButton(
+                                tooltip: 'Editar Ficha',
+                                onPressed: () => _abrirModalMedico(medico: m),
+                                icon: Icon(Icons.edit_outlined, color: Colors.blue.shade700, size: 20),
+                              ),
+                              IconButton(
+                                tooltip: 'Eliminar',
+                                onPressed: () => _confirmarEliminar(m),
+                                icon: Icon(Icons.delete_outline, color: Colors.red.shade700, size: 20),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
-                    ),
-                  ),
-                ],
-              );
-            }).toList(),
-          ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
