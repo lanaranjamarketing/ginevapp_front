@@ -109,12 +109,13 @@ class RegistroMedicoScreen extends StatefulWidget {
   const RegistroMedicoScreen({super.key});
 
   @override
-  State<RegistroMedicoScreen> createState() => _RegistroMedicoScreenState();
+  State createState() => _RegistroMedicoScreenState();
 }
 
-class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
-  int _pasoActual = 0; // 0: Validación SACS | 1: Perfil Médico y OTP | 2: Plan Básico 30 días gratis
+class _RegistroMedicoScreenState extends State {
+  int _pasoActual = 0; // 0: Validación SACS | 1: Perfil Médico y OTP | 2: Selección de Plan
   bool _cargando = false;
+  bool _cargandoPlanes = true;
   bool _sacsVerificado = false;
   bool _otpEnviado = false;
 
@@ -125,6 +126,9 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
   String _rifTipo = 'V';
   String? _especialidadSeleccionada;
   String? _universidadSeleccionada;
+
+  List _planesDisponibles = [];
+  int? _planSeleccionadoId;
 
   final _cedulaCtrl = TextEditingController();
   final _nombreCtrl = TextEditingController();
@@ -210,9 +214,81 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
   void initState() {
     super.initState();
     _cargarEspecialidadesCatalogo();
+    _cargarPlanesPublicos();
   }
 
-  Future<void> _cargarEspecialidadesCatalogo() async {
+  Future _cargarPlanesPublicos() async {
+    setState(() => _cargandoPlanes = true);
+    try {
+      final res = await ApiService.obtenerPlanesRegistroMedico();
+      if (!mounted) return;
+      if (res is Map && res['status'] == 'success' && res['planes'] is List) {
+        final lista = [];
+        for (final p in (res['planes'] as List)) {
+          if (p is Map) {
+            lista.add(Map.from(p));
+          }
+        }
+        if (lista.isNotEmpty) {
+          int? idInicial;
+          for (final p in lista) {
+            if (p['destacado'] == true || p['destacado'] == 1) {
+              idInicial = int.tryParse((p['id'] ?? '').toString());
+              break;
+            }
+          }
+          idInicial ??= int.tryParse((lista.first['id'] ?? '').toString());
+          setState(() {
+            _planesDisponibles = lista;
+            _planSeleccionadoId = idInicial;
+            _cargandoPlanes = false;
+          });
+          return;
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+    setState(() {
+      _planesDisponibles = [
+        {
+          'id': 1,
+          'nombre': 'Plan Básico',
+          'descripcion': 'Agenda médica, historias clínicas con QR, BioLink y control financiero USD/BCV.',
+          'precio_usd': 25.0,
+          'duracion_dias': 30,
+          'limite_pacientes': 0,
+          'limite_citas_mes': 0,
+          'limite_asistentes': 1,
+          'caracteristicas': [
+            'Agenda médica y sala de espera con código QR',
+            'Historias clínicas digitales, informes PDF y firma digital',
+            'BioLink público personalizado para captación de pacientes',
+            'Control financiero dual USD / Bs sincronizado con tasa BCV',
+          ],
+          'destacado': true,
+          'dias_trial': 30,
+        }
+      ];
+      _planSeleccionadoId = 1;
+      _cargandoPlanes = false;
+    });
+  }
+
+  Map? get _planActivoSeleccionado {
+    if (_planesDisponibles.isEmpty) return null;
+    for (final p in _planesDisponibles) {
+      if (p is Map) {
+        final pid = int.tryParse((p['id'] ?? '').toString());
+        if (pid != null && pid == _planSeleccionadoId) {
+          return p;
+        }
+      }
+    }
+    return _planesDisponibles.first is Map ? _planesDisponibles.first as Map : null;
+  }
+
+  Future _cargarEspecialidadesCatalogo() async {
     try {
       final res = await ApiService.obtenerCatalogos();
       if (!mounted) return;
@@ -220,7 +296,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
         final rawList = res['especialidades'] ??
             (res['data'] is Map ? res['data']['especialidades'] : null);
         if (rawList is List) {
-          final nombres = <String>[];
+          final nombres = [];
           for (final item in rawList) {
             if (item is Map) {
               final n = (item['nombre'] ?? item['especialidad'] ?? item['titulo'] ?? '').toString().trim();
@@ -307,7 +383,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     return [primerGrupo.join(' '), tokens.sublist(idx).join(' ')];
   }
 
-  Future<void> _validarIdentidadSacs() async {
+  Future _validarIdentidadSacs() async {
     final cedula = _cedulaCtrl.text.trim();
     if (cedula.isEmpty) {
       _mostrarMensaje('Ingresa tu número de documento de identidad.', esError: true);
@@ -363,17 +439,19 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     }
   }
 
-  Future<void> _enviarCodigoOtp() async {
+  Future _enviarCodigoOtp() async {
     if (_whatsappCtrl.text.trim().length < 6) {
       _mostrarMensaje('Ingresa un número de WhatsApp válido.', esError: true);
       return;
     }
+    final planNombre = (_planActivoSeleccionado?['nombre'] ?? 'Plan Básico').toString();
     setState(() => _cargando = true);
     final res = await ApiService.enviarOtpRegistroMedico(
       codigoPais: _obtenerPrefijoWaActual(),
       whatsapp: _whatsappCtrl.text.trim(),
       email: _emailCtrl.text.trim(),
       cedula: _cedulaCtrl.text.trim(),
+      planNombre: planNombre,
     );
     if (!mounted) return;
     setState(() => _cargando = false);
@@ -405,7 +483,10 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     setState(() => _pasoActual = 2);
   }
 
-  Future<void> _finalizarYActivarTrial() async {
+  Future _finalizarYActivarTrial() async {
+    final planElegido = _planActivoSeleccionado;
+    final planId = int.tryParse((planElegido?['id'] ?? _planSeleccionadoId ?? 1).toString()) ?? 1;
+
     setState(() => _cargando = true);
     final rifNum = _rifNumeroCtrl.text.trim().replaceAll(RegExp(r'\D+'), '');
     final rifCompleto = rifNum.isNotEmpty ? '$_rifTipo-$rifNum' : '';
@@ -433,6 +514,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
       'whatsapp': _whatsappCtrl.text.trim(),
       'codigo_otp': _otpCtrl.text.trim(),
       'sacs_verificado': _sacsVerificado,
+      'plan_id': planId,
     });
     if (!mounted) return;
     setState(() => _cargando = false);
@@ -450,7 +532,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     }
   }
 
-  Future<void> _seleccionarFechaNacimiento() async {
+  Future _seleccionarFechaNacimiento() async {
     final hoy = DateTime.now();
     final elegida = await showDatePicker(
       context: context,
@@ -478,7 +560,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 660),
+              constraints: const BoxConstraints(maxWidth: 700),
               child: Card(
                 elevation: 3,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -533,7 +615,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
   }
 
   Widget _construirIndicadorPasos(Color primary) {
-    final titulos = ['1. Validación', '2. Perfil Médico', '3. Plan Básico'];
+    final titulos = ['1. Validación', '2. Perfil Médico', '3. Elige tu Plan'];
     return Row(
       children: List.generate(titulos.length, (i) {
         final activo = i <= _pasoActual;
@@ -574,24 +656,22 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           style: TextStyle(fontSize: 13, color: Colors.black54),
         ),
         const SizedBox(height: 18),
-        DropdownButtonFormField<String>(
-          value: _paisSeleccionado,
+        DropdownButtonFormField(
+          initialValue: _paisSeleccionado,
           decoration: const InputDecoration(
             labelText: 'País de ejercicio médico',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.public),
           ),
           items: _paises
-              .map<DropdownMenuItem<String>>(
-                (p) => DropdownMenuItem<String>(value: p.toString(), child: Text(p.toString())),
-              )
+              .map((p) => DropdownMenuItem(value: p.toString(), child: Text(p.toString())))
               .toList(),
           onChanged: (val) {
             if (val != null) {
               setState(() {
-                _paisSeleccionado = val;
-                _tipoIdentificacion = val == 'Venezuela' ? 'V' : 'P';
-                _paisWaId = val == 'Venezuela' ? 'VE' : _paisWaId;
+                _paisSeleccionado = val.toString();
+                _tipoIdentificacion = _paisSeleccionado == 'Venezuela' ? 'V' : 'P';
+                _paisWaId = _paisSeleccionado == 'Venezuela' ? 'VE' : _paisWaId;
               });
             }
           },
@@ -601,19 +681,17 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           children: [
             SizedBox(
               width: 110,
-              child: DropdownButtonFormField<String>(
-                value: _tipoIdentificacion,
+              child: DropdownButtonFormField(
+                initialValue: _tipoIdentificacion,
                 decoration: const InputDecoration(
                   labelText: 'Tipo',
                   border: OutlineInputBorder(),
                 ),
                 items: (esVenezuela ? ['V', 'E'] : ['P', 'DNI', 'CC', 'CE'])
-                    .map<DropdownMenuItem<String>>(
-                      (t) => DropdownMenuItem<String>(value: t, child: Text(t)),
-                    )
+                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                     .toList(),
                 onChanged: (val) {
-                  if (val != null) setState(() => _tipoIdentificacion = val);
+                  if (val != null) setState(() => _tipoIdentificacion = val.toString());
                 },
               ),
             ),
@@ -758,8 +836,8 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
         Row(
           children: [
             Expanded(
-              child: DropdownButtonFormField<String>(
-                value: _sexoSeleccionado,
+              child: DropdownButtonFormField(
+                initialValue: _sexoSeleccionado,
                 decoration: const InputDecoration(
                   labelText: 'Género (Dr./Dra.) *',
                   border: OutlineInputBorder(),
@@ -769,7 +847,7 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
                   DropdownMenuItem(value: 'Masculino', child: Text('Masculino (Dr.)')),
                 ],
                 onChanged: (v) {
-                  if (v != null) setState(() => _sexoSeleccionado = v);
+                  if (v != null) setState(() => _sexoSeleccionado = v.toString());
                 },
               ),
             ),
@@ -798,40 +876,38 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          value: _especialidadSeleccionada,
+        DropdownButtonFormField(
+          initialValue: _especialidadSeleccionada,
           isExpanded: true,
           decoration: const InputDecoration(
             labelText: 'Especialidad *',
             border: OutlineInputBorder(),
           ),
           items: listaEspecialidades
-              .map<DropdownMenuItem<String>>(
-                (e) => DropdownMenuItem<String>(value: e.toString(), child: Text(e.toString())),
-              )
+              .map((e) => DropdownMenuItem(value: e.toString(), child: Text(e.toString())))
               .toList(),
           onChanged: (val) {
-            setState(() => _especialidadSeleccionada = val);
+            setState(() => _especialidadSeleccionada = val?.toString());
           },
         ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          value: _universidadSeleccionada,
+        DropdownButtonFormField(
+          initialValue: _universidadSeleccionada,
           isExpanded: true,
           decoration: const InputDecoration(
             labelText: 'Universidad de Egreso',
             border: OutlineInputBorder(),
           ),
           items: _universidadesVenezuela
-              .map<DropdownMenuItem<String>>(
-                (u) => DropdownMenuItem<String>(
+              .map(
+                (u) => DropdownMenuItem(
                   value: u.toString(),
                   child: Text(u.toString(), overflow: TextOverflow.ellipsis),
                 ),
               )
               .toList(),
           onChanged: (val) {
-            setState(() => _universidadSeleccionada = val);
+            setState(() => _universidadSeleccionada = val?.toString());
           },
         ),
         const SizedBox(height: 12),
@@ -864,19 +940,17 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           children: [
             SizedBox(
               width: 78,
-              child: DropdownButtonFormField<String>(
-                value: _rifTipo,
+              child: DropdownButtonFormField(
+                initialValue: _rifTipo,
                 decoration: const InputDecoration(
                   labelText: 'RIF',
                   border: OutlineInputBorder(),
                 ),
                 items: ['V', 'E', 'J', 'G']
-                    .map<DropdownMenuItem<String>>(
-                      (t) => DropdownMenuItem<String>(value: t, child: Text(t)),
-                    )
+                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                     .toList(),
                 onChanged: (val) {
-                  if (val != null) setState(() => _rifTipo = val);
+                  if (val != null) setState(() => _rifTipo = val.toString());
                 },
               ),
             ),
@@ -917,23 +991,23 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           children: [
             SizedBox(
               width: 125,
-              child: DropdownButtonFormField<String>(
-                value: _paisWaId,
+              child: DropdownButtonFormField(
+                initialValue: _paisWaId,
                 isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Prefijo',
                   border: OutlineInputBorder(),
                 ),
                 items: _kPrefijosMundiales
-                    .map<DropdownMenuItem<String>>(
-                      (c) => DropdownMenuItem<String>(
+                    .map(
+                      (c) => DropdownMenuItem(
                         value: c['id'].toString(),
                         child: Text('${c['bandera']} +${c['prefijo']}'),
                       ),
                     )
                     .toList(),
                 onChanged: (v) {
-                  if (v != null) setState(() => _paisWaId = v);
+                  if (v != null) setState(() => _paisWaId = v.toString());
                 },
               ),
             ),
@@ -1017,78 +1091,163 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
     final fechaVencStr =
         '${venceTrial.day.toString().padLeft(2, '0')}/${venceTrial.month.toString().padLeft(2, '0')}/${venceTrial.year}';
 
+    if (_cargandoPlanes) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 40),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [primary.withValues(alpha: 0.12), Colors.teal.shade50],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: primary, width: 1.5),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'PLAN BÁSICO',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.green.shade700,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Text(
-                      '30 DÍAS GRATIS',
-                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              const Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    '\$0.00',
-                    style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: Color(0xFF0F766E)),
-                  ),
-                  SizedBox(width: 8),
-                  Padding(
-                    padding: EdgeInsets.only(bottom: 6),
-                    child: Text(
-                      'hoy • Luego \$25.00 USD / 30 días',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black87),
-                    ),
-                  ),
-                ],
-              ),
-              const Divider(height: 24),
-              const Text('• Agenda médica ilimitada y sala de espera con código QR'),
-              const SizedBox(height: 4),
-              const Text('• Historias clínicas digitales, informes PDF y firma digital'),
-              const SizedBox(height: 4),
-              const Text('• BioLink público personalizado para captación de pacientes'),
-              const SizedBox(height: 4),
-              const Text('• Control financiero dual USD / Bs sincronizado con tasa BCV'),
-              const SizedBox(height: 12),
-              Text(
-                'Tu período de prueba gratuita vence el $fechaVencStr.',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54),
-              ),
-            ],
-          ),
+        const Text(
+          'Selecciona tu Plan Comercial',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 4),
+        Text(
+          'Todos los planes incluyen 30 días de prueba gratuita sin compromiso (hasta el $fechaVencStr).',
+          style: const TextStyle(fontSize: 13, color: Colors.black54),
+        ),
+        const SizedBox(height: 16),
+        ..._planesDisponibles.map((itemPlan) {
+          final plan = itemPlan is Map ? itemPlan : {};
+          final pid = int.tryParse((plan['id'] ?? '0').toString()) ?? 0;
+          final seleccionado = pid == _planSeleccionadoId;
+          final destacado = plan['destacado'] == true || plan['destacado'] == 1;
+          final nombre = (plan['nombre'] ?? 'Plan').toString();
+          final descripcion = (plan['descripcion'] ?? '').toString().trim();
+          final precio = double.tryParse((plan['precio_usd'] ?? '0').toString()) ?? 0.0;
+          final duracion = int.tryParse((plan['duracion_dias'] ?? '30').toString()) ?? 30;
+          final limPac = int.tryParse((plan['limite_pacientes'] ?? '0').toString()) ?? 0;
+          final limCitas = int.tryParse((plan['limite_citas_mes'] ?? '0').toString()) ?? 0;
+          final limAsis = int.tryParse((plan['limite_asistentes'] ?? '1').toString()) ?? 1;
+          final caract = (plan['caracteristicas'] is List)
+              ? (plan['caracteristicas'] as List).map((e) => e.toString()).toList()
+              : [];
+
+          return GestureDetector(
+            onTap: () => setState(() => _planSeleccionadoId = pid),
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: seleccionado ? primary.withValues(alpha: 0.06) : Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: seleccionado ? primary : Colors.grey.shade300,
+                  width: seleccionado ? 2 : 1,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        seleccionado ? Icons.radio_button_checked : Icons.radio_button_off,
+                        color: seleccionado ? primary : Colors.grey,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          nombre,
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      if (destacado)
+                        Container(
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade800,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Text(
+                            'RECOMENDADO',
+                            style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.green.shade700,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          '30 DÍAS GRATIS',
+                          style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text(
+                        '\$0.00',
+                        style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Color(0xFF0F766E)),
+                      ),
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 5),
+                        child: Text(
+                          'hoy • Luego \$${precio.toStringAsFixed(2)} USD / $duracion días',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black87),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (descripcion.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      descripcion,
+                      style: const TextStyle(fontSize: 13, color: Colors.black87),
+                    ),
+                  ],
+                  const Divider(height: 20),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _chipLimite(
+                        Icons.people_outline,
+                        limPac > 0 ? 'Hasta $limPac pacientes' : 'Pacientes ilimitados',
+                      ),
+                      _chipLimite(
+                        Icons.event_available_outlined,
+                        limCitas > 0 ? '$limCitas citas/mes' : 'Citas ilimitadas',
+                      ),
+                      _chipLimite(
+                        Icons.support_agent_outlined,
+                        limAsis == 1 ? '1 asistente' : '$limAsis asistentes',
+                      ),
+                    ],
+                  ),
+                  if (caract.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    ...caract.map(
+                      (c) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.check, size: 16, color: primary),
+                            const SizedBox(width: 6),
+                            Expanded(child: Text(c.toString(), style: const TextStyle(fontSize: 13))),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }),
+        const SizedBox(height: 12),
         Row(
           children: [
             TextButton.icon(
@@ -1120,6 +1279,25 @@ class _RegistroMedicoScreenState extends State<RegistroMedicoScreen> {
           ],
         ),
       ],
+    );
+  }
+
+  Widget _chipLimite(IconData icon, String texto) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.grey.shade300),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: Colors.black54),
+          const SizedBox(width: 5),
+          Text(texto, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+        ],
+      ),
     );
   }
 }

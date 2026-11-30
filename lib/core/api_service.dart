@@ -491,7 +491,7 @@ class ApiService {
     String search = '',
   }) async {
     try {
-      final query = <String, String>{
+      final query = {
         'medico_id': medicoId.toString(),
       };
       if (fecha.trim().isNotEmpty) query['fecha'] = fecha.trim();
@@ -578,7 +578,7 @@ class ApiService {
     String? horaCita,
   }) async {
     try {
-      final payload = <String, dynamic>{
+      final payload = {
         'id': citaId,
         'cita_id': citaId,
         'medico_id': medicoId,
@@ -644,7 +644,7 @@ class ApiService {
     String search = '',
   }) async {
     try {
-      final query = <String, String>{
+      final query = {
         'medico_id': medicoId.toString(),
       };
       if (pacienteId != null && pacienteId > 0) {
@@ -726,7 +726,7 @@ class ApiService {
     int? pacienteId,
   }) async {
     try {
-      final query = <String, String>{
+      final query = {
         'medico_id': medicoId.toString(),
       };
       if (pacienteId != null && pacienteId > 0) {
@@ -745,7 +745,7 @@ class ApiService {
     int? pacienteId,
   }) async {
     try {
-      final query = <String, String>{
+      final query = {
         'medico_id': medicoId.toString(),
       };
       if (pacienteId != null && pacienteId > 0) {
@@ -818,6 +818,17 @@ class ApiService {
   }
 
   // --- MÓDULO REGISTRO PÚBLICO DE MÉDICOS (VALIDACIÓN SACS + SUSCRIPCIÓN) ---
+  static Future obtenerPlanesRegistroMedico() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/publico/registro-medico/planes'),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
   static Future validarMedicoSacs({
     required String pais,
     required String tipoIdentificacion,
@@ -844,6 +855,7 @@ class ApiService {
     required String whatsapp,
     required String email,
     required String cedula,
+    String planNombre = 'Plan Básico',
   }) async {
     try {
       final response = await http.post(
@@ -854,6 +866,7 @@ class ApiService {
           'whatsapp': whatsapp.trim(),
           'email': email.trim(),
           'cedula': cedula.trim(),
+          'plan_nombre': planNombre.trim(),
         }),
       );
       return jsonDecode(response.body);
@@ -903,7 +916,7 @@ class ApiService {
     String estatus = '',
   }) async {
     try {
-      final query = <String, String>{
+      final query = {
         'master_id': masterId.toString(),
       };
       if (rol.isNotEmpty) query['rol'] = rol;
@@ -920,7 +933,7 @@ class ApiService {
 
   static Future guardarUsuarioMaster(int masterId, Map datos) async {
     try {
-      final payload = Map<String, dynamic>.from(datos);
+      final payload = Map.from(datos);
       payload['master_id'] = masterId;
       final response = await http.post(
         Uri.parse('$baseUrl/master/usuarios'),
@@ -978,7 +991,7 @@ class ApiService {
 
   static Future guardarNotificacionesMaster(int masterId, Map datos) async {
     try {
-      final payload = Map<String, dynamic>.from(datos);
+      final payload = Map.from(datos);
       payload['master_id'] = masterId;
       final response = await http.post(
         Uri.parse('$baseUrl/master/notificaciones'),
@@ -993,7 +1006,7 @@ class ApiService {
 
   static Future probarWhatsappMaster(int masterId, Map datos) async {
     try {
-      final payload = Map<String, dynamic>.from(datos);
+      final payload = Map.from(datos);
       payload['master_id'] = masterId;
       final response = await http.post(
         Uri.parse('$baseUrl/master/notificaciones/test-whatsapp'),
@@ -1008,7 +1021,7 @@ class ApiService {
 
   static Future probarEmailMaster(int masterId, Map datos) async {
     try {
-      final payload = Map<String, dynamic>.from(datos);
+      final payload = Map.from(datos);
       payload['master_id'] = masterId;
       final response = await http.post(
         Uri.parse('$baseUrl/master/notificaciones/test-email'),
@@ -1023,7 +1036,7 @@ class ApiService {
 
   static Future guardarTemaMaster(int masterId, Map datos) async {
     try {
-      final payload = Map<String, dynamic>.from(datos);
+      final payload = Map.from(datos);
       payload['master_id'] = masterId;
       final response = await http.post(
         Uri.parse('$baseUrl/master/tema'),
@@ -1049,7 +1062,7 @@ class ApiService {
 
   static Future guardarPlanMaster(int masterId, Map datos) async {
     try {
-      final payload = Map<String, dynamic>.from(datos);
+      final payload = Map.from(datos);
       payload['master_id'] = masterId;
       final response = await http.post(
         Uri.parse('$baseUrl/master/planes'),
@@ -1086,7 +1099,7 @@ class ApiService {
 
   static Future asignarSuscripcionMaster(int masterId, Map datos) async {
     try {
-      final payload = Map<String, dynamic>.from(datos);
+      final payload = Map.from(datos);
       payload['master_id'] = masterId;
       final response = await http.post(
         Uri.parse('$baseUrl/master/suscripciones'),
