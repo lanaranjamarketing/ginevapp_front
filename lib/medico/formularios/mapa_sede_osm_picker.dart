@@ -37,26 +37,64 @@ class _MapaSedeOsmPickerState extends State<MapaSedeOsmPicker> {
   @override
   void initState() {
     super.initState();
-    final latInicial = double.tryParse(widget.latCtrl.text.trim());
-    final lngInicial = double.tryParse(widget.lngCtrl.text.trim());
-    if (latInicial != null && lngInicial != null) {
-      _puntoSeleccionado = LatLng(latInicial, lngInicial);
-      _zoomActual = 16.5;
-    } else {
+    _sincronizarDesdeControladores(moverMapa: false);
+  }
+
+  @override
+  void didUpdateWidget(covariant MapaSedeOsmPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sincronizarDesdeControladores(moverMapa: true);
+  }
+
+  void _sincronizarDesdeControladores({required bool moverMapa}) {
+    final latParsed = double.tryParse(widget.latCtrl.text.trim());
+    final lngParsed = double.tryParse(widget.lngCtrl.text.trim());
+
+    if (latParsed != null && lngParsed != null) {
+      final nuevoPunto = LatLng(latParsed, lngParsed);
+      final cambioPunto = (nuevoPunto.latitude - _puntoSeleccionado.latitude).abs() > 0.000001 ||
+          (nuevoPunto.longitude - _puntoSeleccionado.longitude).abs() > 0.000001;
+
+      _puntoSeleccionado = nuevoPunto;
+      if (_zoomActual < 13.0) {
+        _zoomActual = 15.0;
+      }
+
+      if (moverMapa && cambioPunto) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            try {
+              _mapController.move(_puntoSeleccionado, _zoomActual);
+            } catch (_) {}
+          }
+        });
+      }
+    } else if (!moverMapa) {
       _puntoSeleccionado = const LatLng(10.4806, -66.9036);
       _zoomActual = 12.0;
     }
   }
 
+  double _obtenerZoomReal() {
+    try {
+      return _mapController.camera.zoom;
+    } catch (_) {
+      return _zoomActual;
+    }
+  }
+
   void _actualizarPunto(LatLng nuevoPunto, {double? zoom, bool centrar = true}) {
+    final zoomObjetivo = (zoom ?? _obtenerZoomReal()).clamp(3.0, 19.0);
     setState(() {
       _puntoSeleccionado = nuevoPunto;
-      if (zoom != null) _zoomActual = zoom;
+      _zoomActual = zoomObjetivo;
       widget.latCtrl.text = nuevoPunto.latitude.toStringAsFixed(6);
       widget.lngCtrl.text = nuevoPunto.longitude.toStringAsFixed(6);
     });
     if (centrar) {
-      _mapController.move(nuevoPunto, _zoomActual);
+      try {
+        _mapController.move(nuevoPunto, zoomObjetivo);
+      } catch (_) {}
     }
   }
 
@@ -82,6 +120,7 @@ class _MapaSedeOsmPickerState extends State<MapaSedeOsmPicker> {
 
     try {
       LatLng? encontrado = await _consultarNominatim(partes.join(', '));
+      String? mensaje;
 
       if (encontrado == null && partes.length > 1) {
         final partesZona = [
@@ -89,28 +128,36 @@ class _MapaSedeOsmPickerState extends State<MapaSedeOsmPicker> {
           widget.estadoCtrl.text.trim(),
           widget.paisCtrl.text.trim(),
         ].where((p) => p.isNotEmpty).toList();
+
         if (partesZona.isNotEmpty) {
           encontrado = await _consultarNominatim(partesZona.join(', '));
           if (encontrado != null) {
-            _mensajeEstado =
+            mensaje =
                 'Se ubicó la zona (${partesZona.join(', ')}). Toca el mapa para ajustar el punto exacto.';
           }
         }
       }
 
       if (encontrado != null) {
-        _actualizarPunto(encontrado, zoom: 16.5);
-        _mensajeEstado ??= 'Ubicación encontrada. Puedes tocar el mapa para afinar el punto.';
-      } else {
+        _actualizarPunto(encontrado, zoom: 16.5, centrar: true);
+        if (mounted) {
+          setState(() {
+            _mensajeEstado = mensaje ?? 'Ubicación encontrada. Puedes tocar el mapa para afinar el punto.';
+          });
+        }
+      } else if (mounted) {
         setState(() {
           _mensajeEstado =
               'No se halló esa dirección exacta. Toca directamente en el mapa para marcar tu consultorio.';
         });
       }
     } catch (_) {
-      setState(() {
-        _mensajeEstado = 'Error de conexión al buscar dirección. Puedes marcar el punto manualmente en el mapa.';
-      });
+      if (mounted) {
+        setState(() {
+          _mensajeEstado =
+              'Error de conexión al buscar dirección. Puedes marcar el punto manualmente en el mapa.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _buscando = false);
     }
@@ -163,26 +210,39 @@ class _MapaSedeOsmPickerState extends State<MapaSedeOsmPicker> {
         final data = jsonDecode(res.body);
         if (data is Map) {
           final addr = data['address'] is Map ? data['address'] as Map : {};
-          final pais = (addr['country'] ?? '').toString();
-          final estado = (addr['state'] ?? addr['region'] ?? '').toString();
-          final ciudad = (addr['city'] ?? addr['town'] ?? addr['village'] ?? addr['municipality'] ?? '').toString();
-          final display = (data['display_name'] ?? '').toString();
+          final pais = (addr['country'] ?? '').toString().trim();
+          final estado = (addr['state'] ?? addr['region'] ?? '').toString().trim();
+          final ciudad = (addr['city'] ?? addr['town'] ?? addr['village'] ?? addr['municipality'] ?? '')
+              .toString()
+              .trim();
+          final display = (data['display_name'] ?? '').toString().trim();
 
-          if (pais.isNotEmpty) widget.paisCtrl.text = pais;
-          if (estado.isNotEmpty) widget.estadoCtrl.text = estado;
-          if (ciudad.isNotEmpty) widget.ciudadCtrl.text = ciudad;
-          if (display.isNotEmpty && widget.direccionCtrl.text.trim().isEmpty) {
+          if (widget.paisCtrl.text.trim().isEmpty && pais.isNotEmpty) {
+            widget.paisCtrl.text = pais;
+          }
+          if (widget.estadoCtrl.text.trim().isEmpty && estado.isNotEmpty) {
+            widget.estadoCtrl.text = estado;
+          }
+          if (widget.ciudadCtrl.text.trim().isEmpty && ciudad.isNotEmpty) {
+            widget.ciudadCtrl.text = ciudad;
+          }
+          if (widget.direccionCtrl.text.trim().isEmpty && display.isNotEmpty) {
             widget.direccionCtrl.text = display;
           }
-          setState(() {
-            _mensajeEstado = 'Datos de ubicación completados desde el punto marcado.';
-          });
+
+          if (mounted) {
+            setState(() {
+              _mensajeEstado = 'Datos de referencia completados desde el pin sin alterar tu selección activa.';
+            });
+          }
         }
       }
     } catch (_) {
-      setState(() {
-        _mensajeEstado = 'No se pudo obtener la dirección inversa del punto.';
-      });
+      if (mounted) {
+        setState(() {
+          _mensajeEstado = 'No se pudo obtener la dirección inversa del punto.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _buscando = false);
     }
@@ -318,7 +378,7 @@ class _MapaSedeOsmPickerState extends State<MapaSedeOsmPicker> {
                         _botonZoom(
                           icon: Icons.add,
                           onTap: () {
-                            final z = (_zoomActual + 1).clamp(3.0, 19.0);
+                            final z = (_obtenerZoomReal() + 1).clamp(3.0, 19.0);
                             _actualizarPunto(_puntoSeleccionado, zoom: z);
                           },
                         ),
@@ -326,7 +386,7 @@ class _MapaSedeOsmPickerState extends State<MapaSedeOsmPicker> {
                         _botonZoom(
                           icon: Icons.remove,
                           onTap: () {
-                            final z = (_zoomActual - 1).clamp(3.0, 19.0);
+                            final z = (_obtenerZoomReal() - 1).clamp(3.0, 19.0);
                             _actualizarPunto(_puntoSeleccionado, zoom: z);
                           },
                         ),

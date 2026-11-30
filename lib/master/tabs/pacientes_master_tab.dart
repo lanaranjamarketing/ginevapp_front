@@ -1,8 +1,8 @@
 import 'dart:convert';
+import 'dart:js_interop';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
-import 'dart:js_interop';
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 
@@ -52,27 +52,36 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     super.dispose();
   }
 
-  Future _cargarPacientes() async {
-    setState(() => _cargando = true);
-    final res = await ApiService.obtenerUsuariosMaster(
-      masterId: _masterId,
-      rol: 'gm_paciente',
-      q: _busquedaCtrl.text.trim(),
-      estatus: _filtroEstatus,
-    );
+  Future<void> _cargarPacientes() async {
+    if (mounted) setState(() => _cargando = true);
+    try {
+      final res = await ApiService.obtenerUsuariosMaster(
+        masterId: _masterId,
+        rol: 'gm_paciente',
+        q: _busquedaCtrl.text.trim(),
+        estatus: _filtroEstatus,
+      );
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    List lista = [];
-    if (res is Map && res['status'] == 'success' && res['usuarios'] is List) {
-      lista = res['usuarios'] as List;
+      List lista = [];
+      if (res is Map && res['status'] == 'success' && res['usuarios'] is List) {
+        lista = res['usuarios'] as List;
+      }
+
+      setState(() {
+        _pacientes = lista;
+        _paginaActual = 1;
+        _cargando = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _pacientes = [];
+          _cargando = false;
+        });
+      }
     }
-
-    setState(() {
-      _pacientes = lista;
-      _paginaActual = 1;
-      _cargando = false;
-    });
   }
 
   String _detectarPais(Map p) {
@@ -215,9 +224,6 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     );
   }
 
-  // ===========================================================================
-  // EXPORTACIÓN A CSV (UTF-8 CON BOM PARA EXCEL)
-  // ===========================================================================
   void _exportarCsv() {
     final datos = _pacientesFiltradosYOrdenados;
     if (datos.isEmpty) {
@@ -274,9 +280,6 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     _notificar('CSV exportado (${datos.length} pacientes).');
   }
 
-  // ===========================================================================
-  // EXPORTACIÓN A PDF NATIVO EN ORIENTACIÓN HORIZONTAL (A4 LANDSCAPE 842x595)
-  // ===========================================================================
   void _exportarPdfHorizontal() {
     final datos = _pacientesFiltradosYOrdenados;
     if (datos.isEmpty) {
@@ -305,11 +308,9 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     final fechaGen =
         '${ahora.day.toString().padLeft(2, '0')}/${ahora.month.toString().padLeft(2, '0')}/${ahora.year} ${ahora.hour.toString().padLeft(2, '0')}:${ahora.minute.toString().padLeft(2, '0')}';
 
-    // Estructura PDF 1.4 Landscape (842 x 595 pt)
     final objetos = <String>[];
-    // 1: Catalog, 2: Pages, 3: Font Regular, 4: Font Bold
     objetos.add('<< /Type /Catalog /Pages 2 0 R >>');
-    objetos.add(''); // Placeholder Pages
+    objetos.add('');
     objetos.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
     objetos.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
 
@@ -321,16 +322,13 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
       final slice = datos.sublist(inicio, fin);
 
       final sb = StringBuffer();
-      // Banda superior oscura
       sb.writeln('0.11 0.22 0.35 rg');
       sb.writeln('28 532 786 40 re f');
 
-      // Título blanco
       sb.writeln('1 1 1 rg');
       sb.writeln('BT /F2 13 Tf 40 554 Td (GINEVAPP - DIRECTORIO GLOBAL DE PACIENTES) Tj ET');
       sb.writeln('BT /F1 9 Tf 40 540 Td (Reporte Administrativo Horizontal | Generado: $fechaGen | Total registros: ${datos.length}) Tj ET');
 
-      // Cabecera de tabla
       sb.writeln('0.91 0.94 0.97 rg');
       sb.writeln('28 504 786 22 re f');
       sb.writeln('0.12 0.16 0.22 rg');
@@ -385,7 +383,6 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
         y -= 19.5;
       }
 
-      // Pie de página
       sb.writeln('0.45 0.50 0.56 rg');
       sb.writeln('BT /F1 8 Tf 28 22 Td (GinevApp Master Admin - Documento generado automaticamente) Tj ET');
       sb.writeln('BT /F2 8 Tf 740 22 Td (Pagina ${pag + 1} de $totalPaginas) Tj ET');
@@ -447,10 +444,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     web.URL.revokeObjectURL(url);
   }
 
-  // ===========================================================================
-  // CRUD DE PACIENTES (EDITAR, ESTADO, ELIMINAR)
-  // ===========================================================================
-  Future _cambiarEstatus(Map pac, String nuevoEstatus) async {
+  Future<void> _cambiarEstatus(Map pac, String nuevoEstatus) async {
     final id = int.tryParse((pac['id'] ?? '0').toString()) ?? 0;
     if (id <= 0) return;
 
@@ -460,6 +454,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
       estatus: nuevoEstatus,
     );
 
+    if (!mounted) return;
     if (res is Map && res['status'] == 'success') {
       _notificar(res['mensaje'] ?? 'Estado actualizado.');
       await _cargarPacientes();
@@ -472,7 +467,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     }
   }
 
-  Future _confirmarEliminar(Map pac) async {
+  Future<void> _confirmarEliminar(Map pac) async {
     final tema = AppThemeController.instance;
     final nombre = '${pac['nombre'] ?? ''} ${pac['apellido'] ?? ''}'.trim();
     final confirmar = await showDialog<bool>(
@@ -498,10 +493,11 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
       ),
     );
 
-    if (confirmar != true) return;
+    if (confirmar != true || !mounted) return;
     final id = int.tryParse((pac['id'] ?? '0').toString()) ?? 0;
     final res = await ApiService.eliminarUsuarioMaster(_masterId, id);
 
+    if (!mounted) return;
     if (res is Map && res['status'] == 'success') {
       _notificar(res['mensaje'] ?? 'Paciente eliminado.');
       await _cargarPacientes();
@@ -571,9 +567,9 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                       Row(
                         children: [
                           SizedBox(
-                            width: 90,
+                            width: 95,
                             child: DropdownButtonFormField<String>(
-                              initialValue: tipoId,
+                              value: tipoId,
                               decoration: const InputDecoration(labelText: 'Tipo', border: OutlineInputBorder()),
                               items: ['V', 'E', 'J', 'P']
                                   .map((t) => DropdownMenuItem(value: t, child: Text(t)))
@@ -591,7 +587,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                           ),
                           const SizedBox(width: 10),
                           SizedBox(
-                            width: 90,
+                            width: 95,
                             child: TextField(
                               controller: edadCtrl,
                               keyboardType: TextInputType.number,
@@ -643,7 +639,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                         children: [
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              initialValue: sexo,
+                              value: sexo,
                               decoration: const InputDecoration(labelText: 'Género', border: OutlineInputBorder()),
                               items: ['Femenino', 'Masculino']
                                   .map((s) => DropdownMenuItem(value: s, child: Text(s)))
@@ -654,7 +650,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              initialValue: estatus,
+                              value: estatus,
                               decoration: const InputDecoration(labelText: 'Estatus Cuenta', border: OutlineInputBorder()),
                               items: const [
                                 DropdownMenuItem(value: 'activo', child: Text('Activo')),
@@ -794,9 +790,10 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     final tema = AppThemeController.instance;
     final esEscritorio = MediaQuery.of(context).size.width >= 900;
 
-    final activosCount = _pacientes.where((p) => (p['estatus'] ?? 'activo') == 'activo').length;
-    final pendientesCount = _pacientes.where((p) => (p['estatus'] ?? '') == 'pendiente').length;
-    final suspendidosCount = _pacientes.where((p) => (p['estatus'] ?? '') == 'suspendido').length;
+    final pacientesMaps = _pacientes.whereType().toList();
+    final activosCount = pacientesMaps.where((p) => (p['estatus'] ?? 'activo') == 'activo').length;
+    final pendientesCount = pacientesMaps.where((p) => (p['estatus'] ?? '') == 'pendiente').length;
+    final suspendidosCount = pacientesMaps.where((p) => (p['estatus'] ?? '') == 'suspendido').length;
 
     final filtrados = _pacientesFiltradosYOrdenados;
     final paginados = _pacientesPaginados;
@@ -804,7 +801,6 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Cabecera con acciones de exportación y registro
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -876,12 +872,11 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
         ),
         const SizedBox(height: 16),
 
-        // Chips rápidos de estatus
         Wrap(
           spacing: 10,
           runSpacing: 10,
           children: [
-            _chipFiltro(tema, 'Todos (${_pacientes.length})', ''),
+            _chipFiltro(tema, 'Todos (${pacientesMaps.length})', ''),
             _chipFiltro(tema, 'Activos ($activosCount)', 'activo'),
             _chipFiltro(tema, 'Pendientes ($pendientesCount)', 'pendiente'),
             _chipFiltro(tema, 'Suspendidos ($suspendidosCount)', 'suspendido'),
@@ -889,7 +884,6 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
         ),
         const SizedBox(height: 14),
 
-        // Barra avanzada de búsqueda, filtros y ordenamiento
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -933,9 +927,9 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SizedBox(
-                    width: 210,
+                    width: 220,
                     child: DropdownButtonFormField<String>(
-                      initialValue: _paisesDisponibles.contains(_filtroPais) ? _filtroPais : '',
+                      value: _paisesDisponibles.contains(_filtroPais) ? _filtroPais : '',
                       isDense: true,
                       decoration: InputDecoration(
                         labelText: 'País',
@@ -954,9 +948,9 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                     ),
                   ),
                   SizedBox(
-                    width: 210,
+                    width: 220,
                     child: DropdownButtonFormField<String>(
-                      initialValue: _filtroCitas,
+                      value: _filtroCitas,
                       isDense: true,
                       decoration: InputDecoration(
                         labelText: 'Historial de Citas',
@@ -974,9 +968,9 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                     ),
                   ),
                   SizedBox(
-                    width: 230,
+                    width: 235,
                     child: DropdownButtonFormField<String>(
-                      initialValue: _orden,
+                      value: _orden,
                       isDense: true,
                       decoration: InputDecoration(
                         labelText: 'Ordenar por',
@@ -1020,7 +1014,6 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
         ),
         const SizedBox(height: 16),
 
-        // Contenido principal
         if (_cargando)
           Center(
             child: Padding(
@@ -1095,7 +1088,6 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
         borderRadius: BorderRadius.circular(14),
         child: Column(
           children: [
-            // Cabecera 100% ancho
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
               color: tema.primary.withValues(alpha: 0.08),
@@ -1108,7 +1100,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                   Expanded(flex: 2, child: Text('Ubicación', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
                   Expanded(flex: 2, child: Text('Última Cita', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
                   Expanded(flex: 2, child: Text('Estatus', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
-                  SizedBox(width: 125, child: Text('Acciones', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                  const SizedBox(width: 125, child: Text('Acciones', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
                 ],
               ),
             ),
