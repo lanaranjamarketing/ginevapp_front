@@ -313,25 +313,25 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
       case 0:
         return _construirVistaHome(tema, esEscritorio);
       case 1:
-      return MedicosMasterTab(
-      key: const ValueKey('tab-medicos-master'),
-       usuario: _usuarioActual,
-      );
+        return MedicosMasterTab(
+          key: const ValueKey('tab-medicos-master'),
+          usuario: _usuarioActual,
+        );
+      case 3:
+        return PlanesMasterTab(
+          key: const ValueKey('tab-planes-master'),
+          usuario: _usuarioActual,
+        );
       case 4:
         return NotificacionesMasterTab(
           key: const ValueKey('tab-notificaciones-master'),
           usuario: _usuarioActual,
         );
       case 5:
-      return AparienciaMasterTab(
-      key: const ValueKey('tab-apariencia-master'),
-      usuario: _usuarioActual,
-      );
-      case 6:
-      return PlanesMasterTab(
-      key: const ValueKey('tab-planes-master'),
-      usuario: _usuarioActual,
-      );
+        return AparienciaMasterTab(
+          key: const ValueKey('tab-apariencia-master'),
+          usuario: _usuarioActual,
+        );
       default:
         final label = _itemsMenu[_indiceTab]['label'] as String;
         final icono = _itemsMenu[_indiceTab]['icono'] as IconData;
