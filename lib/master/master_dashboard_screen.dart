@@ -5,6 +5,7 @@ import '../core/theme_service.dart';
 import '../auth/login_screen.dart';
 import 'tabs/notificaciones_master_tab.dart';
 import 'tabs/medicos_master_tab.dart';
+import 'tabs/apariencia_master_tab.dart';
 
 class MasterDashboardScreen extends StatefulWidget {
   final Map usuario;
@@ -320,6 +321,11 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
           key: const ValueKey('tab-notificaciones-master'),
           usuario: _usuarioActual,
         );
+      case 5:
+      return AparienciaMasterTab(
+      key: const ValueKey('tab-apariencia-master'),
+      usuario: _usuarioActual,
+      );
       default:
         final label = _itemsMenu[_indiceTab]['label'] as String;
         final icono = _itemsMenu[_indiceTab]['icono'] as IconData;
