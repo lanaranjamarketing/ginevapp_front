@@ -1,0 +1,1401 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:web/web.dart' as web;
+import 'dart:js_interop';
+import '../../core/api_service.dart';
+import '../../core/theme_service.dart';
+
+class PacientesMasterTab extends StatefulWidget {
+  final Map usuario;
+  final VoidCallback? onActualizado;
+
+  const PacientesMasterTab({
+    super.key,
+    required this.usuario,
+    this.onActualizado,
+  });
+
+  @override
+  State<PacientesMasterTab> createState() => _PacientesMasterTabState();
+}
+
+class _PacientesMasterTabState extends State<PacientesMasterTab> {
+  final TextEditingController _busquedaCtrl = TextEditingController();
+
+  String _filtroEstatus = '';
+  String _filtroPais = '';
+  String _filtroCitas = 'todos'; // todos | con_citas | sin_citas
+  String _orden = 'recientes'; // recientes | nombre_asc | nombre_desc | ultima_cita_desc
+
+  int _paginaActual = 1;
+  int _porPagina = 25; // 15, 25, 50, 100, 0 (Todos)
+
+  bool _cargando = true;
+  List _pacientes = [];
+
+  int get _masterId {
+    final uid = int.tryParse((widget.usuario['user_id'] ?? '0').toString()) ?? 0;
+    if (uid > 0) return uid;
+    return int.tryParse((widget.usuario['id'] ?? '0').toString()) ?? 0;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarPacientes();
+  }
+
+  @override
+  void dispose() {
+    _busquedaCtrl.dispose();
+    super.dispose();
+  }
+
+  Future _cargarPacientes() async {
+    setState(() => _cargando = true);
+    final res = await ApiService.obtenerUsuariosMaster(
+      masterId: _masterId,
+      rol: 'gm_paciente',
+      q: _busquedaCtrl.text.trim(),
+      estatus: _filtroEstatus,
+    );
+
+    if (!mounted) return;
+
+    List lista = [];
+    if (res is Map && res['status'] == 'success' && res['usuarios'] is List) {
+      lista = res['usuarios'] as List;
+    }
+
+    setState(() {
+      _pacientes = lista;
+      _paginaActual = 1;
+      _cargando = false;
+    });
+  }
+
+  String _detectarPais(Map p) {
+    final raw = (p['pais'] ?? '').toString().trim();
+    if (raw.isNotEmpty) return raw;
+    final wa = (p['whatsapp'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+    if (wa.startsWith('58')) return 'Venezuela';
+    if (wa.startsWith('57')) return 'Colombia';
+    if (wa.startsWith('34')) return 'España';
+    if (wa.startsWith('1')) return 'Estados Unidos';
+    if (wa.startsWith('52')) return 'México';
+    if (wa.startsWith('54')) return 'Argentina';
+    if (wa.startsWith('56')) return 'Chile';
+    if (wa.startsWith('51')) return 'Perú';
+    if (wa.startsWith('593')) return 'Ecuador';
+    if (wa.startsWith('507')) return 'Panamá';
+    return 'Venezuela';
+  }
+
+  String _banderaPais(String pais) {
+    final l = pais.toLowerCase();
+    if (l.contains('venezuela')) return '🇻🇪';
+    if (l.contains('colombia')) return '🇨🇴';
+    if (l.contains('españa') || l.contains('espana')) return '🇪🇸';
+    if (l.contains('estados unidos') || l.contains('usa') || l.contains('eeuu')) return '🇺🇸';
+    if (l.contains('méxico') || l.contains('mexico')) return '🇲🇽';
+    if (l.contains('argentina')) return '🇦🇷';
+    if (l.contains('chile')) return '🇨🇱';
+    if (l.contains('perú') || l.contains('peru')) return '🇵🇪';
+    if (l.contains('ecuador')) return '🇪🇨';
+    if (l.contains('panamá') || l.contains('panama')) return '🇵🇦';
+    return '🌎';
+  }
+
+  List<String> get _paisesDisponibles {
+    final setPaises = <String>{};
+    for (final item in _pacientes) {
+      if (item is Map) {
+        setPaises.add(_detectarPais(item));
+      }
+    }
+    final list = setPaises.toList()..sort();
+    return list;
+  }
+
+  List get _pacientesFiltradosYOrdenados {
+    final q = _busquedaCtrl.text.trim().toLowerCase();
+
+    final filtrados = _pacientes.whereType().where((p) {
+      if (_filtroEstatus.isNotEmpty) {
+        final est = (p['estatus'] ?? 'activo').toString().toLowerCase();
+        if (est != _filtroEstatus) return false;
+      }
+
+      if (_filtroPais.isNotEmpty) {
+        if (_detectarPais(p).toLowerCase() != _filtroPais.toLowerCase()) return false;
+      }
+
+      final ultCita = (p['ultima_cita'] ?? '').toString().trim();
+      final tieneCita = ultCita.isNotEmpty && ultCita != '0000-00-00' && ultCita != 'null';
+      if (_filtroCitas == 'con_citas' && !tieneCita) return false;
+      if (_filtroCitas == 'sin_citas' && tieneCita) return false;
+
+      if (q.isNotEmpty) {
+        final nom = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.toLowerCase();
+        final ced = '${p['tipo_identificacion'] ?? ''}${p['cedula'] ?? ''}'.toLowerCase();
+        final wa = (p['whatsapp'] ?? '').toString().toLowerCase();
+        final em = (p['email'] ?? '').toString().toLowerCase();
+        final estGeo = (p['estado'] ?? '').toString().toLowerCase();
+        if (!nom.contains(q) &&
+            !ced.contains(q) &&
+            !wa.contains(q) &&
+            !em.contains(q) &&
+            !estGeo.contains(q)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
+
+    filtrados.sort((a, b) {
+      if (_orden == 'nombre_asc') {
+        final na = '${a['nombre'] ?? ''} ${a['apellido'] ?? ''}'.trim().toLowerCase();
+        final nb = '${b['nombre'] ?? ''} ${b['apellido'] ?? ''}'.trim().toLowerCase();
+        return na.compareTo(nb);
+      }
+      if (_orden == 'nombre_desc') {
+        final na = '${a['nombre'] ?? ''} ${a['apellido'] ?? ''}'.trim().toLowerCase();
+        final nb = '${b['nombre'] ?? ''} ${b['apellido'] ?? ''}'.trim().toLowerCase();
+        return nb.compareTo(na);
+      }
+      if (_orden == 'ultima_cita_desc') {
+        final ca = (a['ultima_cita'] ?? '').toString();
+        final cb = (b['ultima_cita'] ?? '').toString();
+        return cb.compareTo(ca);
+      }
+      final ia = int.tryParse((a['id'] ?? '0').toString()) ?? 0;
+      final ib = int.tryParse((b['id'] ?? '0').toString()) ?? 0;
+      return ib.compareTo(ia);
+    });
+
+    return filtrados;
+  }
+
+  List get _pacientesPaginados {
+    final lista = _pacientesFiltradosYOrdenados;
+    if (_porPagina <= 0 || lista.length <= _porPagina) return lista;
+    final inicio = (_paginaActual - 1) * _porPagina;
+    if (inicio >= lista.length) return [];
+    final fin = (inicio + _porPagina).clamp(0, lista.length);
+    return lista.sublist(inicio, fin);
+  }
+
+  int get _totalPaginas {
+    final total = _pacientesFiltradosYOrdenados.length;
+    if (_porPagina <= 0 || total == 0) return 1;
+    return (total / _porPagina).ceil();
+  }
+
+  String _formatearFecha(String raw) {
+    final clean = raw.trim();
+    if (clean.isEmpty || clean == '0000-00-00' || clean == 'null') {
+      return 'Sin citas';
+    }
+    final soloFecha = clean.split(' ').first;
+    final partes = soloFecha.split('-');
+    if (partes.length == 3) {
+      return '${partes[2]}/${partes[1]}/${partes[0]}';
+    }
+    return soloFecha;
+  }
+
+  void _notificar(String mensaje, {bool esError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(mensaje),
+        backgroundColor: esError ? Colors.red.shade700 : Colors.green.shade700,
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // EXPORTACIÓN A CSV (UTF-8 CON BOM PARA EXCEL)
+  // ===========================================================================
+  void _exportarCsv() {
+    final datos = _pacientesFiltradosYOrdenados;
+    if (datos.isEmpty) {
+      _notificar('No hay pacientes filtrados para exportar.', esError: true);
+      return;
+    }
+
+    String escapar(dynamic val) {
+      final s = (val ?? '').toString().replaceAll('\r', ' ').replaceAll('\n', ' ').trim();
+      return '"${s.replaceAll('"', '""')}"';
+    }
+
+    final buffer = StringBuffer();
+    buffer.writeln(
+      'ID;Identificacion;Nombre;Apellido;Edad;Genero;WhatsApp;Correo;Pais;Estado;Total Citas;Fecha Ultima Cita;Estatus',
+    );
+
+    for (final p in datos) {
+      final uid = (p['user_id'] ?? p['id'] ?? '').toString();
+      final doc = '${p['tipo_identificacion'] ?? 'V'}-${p['cedula'] ?? ''}';
+      final nom = (p['nombre'] ?? '').toString();
+      final ape = (p['apellido'] ?? '').toString();
+      final edad = (p['edad'] ?? '').toString();
+      final sexo = (p['sexo'] ?? '').toString();
+      final wa = (p['whatsapp'] ?? '').toString();
+      final email = (p['email'] ?? '').toString();
+      final pais = _detectarPais(p);
+      final estado = (p['estado'] ?? '').toString();
+      final totCitas = (p['total_citas'] ?? '0').toString();
+      final ultCita = _formatearFecha((p['ultima_cita'] ?? '').toString());
+      final estatus = (p['estatus'] ?? 'activo').toString().toUpperCase();
+
+      buffer.writeln([
+        escapar(uid),
+        escapar(doc),
+        escapar(nom),
+        escapar(ape),
+        escapar(edad),
+        escapar(sexo),
+        escapar(wa),
+        escapar(email),
+        escapar(pais),
+        escapar(estado),
+        escapar(totCitas),
+        escapar(ultCita),
+        escapar(estatus),
+      ].join(';'));
+    }
+
+    final bom = [0xEF, 0xBB, 0xBF];
+    final bytes = Uint8List.fromList([...bom, ...utf8.encode(buffer.toString())]);
+    final fechaArchivo = DateTime.now().toIso8601String().split('T').first;
+    _descargarArchivoWeb(bytes, 'pacientes_ginevapp_$fechaArchivo.csv', 'text/csv;charset=utf-8;');
+    _notificar('CSV exportado (${datos.length} pacientes).');
+  }
+
+  // ===========================================================================
+  // EXPORTACIÓN A PDF NATIVO EN ORIENTACIÓN HORIZONTAL (A4 LANDSCAPE 842x595)
+  // ===========================================================================
+  void _exportarPdfHorizontal() {
+    final datos = _pacientesFiltradosYOrdenados;
+    if (datos.isEmpty) {
+      _notificar('No hay pacientes filtrados para exportar.', esError: true);
+      return;
+    }
+
+    String limpiarPdf(String texto, {int maxLen = 36}) {
+      const acentos = 'áéíóúÁÉÍÓÚñÑüÜ°';
+      const sinAcentos = 'aeiouAEIOUnNuUo';
+      var out = texto;
+      for (int i = 0; i < acentos.length; i++) {
+        out = out.replaceAll(acentos[i], sinAcentos[i]);
+      }
+      out = out.replaceAll(RegExp(r'[^\x20-\x7E]'), ' ');
+      out = out.replaceAll(r'\', r'\\').replaceAll('(', r'\(').replaceAll(')', r'\)');
+      if (out.length > maxLen) {
+        out = '${out.substring(0, maxLen - 2)}..';
+      }
+      return out;
+    }
+
+    const int filasPorPagina = 22;
+    final totalPaginas = (datos.length / filasPorPagina).ceil();
+    final ahora = DateTime.now();
+    final fechaGen =
+        '${ahora.day.toString().padLeft(2, '0')}/${ahora.month.toString().padLeft(2, '0')}/${ahora.year} ${ahora.hour.toString().padLeft(2, '0')}:${ahora.minute.toString().padLeft(2, '0')}';
+
+    // Estructura PDF 1.4 Landscape (842 x 595 pt)
+    final objetos = <String>[];
+    // 1: Catalog, 2: Pages, 3: Font Regular, 4: Font Bold
+    objetos.add('<< /Type /Catalog /Pages 2 0 R >>');
+    objetos.add(''); // Placeholder Pages
+    objetos.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+    objetos.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+
+    final pageIds = <int>[];
+
+    for (int pag = 0; pag < totalPaginas; pag++) {
+      final inicio = pag * filasPorPagina;
+      final fin = (inicio + filasPorPagina).clamp(0, datos.length);
+      final slice = datos.sublist(inicio, fin);
+
+      final sb = StringBuffer();
+      // Banda superior oscura
+      sb.writeln('0.11 0.22 0.35 rg');
+      sb.writeln('28 532 786 40 re f');
+
+      // Título blanco
+      sb.writeln('1 1 1 rg');
+      sb.writeln('BT /F2 13 Tf 40 554 Td (GINEVAPP - DIRECTORIO GLOBAL DE PACIENTES) Tj ET');
+      sb.writeln('BT /F1 9 Tf 40 540 Td (Reporte Administrativo Horizontal | Generado: $fechaGen | Total registros: ${datos.length}) Tj ET');
+
+      // Cabecera de tabla
+      sb.writeln('0.91 0.94 0.97 rg');
+      sb.writeln('28 504 786 22 re f');
+      sb.writeln('0.12 0.16 0.22 rg');
+      sb.writeln('BT /F2 8.5 Tf');
+      sb.writeln('34 512 Td (N) Tj');
+      sb.writeln('26 0 Td (CEDULA) Tj');
+      sb.writeln('82 0 Td (PACIENTE) Tj');
+      sb.writeln('168 0 Td (EDAD/SEXO) Tj');
+      sb.writeln('72 0 Td (WHATSAPP) Tj');
+      sb.writeln('92 0 Td (CORREO ELECTRONICO) Tj');
+      sb.writeln('146 0 Td (PAIS / ESTADO) Tj');
+      sb.writeln('108 0 Td (ULTIMA CITA) Tj');
+      sb.writeln('62 0 Td (ESTATUS) Tj');
+      sb.writeln('ET');
+
+      double y = 486;
+      for (int i = 0; i < slice.length; i++) {
+        final p = slice[i];
+        final numFila = inicio + i + 1;
+        if (i.isOdd) {
+          sb.writeln('0.97 0.98 0.99 rg');
+          sb.writeln('28 ${y - 5} 786 19 re f');
+        }
+        sb.writeln('0.88 0.90 0.93 RG 0.4 w');
+        sb.writeln('28 ${y - 5} m 814 ${y - 5} l S');
+
+        final doc = limpiarPdf('${p['tipo_identificacion'] ?? 'V'}-${p['cedula'] ?? ''}', maxLen: 15);
+        final nom = limpiarPdf('${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.trim(), maxLen: 30);
+        final edadVal = (p['edad'] ?? '').toString();
+        final sexoVal = (p['sexo'] ?? '').toString();
+        final edadSexo = limpiarPdf('${edadVal.isNotEmpty && edadVal != '0' ? '$edadVal a' : '-'} / ${sexoVal.isNotEmpty ? sexoVal[0] : '-'}', maxLen: 12);
+        final wa = limpiarPdf('+${p['whatsapp'] ?? ''}', maxLen: 16);
+        final email = limpiarPdf((p['email'] ?? '-').toString(), maxLen: 26);
+        final paisEst = limpiarPdf('${_detectarPais(p)}${(p['estado'] ?? '').toString().isNotEmpty ? ' - ${p['estado']}' : ''}', maxLen: 20);
+        final totC = (p['total_citas'] ?? '0').toString();
+        final ultCita = limpiarPdf('${_formatearFecha((p['ultima_cita'] ?? '').toString())} ($totC)', maxLen: 16);
+        final est = limpiarPdf((p['estatus'] ?? 'activo').toString().toUpperCase(), maxLen: 11);
+
+        sb.writeln('0.15 0.18 0.22 rg');
+        sb.writeln('BT /F1 8 Tf');
+        sb.writeln('34 $y Td ($numFila) Tj');
+        sb.writeln('26 0 Td ($doc) Tj');
+        sb.writeln('82 0 Td ($nom) Tj');
+        sb.writeln('168 0 Td ($edadSexo) Tj');
+        sb.writeln('72 0 Td ($wa) Tj');
+        sb.writeln('92 0 Td ($email) Tj');
+        sb.writeln('146 0 Td ($paisEst) Tj');
+        sb.writeln('108 0 Td ($ultCita) Tj');
+        sb.writeln('62 0 Td ($est) Tj');
+        sb.writeln('ET');
+
+        y -= 19.5;
+      }
+
+      // Pie de página
+      sb.writeln('0.45 0.50 0.56 rg');
+      sb.writeln('BT /F1 8 Tf 28 22 Td (GinevApp Master Admin - Documento generado automaticamente) Tj ET');
+      sb.writeln('BT /F2 8 Tf 740 22 Td (Pagina ${pag + 1} de $totalPaginas) Tj ET');
+
+      final streamStr = sb.toString();
+      final contentObjNum = objetos.length + 1;
+      objetos.add('<< /Length ${streamStr.length} >>\nstream\n$streamStr\nendstream');
+
+      final pageObjNum = objetos.length + 1;
+      pageIds.add(pageObjNum);
+      objetos.add(
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents $contentObjNum 0 R >>',
+      );
+    }
+
+    final kidsStr = pageIds.map((id) => '$id 0 R').join(' ');
+    objetos[1] = '<< /Type /Pages /Kids [$kidsStr] /Count ${pageIds.length} >>';
+
+    final pdfBuffer = StringBuffer();
+    pdfBuffer.writeln('%PDF-1.4');
+    final offsets = <int>[0];
+
+    for (int i = 0; i < objetos.length; i++) {
+      offsets.add(pdfBuffer.length);
+      pdfBuffer.writeln('${i + 1} 0 obj');
+      pdfBuffer.writeln(objetos[i]);
+      pdfBuffer.writeln('endobj');
+    }
+
+    final xrefOffset = pdfBuffer.length;
+    pdfBuffer.writeln('xref');
+    pdfBuffer.writeln('0 ${objetos.length + 1}');
+    pdfBuffer.writeln('0000000000 65535 f ');
+    for (int i = 1; i <= objetos.length; i++) {
+      pdfBuffer.writeln('${offsets[i].toString().padLeft(10, '0')} 00000 n ');
+    }
+    pdfBuffer.writeln('trailer');
+    pdfBuffer.writeln('<< /Size ${objetos.length + 1} /Root 1 0 R >>');
+    pdfBuffer.writeln('startxref');
+    pdfBuffer.writeln('$xrefOffset');
+    pdfBuffer.writeln('%%EOF');
+
+    final pdfBytes = Uint8List.fromList(latin1.encode(pdfBuffer.toString()));
+    final fechaArchivo = DateTime.now().toIso8601String().split('T').first;
+    _descargarArchivoWeb(pdfBytes, 'pacientes_ginevapp_horizontal_$fechaArchivo.pdf', 'application/pdf');
+    _notificar('PDF Horizontal exportado (${datos.length} pacientes).');
+  }
+
+  void _descargarArchivoWeb(Uint8List bytes, String filename, String mimeType) {
+    final blob = web.Blob(
+      [bytes.toJS].toJS,
+      web.BlobPropertyBag(type: mimeType),
+    );
+    final url = web.URL.createObjectURL(blob);
+    final anchor = web.document.createElement('a') as web.HTMLAnchorElement;
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    web.URL.revokeObjectURL(url);
+  }
+
+  // ===========================================================================
+  // CRUD DE PACIENTES (EDITAR, ESTADO, ELIMINAR)
+  // ===========================================================================
+  Future _cambiarEstatus(Map pac, String nuevoEstatus) async {
+    final id = int.tryParse((pac['id'] ?? '0').toString()) ?? 0;
+    if (id <= 0) return;
+
+    final res = await ApiService.cambiarEstadoUsuarioMaster(
+      masterId: _masterId,
+      id: id,
+      estatus: nuevoEstatus,
+    );
+
+    if (res is Map && res['status'] == 'success') {
+      _notificar(res['mensaje'] ?? 'Estado actualizado.');
+      await _cargarPacientes();
+      widget.onActualizado?.call();
+    } else {
+      _notificar(
+        (res is Map ? res['mensaje'] : null) ?? 'No se pudo cambiar el estado.',
+        esError: true,
+      );
+    }
+  }
+
+  Future _confirmarEliminar(Map pac) async {
+    final tema = AppThemeController.instance;
+    final nombre = '${pac['nombre'] ?? ''} ${pac['apellido'] ?? ''}'.trim();
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: tema.surface,
+        title: Text('Eliminar Paciente', style: TextStyle(color: tema.textPrimary, fontWeight: FontWeight.bold)),
+        content: Text(
+          '¿Seguro que deseas eliminar permanentemente al paciente $nombre del sistema?',
+          style: TextStyle(color: tema.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancelar', style: TextStyle(color: tema.textSecondary)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true) return;
+    final id = int.tryParse((pac['id'] ?? '0').toString()) ?? 0;
+    final res = await ApiService.eliminarUsuarioMaster(_masterId, id);
+
+    if (res is Map && res['status'] == 'success') {
+      _notificar(res['mensaje'] ?? 'Paciente eliminado.');
+      await _cargarPacientes();
+      widget.onActualizado?.call();
+    } else {
+      _notificar(
+        (res is Map ? res['mensaje'] : null) ?? 'Error al eliminar paciente.',
+        esError: true,
+      );
+    }
+  }
+
+  void _abrirModalPaciente({Map? paciente}) {
+    final tema = AppThemeController.instance;
+    final esEdicion = paciente != null;
+
+    String tipoId = (paciente?['tipo_identificacion'] ?? 'V').toString();
+    if (!['V', 'E', 'J', 'P'].contains(tipoId)) tipoId = 'V';
+    String sexo = (paciente?['sexo'] ?? 'Femenino').toString();
+    if (!['Femenino', 'Masculino'].contains(sexo)) sexo = 'Femenino';
+    String estatus = (paciente?['estatus'] ?? 'activo').toString();
+    if (!['activo', 'pendiente', 'suspendido', 'inactivo'].contains(estatus)) estatus = 'activo';
+
+    final cedulaCtrl = TextEditingController(text: (paciente?['cedula'] ?? '').toString());
+    final nombreCtrl = TextEditingController(text: (paciente?['nombre'] ?? '').toString());
+    final apellidoCtrl = TextEditingController(text: (paciente?['apellido'] ?? '').toString());
+    final edadCtrl = TextEditingController(text: (paciente?['edad'] ?? '').toString());
+    final whatsappCtrl = TextEditingController(text: (paciente?['whatsapp'] ?? '').toString());
+    final emailCtrl = TextEditingController(text: (paciente?['email'] ?? '').toString());
+    final paisCtrl = TextEditingController(text: (paciente?['pais'] ?? 'Venezuela').toString());
+    final estadoCtrl = TextEditingController(text: (paciente?['estado'] ?? '').toString());
+    final dirCtrl = TextEditingController(text: (paciente?['direccion_detalle'] ?? '').toString());
+
+    bool guardando = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return AlertDialog(
+              backgroundColor: tema.surface,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                children: [
+                  Icon(Icons.person_outline, color: tema.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      esEdicion ? 'Editar Ficha de Paciente' : 'Registrar Nuevo Paciente',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: guardando ? null : () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close, size: 20),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 540,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 90,
+                            child: DropdownButtonFormField<String>(
+                              initialValue: tipoId,
+                              decoration: const InputDecoration(labelText: 'Tipo', border: OutlineInputBorder()),
+                              items: ['V', 'E', 'J', 'P']
+                                  .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                                  .toList(),
+                              onChanged: (v) => setModalState(() => tipoId = v ?? 'V'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: cedulaCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'Cédula / Pasaporte *', border: OutlineInputBorder()),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            width: 90,
+                            child: TextField(
+                              controller: edadCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(labelText: 'Edad', border: OutlineInputBorder()),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: nombreCtrl,
+                              decoration: const InputDecoration(labelText: 'Nombre *', border: OutlineInputBorder()),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: apellidoCtrl,
+                              decoration: const InputDecoration(labelText: 'Apellido *', border: OutlineInputBorder()),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: whatsappCtrl,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(labelText: 'WhatsApp (58412...) *', border: OutlineInputBorder()),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: emailCtrl,
+                              keyboardType: TextInputType.emailAddress,
+                              decoration: const InputDecoration(labelText: 'Correo Electrónico', border: OutlineInputBorder()),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: sexo,
+                              decoration: const InputDecoration(labelText: 'Género', border: OutlineInputBorder()),
+                              items: ['Femenino', 'Masculino']
+                                  .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                                  .toList(),
+                              onChanged: (v) => setModalState(() => sexo = v ?? 'Femenino'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: estatus,
+                              decoration: const InputDecoration(labelText: 'Estatus Cuenta', border: OutlineInputBorder()),
+                              items: const [
+                                DropdownMenuItem(value: 'activo', child: Text('Activo')),
+                                DropdownMenuItem(value: 'pendiente', child: Text('Pendiente')),
+                                DropdownMenuItem(value: 'suspendido', child: Text('Suspendido')),
+                                DropdownMenuItem(value: 'inactivo', child: Text('Inactivo')),
+                              ],
+                              onChanged: (v) => setModalState(() => estatus = v ?? 'activo'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: paisCtrl,
+                              decoration: const InputDecoration(labelText: 'País', border: OutlineInputBorder()),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: estadoCtrl,
+                              decoration: const InputDecoration(labelText: 'Estado / Región', border: OutlineInputBorder()),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: dirCtrl,
+                        decoration: const InputDecoration(labelText: 'Dirección de habitación', border: OutlineInputBorder()),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: guardando ? null : () => Navigator.pop(ctx),
+                  child: Text('Cancelar', style: TextStyle(color: tema.textSecondary)),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: tema.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                  ),
+                  onPressed: guardando
+                      ? null
+                      : () async {
+                          if (nombreCtrl.text.trim().isEmpty ||
+                              cedulaCtrl.text.trim().isEmpty ||
+                              whatsappCtrl.text.trim().isEmpty) {
+                            _notificar('Cédula, nombre y WhatsApp son obligatorios.', esError: true);
+                            return;
+                          }
+                          setModalState(() => guardando = true);
+
+                          final payload = {
+                            if (esEdicion) 'id': paciente['id'],
+                            'rol_medico': 'gm_paciente',
+                            'tipo_identificacion': tipoId,
+                            'cedula': cedulaCtrl.text.trim(),
+                            'edad': int.tryParse(edadCtrl.text.trim()) ?? 0,
+                            'sexo': sexo,
+                            'nombre': nombreCtrl.text.trim(),
+                            'apellido': apellidoCtrl.text.trim(),
+                            'whatsapp': whatsappCtrl.text.trim(),
+                            'email': emailCtrl.text.trim(),
+                            'pais': paisCtrl.text.trim(),
+                            'estado': estadoCtrl.text.trim(),
+                            'direccion_detalle': dirCtrl.text.trim(),
+                            'estatus': estatus,
+                          };
+
+                          final res = await ApiService.guardarUsuarioMaster(_masterId, payload);
+                          if (!ctx.mounted) return;
+                          setModalState(() => guardando = false);
+
+                          if (res is Map && res['status'] == 'success') {
+                            Navigator.pop(ctx);
+                            _notificar(res['mensaje'] ?? 'Paciente guardado.');
+                            await _cargarPacientes();
+                            widget.onActualizado?.call();
+                          } else {
+                            _notificar(
+                              (res is Map ? res['mensaje'] : null) ?? 'Error al guardar paciente.',
+                              esError: true,
+                            );
+                          }
+                        },
+                  icon: guardando
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.save, size: 18),
+                  label: Text(esEdicion ? 'Guardar Cambios' : 'Registrar Paciente'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _badgeEstatus(String estatus) {
+    final est = estatus.toLowerCase().trim();
+    Color bg = Colors.green.shade100;
+    Color fg = Colors.green.shade900;
+    String texto = 'ACTIVO';
+
+    if (est == 'pendiente') {
+      bg = Colors.amber.shade100;
+      fg = Colors.amber.shade900;
+      texto = 'PENDIENTE';
+    } else if (est == 'suspendido') {
+      bg = Colors.red.shade100;
+      fg = Colors.red.shade900;
+      texto = 'SUSPENDIDO';
+    } else if (est == 'inactivo') {
+      bg = Colors.grey.shade200;
+      fg = Colors.grey.shade800;
+      texto = 'INACTIVO';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+      child: Text(texto, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: fg)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = AppThemeController.instance;
+    final esEscritorio = MediaQuery.of(context).size.width >= 900;
+
+    final activosCount = _pacientes.where((p) => (p['estatus'] ?? 'activo') == 'activo').length;
+    final pendientesCount = _pacientes.where((p) => (p['estatus'] ?? '') == 'pendiente').length;
+    final suspendidosCount = _pacientes.where((p) => (p['estatus'] ?? '') == 'suspendido').length;
+
+    final filtrados = _pacientesFiltradosYOrdenados;
+    final paginados = _pacientesPaginados;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Cabecera con acciones de exportación y registro
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: tema.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: tema.borderSoft),
+          ),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Directorio Global de Pacientes',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Consulta, filtra y exporta los pacientes registrados en toda la plataforma junto con su última visita médica.',
+                    style: TextStyle(fontSize: 13, color: tema.textSecondary),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.teal.shade800,
+                      side: BorderSide(color: Colors.teal.shade300),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: filtrados.isEmpty ? null : _exportarCsv,
+                    icon: const Icon(Icons.table_view_outlined, size: 18),
+                    label: const Text('Exportar CSV', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red.shade800,
+                      side: BorderSide(color: Colors.red.shade300),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: filtrados.isEmpty ? null : _exportarPdfHorizontal,
+                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                    label: const Text('PDF Horizontal', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tema.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: () => _abrirModalPaciente(),
+                    icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                    label: const Text('Nuevo Paciente', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Chips rápidos de estatus
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            _chipFiltro(tema, 'Todos (${_pacientes.length})', ''),
+            _chipFiltro(tema, 'Activos ($activosCount)', 'activo'),
+            _chipFiltro(tema, 'Pendientes ($pendientesCount)', 'pendiente'),
+            _chipFiltro(tema, 'Suspendidos ($suspendidosCount)', 'suspendido'),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // Barra avanzada de búsqueda, filtros y ordenamiento
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: tema.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: tema.borderSoft),
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _busquedaCtrl,
+                      onChanged: (_) => setState(() => _paginaActual = 1),
+                      onSubmitted: (_) => _cargarPacientes(),
+                      decoration: InputDecoration(
+                        hintText: 'Buscar por nombre, apellido, cédula, WhatsApp, correo o estado...',
+                        prefixIcon: Icon(Icons.search, color: tema.primary),
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tema.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    ),
+                    onPressed: _cargarPacientes,
+                    child: const Text('Actualizar'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 210,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _paisesDisponibles.contains(_filtroPais) ? _filtroPais : '',
+                      isDense: true,
+                      decoration: InputDecoration(
+                        labelText: 'País',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('Todos los países')),
+                        ..._paisesDisponibles.map(
+                          (p) => DropdownMenuItem(value: p, child: Text('${_banderaPais(p)} $p')),
+                        ),
+                      ],
+                      onChanged: (v) => setState(() {
+                        _filtroPais = v ?? '';
+                        _paginaActual = 1;
+                      }),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 210,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _filtroCitas,
+                      isDense: true,
+                      decoration: InputDecoration(
+                        labelText: 'Historial de Citas',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'todos', child: Text('Todos los pacientes')),
+                        DropdownMenuItem(value: 'con_citas', child: Text('Con citas registradas')),
+                        DropdownMenuItem(value: 'sin_citas', child: Text('Sin citas aún')),
+                      ],
+                      onChanged: (v) => setState(() {
+                        _filtroCitas = v ?? 'todos';
+                        _paginaActual = 1;
+                      }),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 230,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _orden,
+                      isDense: true,
+                      decoration: InputDecoration(
+                        labelText: 'Ordenar por',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'recientes', child: Text('Registro más reciente')),
+                        DropdownMenuItem(value: 'ultima_cita_desc', child: Text('Última cita más reciente')),
+                        DropdownMenuItem(value: 'nombre_asc', child: Text('Nombre (A - Z)')),
+                        DropdownMenuItem(value: 'nombre_desc', child: Text('Nombre (Z - A)')),
+                      ],
+                      onChanged: (v) => setState(() {
+                        _orden = v ?? 'recientes';
+                        _paginaActual = 1;
+                      }),
+                    ),
+                  ),
+                  if (_busquedaCtrl.text.isNotEmpty ||
+                      _filtroEstatus.isNotEmpty ||
+                      _filtroPais.isNotEmpty ||
+                      _filtroCitas != 'todos')
+                    TextButton.icon(
+                      onPressed: () {
+                        _busquedaCtrl.clear();
+                        setState(() {
+                          _filtroEstatus = '';
+                          _filtroPais = '';
+                          _filtroCitas = 'todos';
+                          _orden = 'recientes';
+                          _paginaActual = 1;
+                        });
+                        _cargarPacientes();
+                      },
+                      icon: Icon(Icons.filter_alt_off_outlined, size: 18, color: tema.primary),
+                      label: Text('Limpiar filtros', style: TextStyle(color: tema.primary)),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Contenido principal
+        if (_cargando)
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.all(36),
+              child: CircularProgressIndicator(color: tema.primary),
+            ),
+          )
+        else if (filtrados.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
+            decoration: BoxDecoration(
+              color: tema.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: tema.borderSoft),
+            ),
+            child: Column(
+              children: [
+                Icon(Icons.people_outline, size: 42, color: tema.textSecondary),
+                const SizedBox(height: 10),
+                Text(
+                  'No se encontraron pacientes con los filtros seleccionados.',
+                  style: TextStyle(fontSize: 14, color: tema.textSecondary),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          if (esEscritorio)
+            _construirTablaAnchoCompleto(tema, paginados)
+          else
+            _construirListaMovil(tema, paginados),
+          const SizedBox(height: 14),
+          _construirPaginador(tema, filtrados.length),
+        ],
+      ],
+    );
+  }
+
+  Widget _chipFiltro(AppThemeController tema, String label, String valor) {
+    final seleccionado = _filtroEstatus == valor;
+    return ChoiceChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          fontSize: 12,
+          color: seleccionado ? Colors.white : tema.textPrimary,
+        ),
+      ),
+      selected: seleccionado,
+      selectedColor: tema.primary,
+      backgroundColor: tema.surface,
+      onSelected: (_) {
+        setState(() {
+          _filtroEstatus = valor;
+          _paginaActual = 1;
+        });
+        _cargarPacientes();
+      },
+    );
+  }
+
+  Widget _construirTablaAnchoCompleto(AppThemeController tema, List filas) {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: tema.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tema.borderSoft),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Column(
+          children: [
+            // Cabecera 100% ancho
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              color: tema.primary.withValues(alpha: 0.08),
+              child: Row(
+                children: [
+                  Expanded(flex: 3, child: Text('Paciente', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                  Expanded(flex: 2, child: Text('Identificación', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                  Expanded(flex: 2, child: Text('Edad / Género', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                  Expanded(flex: 3, child: Text('Contacto', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                  Expanded(flex: 2, child: Text('Ubicación', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                  Expanded(flex: 2, child: Text('Última Cita', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                  Expanded(flex: 2, child: Text('Estatus', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                  SizedBox(width: 125, child: Text('Acciones', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: tema.textPrimary))),
+                ],
+              ),
+            ),
+            ...filas.map((p) {
+              final nombre = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.trim();
+              final cedula = '${p['tipo_identificacion'] ?? 'V'}-${p['cedula'] ?? ''}';
+              final edad = int.tryParse((p['edad'] ?? '0').toString()) ?? 0;
+              final sexo = (p['sexo'] ?? '-').toString();
+              final wa = (p['whatsapp'] ?? '').toString();
+              final email = (p['email'] ?? '').toString();
+              final pais = _detectarPais(p);
+              final estadoGeo = (p['estado'] ?? '').toString();
+              final ultCita = _formatearFecha((p['ultima_cita'] ?? '').toString());
+              final totCitas = int.tryParse((p['total_citas'] ?? '0').toString()) ?? 0;
+              final estatus = (p['estatus'] ?? 'activo').toString();
+
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: tema.borderSoft)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(nombre, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: tema.textPrimary)),
+                          Text('ID: ${p['user_id'] ?? p['id']}', style: TextStyle(fontSize: 11, color: tema.textSecondary)),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(cedula, style: TextStyle(fontSize: 13, color: tema.textPrimary)),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(edad > 0 ? '$edad años' : 'Sin edad', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tema.textPrimary)),
+                          Text(sexo, style: TextStyle(fontSize: 11, color: tema.textSecondary)),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      flex: 3,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('+$wa', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tema.textPrimary)),
+                          if (email.isNotEmpty)
+                            Text(email, style: TextStyle(fontSize: 11, color: tema.textSecondary), overflow: TextOverflow.ellipsis),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: InkWell(
+                        onTap: () => setState(() {
+                          _filtroPais = _filtroPais == pais ? '' : pais;
+                          _paginaActual = 1;
+                        }),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${_banderaPais(pais)} $pais', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tema.textPrimary)),
+                            if (estadoGeo.isNotEmpty)
+                              Text(estadoGeo, style: TextStyle(fontSize: 11, color: tema.textSecondary), overflow: TextOverflow.ellipsis),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            ultCita,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: ultCita == 'Sin citas' ? tema.textSecondary : tema.primary,
+                            ),
+                          ),
+                          Text(
+                            '$totCitas cita(s) total',
+                            style: TextStyle(fontSize: 11, color: tema.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Align(alignment: Alignment.centerLeft, child: _badgeEstatus(estatus)),
+                    ),
+                    SizedBox(
+                      width: 125,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (estatus != 'activo')
+                            IconButton(
+                              tooltip: 'Activar Paciente',
+                              onPressed: () => _cambiarEstatus(p, 'activo'),
+                              icon: Icon(Icons.check_circle_outline, color: Colors.green.shade700, size: 19),
+                            )
+                          else
+                            IconButton(
+                              tooltip: 'Suspender Acceso',
+                              onPressed: () => _cambiarEstatus(p, 'suspendido'),
+                              icon: Icon(Icons.block_outlined, color: Colors.orange.shade800, size: 19),
+                            ),
+                          IconButton(
+                            tooltip: 'Editar Ficha',
+                            onPressed: () => _abrirModalPaciente(paciente: p),
+                            icon: Icon(Icons.edit_outlined, color: Colors.blue.shade700, size: 19),
+                          ),
+                          IconButton(
+                            tooltip: 'Eliminar',
+                            onPressed: () => _confirmarEliminar(p),
+                            icon: Icon(Icons.delete_outline, color: Colors.red.shade700, size: 19),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _construirListaMovil(AppThemeController tema, List filas) {
+    return Column(
+      children: filas.map((p) {
+        final nombre = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.trim();
+        final cedula = '${p['tipo_identificacion'] ?? 'V'}-${p['cedula'] ?? ''}';
+        final pais = _detectarPais(p);
+        final ultCita = _formatearFecha((p['ultima_cita'] ?? '').toString());
+        final totCitas = int.tryParse((p['total_citas'] ?? '0').toString()) ?? 0;
+        final estatus = (p['estatus'] ?? 'activo').toString();
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: tema.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: tema.borderSoft),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(nombre, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: tema.textPrimary)),
+                  ),
+                  _badgeEstatus(estatus),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text('$cedula • ${_banderaPais(pais)} $pais', style: TextStyle(fontSize: 12, color: tema.textSecondary)),
+              const SizedBox(height: 4),
+              Text('WhatsApp: +${p['whatsapp'] ?? ''}', style: TextStyle(fontSize: 12, color: tema.textPrimary)),
+              const SizedBox(height: 4),
+              Text(
+                'Última cita: $ultCita ($totCitas en total)',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tema.primary),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (estatus != 'activo')
+                    OutlinedButton.icon(
+                      onPressed: () => _cambiarEstatus(p, 'activo'),
+                      icon: const Icon(Icons.check_circle_outline, size: 16),
+                      label: const Text('Activar'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: () => _abrirModalPaciente(paciente: p),
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('Editar'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _confirmarEliminar(p),
+                    icon: Icon(Icons.delete_outline, size: 16, color: Colors.red.shade700),
+                    label: Text('Eliminar', style: TextStyle(color: Colors.red.shade700)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _construirPaginador(AppThemeController tema, int totalRegistros) {
+    final totalPags = _totalPaginas;
+    final inicio = totalRegistros == 0
+        ? 0
+        : (_porPagina <= 0 ? 1 : ((_paginaActual - 1) * _porPagina) + 1);
+    final fin = _porPagina <= 0
+        ? totalRegistros
+        : (_paginaActual * _porPagina).clamp(0, totalRegistros);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: tema.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: tema.borderSoft),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 10,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Mostrar:', style: TextStyle(fontSize: 12, color: tema.textSecondary)),
+              const SizedBox(width: 8),
+              DropdownButton<int>(
+                value: _porPagina,
+                underline: const SizedBox.shrink(),
+                items: const [
+                  DropdownMenuItem(value: 15, child: Text('15')),
+                  DropdownMenuItem(value: 25, child: Text('25')),
+                  DropdownMenuItem(value: 50, child: Text('50')),
+                  DropdownMenuItem(value: 100, child: Text('100')),
+                  DropdownMenuItem(value: 0, child: Text('Todos')),
+                ],
+                onChanged: (v) {
+                  setState(() {
+                    _porPagina = v ?? 25;
+                    _paginaActual = 1;
+                  });
+                },
+              ),
+              const SizedBox(width: 14),
+              Text(
+                'Mostrando $inicio - $fin de $totalRegistros pacientes',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tema.textPrimary),
+              ),
+            ],
+          ),
+          if (_porPagina > 0)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _paginaActual > 1
+                      ? () => setState(() => _paginaActual--)
+                      : null,
+                  icon: const Icon(Icons.chevron_left, size: 18),
+                  label: const Text('Anterior'),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    'Página $_paginaActual de $totalPags',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _paginaActual < totalPags
+                      ? () => setState(() => _paginaActual++)
+                      : null,
+                  icon: const Icon(Icons.chevron_right, size: 18),
+                  label: const Text('Siguiente'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}

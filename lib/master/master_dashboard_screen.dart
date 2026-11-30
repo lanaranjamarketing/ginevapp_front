@@ -5,6 +5,7 @@ import '../core/theme_service.dart';
 import '../auth/login_screen.dart';
 import 'tabs/notificaciones_master_tab.dart';
 import 'tabs/medicos_master_tab.dart';
+import 'tabs/pacientes_master_tab.dart';
 import 'tabs/apariencia_master_tab.dart';
 import 'tabs/planes_master_tab.dart';
 
@@ -291,14 +292,14 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
                   label: _itemsMenu[1]['label'] as String,
                 ),
                 NavigationDestination(
-                  icon: Icon(_itemsMenu[4]['icono'] as IconData, color: tema.textSecondary),
-                  selectedIcon: Icon(_itemsMenu[4]['icono'] as IconData, color: tema.primary),
-                  label: 'Correo',
+                  icon: Icon(_itemsMenu[2]['icono'] as IconData, color: tema.textSecondary),
+                  selectedIcon: Icon(_itemsMenu[2]['icono'] as IconData, color: tema.primary),
+                  label: _itemsMenu[2]['label'] as String,
                 ),
                 NavigationDestination(
                   icon: Icon(
                     Icons.apps_rounded,
-                    color: _indiceTab >= 2 && _indiceTab != 4 ? tema.primary : tema.textSecondary,
+                    color: _indiceTab >= 3 ? tema.primary : tema.textSecondary,
                   ),
                   selectedIcon: Icon(Icons.apps_rounded, color: tema.primary),
                   label: 'Más',
@@ -316,6 +317,13 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
         return MedicosMasterTab(
           key: const ValueKey('tab-medicos-master'),
           usuario: _usuarioActual,
+          onActualizado: _cargarDatosGlobalesHome,
+        );
+      case 2:
+        return PacientesMasterTab(
+          key: const ValueKey('tab-pacientes-master'),
+          usuario: _usuarioActual,
+          onActualizado: _cargarDatosGlobalesHome,
         );
       case 3:
         return PlanesMasterTab(
@@ -785,10 +793,10 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
 
   Widget _construirTarjetaAccionesRapidas(AppThemeController tema) {
     final List acciones = [
-      {'icono': Icons.mark_email_read_outlined, 'label': 'Correo y Plantillas HTML', 'tab': 4},
       {'icono': Icons.person_add_alt_1_outlined, 'label': 'Gestionar Médicos', 'tab': 1},
+      {'icono': Icons.people_outline, 'label': 'Directorio Pacientes', 'tab': 2},
       {'icono': Icons.card_membership_outlined, 'label': 'Planes y Suscripciones', 'tab': 3},
-      {'icono': Icons.palette_outlined, 'label': 'Paleta de Colores', 'tab': 5},
+      {'icono': Icons.mark_email_read_outlined, 'label': 'Correo y Plantillas HTML', 'tab': 4},
     ];
 
     return Container(
