@@ -61,8 +61,8 @@ class _AjustesSedesCardState extends State<AjustesSedesCard> {
     'lechería': [10.1942, -64.6914],
   };
 
-  List> get _ubicacionesLimpias {
-    final resultado = >[];
+    List get _ubicacionesLimpias {
+    final resultado = [];
     for (final raw in widget.ubicacionesPermitidas) {
       if (raw is Map) {
         final activo = (raw['activo'] ?? 1).toString();
