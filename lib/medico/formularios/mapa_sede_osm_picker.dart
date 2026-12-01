@@ -52,7 +52,8 @@ class _MapaSedeOsmPickerState extends State<MapaSedeOsmPicker> {
 
     if (latParsed != null && lngParsed != null) {
       final nuevoPunto = LatLng(latParsed, lngParsed);
-      final cambioPunto = (nuevoPunto.latitude - _puntoSeleccionado.latitude).abs() > 0.000001 ||
+      final cambioPunto = !moverMapa ||
+          (nuevoPunto.latitude - _puntoSeleccionado.latitude).abs() > 0.000001 ||
           (nuevoPunto.longitude - _puntoSeleccionado.longitude).abs() > 0.000001;
 
       _puntoSeleccionado = nuevoPunto;
@@ -335,6 +336,7 @@ class _MapaSedeOsmPickerState extends State<MapaSedeOsmPicker> {
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: SizedBox(
+              width: double.infinity,
               height: 250,
               child: Stack(
                 children: [

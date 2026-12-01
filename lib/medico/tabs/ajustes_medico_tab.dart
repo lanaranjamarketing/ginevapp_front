@@ -5,8 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
+import '../formularios/ajustes_sedes_card.dart';
 import '../formularios/firma_medico_card.dart';
-import '../formularios/mapa_sede_osm_picker.dart';
 
 class AjustesMedicoTab extends StatefulWidget {
   final Map usuario;
@@ -49,6 +49,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
 
   Map<String, dynamic> _perfil = {};
   List _especialidadesCatalogo = [];
+  List _ubicacionesPermitidas = [];
   List _calendarios = [];
   List _asistentes = [];
 
@@ -328,17 +329,24 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       final perfilRaw = data['perfil'] is Map ? (data['perfil'] as Map) : _usuarioActual;
       _perfil = Map<String, dynamic>.from(perfilRaw);
       _especialidadesCatalogo = List.from(data['especialidades'] ?? []);
+      _ubicacionesPermitidas = List.from(data['ubicaciones_permitidas'] ?? []);
       _calendarios = List.from(data['calendarios'] ?? []);
       _asistentes = List.from(data['asistentes'] ?? []);
     } else {
       _perfil = Map<String, dynamic>.from(_usuarioActual);
     }
 
-    if (_especialidadesCatalogo.isEmpty) {
+    if (_especialidadesCatalogo.isEmpty || _ubicacionesPermitidas.isEmpty) {
       final catRes = await ApiService.obtenerCatalogos();
       if (!mounted) return;
       if (catRes is Map && catRes['status'] == 'success' && catRes['data'] is Map) {
-        _especialidadesCatalogo = List.from((catRes['data'] as Map)['especialidades'] ?? []);
+        final catData = catRes['data'] as Map;
+        if (_especialidadesCatalogo.isEmpty) {
+          _especialidadesCatalogo = List.from(catData['especialidades'] ?? []);
+        }
+        if (_ubicacionesPermitidas.isEmpty) {
+          _ubicacionesPermitidas = List.from(catData['ubicaciones_permitidas'] ?? []);
+        }
       }
     }
 
@@ -519,6 +527,26 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       'lat': TextEditingController(text: lat),
       'lng': TextEditingController(text: lng),
     };
+  }
+
+  void _agregarNuevaSede() {
+    setState(() {
+      _sedesItems.add(_crearControladoresSede());
+    });
+  }
+
+  void _eliminarSedeIndividual(int idx) {
+    if (_sedesItems.length <= 1) return;
+    setState(() {
+      final sede = _sedesItems[idx];
+      (sede['pais'] as TextEditingController).dispose();
+      (sede['estado'] as TextEditingController).dispose();
+      (sede['ciudad'] as TextEditingController).dispose();
+      (sede['direccion'] as TextEditingController).dispose();
+      (sede['lat'] as TextEditingController).dispose();
+      (sede['lng'] as TextEditingController).dispose();
+      _sedesItems.removeAt(idx);
+    });
   }
 
   void _notificar(String msg, {bool esError = false}) {
@@ -1057,7 +1085,20 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
         const SizedBox(height: 12),
         _construirTarjetaBancarios(tema, esEscritorio),
         const SizedBox(height: 12),
-        _construirBloqueSedesCompleto(tema, esEscritorio),
+        AjustesSedesCard(
+          expandido: _expandidoSedes,
+          completado: _sedesCompleto,
+          sedesItems: _sedesItems,
+          ubicacionesPermitidas: _ubicacionesPermitidas,
+          indiceSedeGuardando: _indiceSedeGuardando,
+          onToggle: () => setState(() => _expandidoSedes = !_expandidoSedes),
+          onAgregarSede: _agregarNuevaSede,
+          onEliminarSede: _eliminarSedeIndividual,
+          onGuardarSede: _guardarSedeIndividual,
+          onUbicacionCambiada: (_, __, ___, ____) {
+            if (mounted) setState(() {});
+          },
+        ),
       ],
     );
 
@@ -1112,7 +1153,6 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
         _construirSeccionCalendarios(tema, esEscritorio, agendasHabilitadas, sedesNombres),
         const SizedBox(height: 20),
 
-        // Fila con Código QR de Recepción y BioLink Único lado a lado
         if (esEscritorio)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1804,119 +1844,6 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
               child: child,
             ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _construirBloqueSedesCompleto(AppThemeController tema, bool esEscritorio) {
-    final resumenSedes = _sedesCompleto
-        ? '${(_perfil['sedes'] as List).length} sede(s) registrada(s) • ${(_sedesItems.first['direccion'] as TextEditingController).text}'
-        : 'Consultorios, dirección detallada y ubicación en mapa OpenStreetMap';
-
-    return _tarjetaAcordeonBloque(
-      tema,
-      numero: 5,
-      titulo: 'Sedes de Atención',
-      resumen: resumenSedes,
-      completado: _sedesCompleto,
-      expandido: _expandidoSedes,
-      onToggle: () => setState(() => _expandidoSedes = !_expandidoSedes),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: tema.primary,
-                  side: BorderSide(color: tema.primary),
-                ),
-                onPressed: () {
-                  setState(() => _sedesItems.add(_crearControladoresSede()));
-                },
-                icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                label: const Text('+ Agregar otra Sede'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          ...List.generate(_sedesItems.length, (idx) {
-            final sede = _sedesItems[idx];
-            final guardandoEsta = _indiceSedeGuardando == idx;
-
-            return Container(
-              margin: const EdgeInsets.only(bottom: 14),
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: tema.background,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: tema.borderSoft),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Sede de Consulta #${idx + 1}',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: tema.primary),
-                      ),
-                      if (_sedesItems.length > 1)
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline, color: Colors.red),
-                          onPressed: () {
-                            setState(() {
-                              (sede['pais'] as TextEditingController).dispose();
-                              (sede['estado'] as TextEditingController).dispose();
-                              (sede['ciudad'] as TextEditingController).dispose();
-                              (sede['direccion'] as TextEditingController).dispose();
-                              (sede['lat'] as TextEditingController).dispose();
-                              (sede['lng'] as TextEditingController).dispose();
-                              _sedesItems.removeAt(idx);
-                            });
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  _filaDosColumnas(
-                    esEscritorio,
-                    _campoTexto(tema, sede['pais'] as TextEditingController, 'País'),
-                    _campoTexto(tema, sede['estado'] as TextEditingController, 'Estado', hint: 'Ej: Distrito Capital / Carabobo / Zulia'),
-                  ),
-                  const SizedBox(height: 10),
-                  _filaDosColumnas(
-                    esEscritorio,
-                    _campoTexto(tema, sede['ciudad'] as TextEditingController, 'Ciudad', hint: 'Ej: Caracas / Valencia / Maracaibo'),
-                    _campoTexto(
-                      tema,
-                      sede['direccion'] as TextEditingController,
-                      'Dirección detallada (Calle, edificio, piso, consultorio) *',
-                      hint: 'Ej: Av. Principal, Centro Médico Caracas, Piso 2, Cons. 204',
-                    ),
-                  ),
-                  MapaSedeOsmPicker(
-                    paisCtrl: sede['pais'] as TextEditingController,
-                    estadoCtrl: sede['estado'] as TextEditingController,
-                    ciudadCtrl: sede['ciudad'] as TextEditingController,
-                    direccionCtrl: sede['direccion'] as TextEditingController,
-                    latCtrl: sede['lat'] as TextEditingController,
-                    lngCtrl: sede['lng'] as TextEditingController,
-                  ),
-                  const SizedBox(height: 12),
-                  _botonGuardarBloque(
-                    tema,
-                    texto: guardandoEsta ? 'Guardando Sede...' : 'Guardar Sede',
-                    cargando: guardandoEsta,
-                    onPressed: () => _guardarSedeIndividual(idx),
-                  ),
-                ],
-              ),
-            );
-          }),
         ],
       ),
     );
