@@ -1,5 +1,5 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
-import 'dart:html' as html;
+import '../../../core/web_utils.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme_service.dart';
 import 'finanzas_helpers.dart';
@@ -274,7 +274,7 @@ class LibroDiarioMedicoView extends StatelessWidget {
           child: InkWell(
             onTap: () {
               if (pdfUrl.isNotEmpty) {
-                html.window.open(pdfUrl, '_blank');
+                abrirUrlExterna(pdfUrl);
               } else {
                 onConfirmarYFacturar(r);
               }

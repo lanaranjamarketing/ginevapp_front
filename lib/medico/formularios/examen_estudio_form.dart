@@ -1,24 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:js_interop';
 import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:web/web.dart' as web;
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 
 class _ArchivoEstudioSeleccionado {
   final String name;
   final Uint8List bytes;
-  final web.File rawWebFile;
   final int size;
   final String extension;
 
   _ArchivoEstudioSeleccionado({
     required this.name,
     required this.bytes,
-    required this.rawWebFile,
   })  : size = bytes.length,
         extension = name.contains('.') ? name.split('.').last.toLowerCase() : '';
 }
@@ -97,7 +94,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
   final _descripcionCtrl = TextEditingController();
   final _observacionesMedicoCtrl = TextEditingController();
 
-  final List _archivosAdjuntos = [];
+  final List<_ArchivoEstudioSeleccionado> _archivosAdjuntos = [];
   final List<String> _archivosExistentes = [];
   bool _guardando = false;
 
@@ -222,42 +219,29 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
     }).toList();
   }
 
-  Future _seleccionarArchivos() async {
+  Future<void> _seleccionarArchivos() async {
     try {
-      final input = web.document.createElement('input') as web.HTMLInputElement;
-      input.type = 'file';
-      input.multiple = true;
-      input.accept = '.pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,image/*,application/pdf';
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'doc', 'docx'],
+      );
 
-      final completer = Completer<void>();
-      input.onChange.listen((_) {
-        if (!completer.isCompleted) completer.complete();
-      });
+      if (files.isEmpty) return;
 
-      input.click();
-      await completer.future;
+      for (final file in files) {
+        final bytes = await file.readAsBytes();
+        if (bytes.isEmpty) continue;
 
-      final files = input.files;
-      if (files == null || files.length == 0) return;
-
-      for (int i = 0; i < files.length; i++) {
-        final webFile = files.item(i);
-        if (webFile == null) continue;
-        final jsBuffer = await webFile.arrayBuffer().toDart;
-        final bytes = jsBuffer.toDart.asUint8List();
-
-        final yaExiste = _archivosAdjuntos.any((f) {
-          if (f is! _ArchivoEstudioSeleccionado) return false;
-          return f.name == webFile.name && f.size == bytes.length;
-        });
+        final yaExiste = _archivosAdjuntos.any(
+          (f) => f.name == file.name && f.size == bytes.length,
+        );
 
         if (!yaExiste && mounted) {
           setState(() {
             _archivosAdjuntos.add(
               _ArchivoEstudioSeleccionado(
-                name: webFile.name,
+                name: file.name,
                 bytes: bytes,
-                rawWebFile: webFile,
               ),
             );
           });
@@ -274,73 +258,66 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
     }
   }
 
-  Future _enviarConFormDataNativo({
+  Future _enviarConMultipart({
     required String url,
     required String tipoFinal,
   }) async {
-    final completer = Completer();
-    final formData = web.FormData();
+    final request = http.MultipartRequest('POST', Uri.parse(url));
+    request.headers['Accept'] = 'application/json';
 
     if (_esEdicion) {
-      formData.append('examen_id', _examenId.toString().toJS);
-      formData.append('_method', 'PUT'.toJS);
-      formData.append('archivos_existentes', jsonEncode(_archivosExistentes).toJS);
+      request.fields['examen_id'] = _examenId.toString();
+      request.fields['_method'] = 'PUT';
+      request.fields['archivos_existentes'] = jsonEncode(_archivosExistentes);
     }
-    formData.append('medico_id', widget.medicoId.toString().toJS);
-    formData.append('paciente_id', _pacienteIdSel!.toString().toJS);
-    formData.append('historia_id', _historiaIdSel.toString().toJS);
-    formData.append('tipo_examen', tipoFinal.toJS);
-    formData.append('estado_examen', _estatusSel.toJS);
-    formData.append('responsable_carga', _responsableCargaSel.toJS);
-    formData.append('descripcion_solicitud', _descripcionCtrl.text.trim().toJS);
-    formData.append('observaciones', _observacionesMedicoCtrl.text.trim().toJS);
-    formData.append('observaciones_medico', _observacionesMedicoCtrl.text.trim().toJS);
+    request.fields['medico_id'] = widget.medicoId.toString();
+    request.fields['paciente_id'] = _pacienteIdSel!.toString();
+    request.fields['historia_id'] = _historiaIdSel.toString();
+    request.fields['tipo_examen'] = tipoFinal;
+    request.fields['estado_examen'] = _estatusSel;
+    request.fields['responsable_carga'] = _responsableCargaSel;
+    request.fields['descripcion_solicitud'] = _descripcionCtrl.text.trim();
+    request.fields['observaciones'] = _observacionesMedicoCtrl.text.trim();
+    request.fields['observaciones_medico'] = _observacionesMedicoCtrl.text.trim();
 
     for (int i = 0; i < _archivosAdjuntos.length; i++) {
       final item = _archivosAdjuntos[i];
-      if (item is! _ArchivoEstudioSeleccionado) continue;
-      formData.append('archivos[]', item.rawWebFile, item.name);
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'archivos[]',
+          item.bytes,
+          filename: item.name,
+        ),
+      );
       if (i == 0) {
-        formData.append('archivo', item.rawWebFile, item.name);
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'archivo',
+            item.bytes,
+            filename: item.name,
+          ),
+        );
       }
     }
 
-    final xhr = web.XMLHttpRequest();
-    xhr.open('POST', url);
-    xhr.setRequestHeader('Accept', 'application/json');
+    final streamedResponse = await request.send();
+    final response = await http.Response.fromStream(streamedResponse);
 
-    xhr.onLoad.listen((_) {
-      if (completer.isCompleted) return;
-      try {
-        final texto = xhr.responseText;
-        final decoded = jsonDecode(texto);
-        if (decoded is Map) {
-          completer.complete(Map.from(decoded));
-          return;
-        }
-        completer.complete({
-          'status': 'error',
-          'mensaje': 'Respuesta inesperada del servidor (HTTP ${xhr.status}): $texto',
-        });
-      } catch (e) {
-        completer.complete({
-          'status': 'error',
-          'mensaje': 'Error al leer respuesta HTTP ${xhr.status}: ${xhr.responseText}',
-        });
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map) {
+        return Map.from(decoded);
       }
-    });
-
-    xhr.onError.listen((_) {
-      if (!completer.isCompleted) {
-        completer.complete({
-          'status': 'error',
-          'mensaje': 'Error de red/CORS al subir el archivo (HTTP ${xhr.status}).',
-        });
-      }
-    });
-
-    xhr.send(formData);
-    return completer.future;
+      return {
+        'status': 'error',
+        'mensaje': 'Respuesta inesperada del servidor (HTTP ${response.statusCode}): ${response.body}',
+      };
+    } catch (_) {
+      return {
+        'status': 'error',
+        'mensaje': 'Error al leer respuesta HTTP ${response.statusCode}: ${response.body}',
+      };
+    }
   }
 
   Future _enviarExamenBackend({required String tipoFinal}) async {
@@ -350,7 +327,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
 
     try {
       if (_archivosAdjuntos.isNotEmpty && !_subeElPaciente) {
-        return await _enviarConFormDataNativo(
+        return await _enviarConMultipart(
           url: urlStr,
           tipoFinal: tipoFinal,
         );
@@ -391,7 +368,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
     return {'status': 'error', 'mensaje': 'No se pudo conectar con /api/archivo/examenes'};
   }
 
-  Future _guardar() async {
+  Future<void> _guardar() async {
     if (_pacienteIdSel == null || _pacienteIdSel! <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -420,7 +397,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
     if (!mounted) return;
     setState(() => _guardando = false);
 
-    if (res is Map && res['status'] == 'success') {
+    if (res['status'] == 'success') {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -431,7 +408,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
       );
       widget.onGuardadoExitoso?.call();
     } else {
-      final msg = res is Map ? res['mensaje'] : null;
+      final msg = res['mensaje'];
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: Colors.red.shade700,
@@ -478,7 +455,6 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 1. PACIENTE
               Text(
                 'Paciente: *',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: tema.textPrimary),
@@ -599,7 +575,6 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
                 ),
               const SizedBox(height: 12),
 
-              // 2. CONSULTA ASOCIADA
               Text(
                 'Asociar a Consulta Completada (Opcional):',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: tema.textPrimary),
@@ -643,7 +618,6 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
               ),
               const SizedBox(height: 12),
 
-              // 3. TIPO DE ESTUDIO Y ESTATUS
               Row(
                 children: [
                   Expanded(
@@ -740,7 +714,6 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
               ],
               const SizedBox(height: 12),
 
-              // 4. RESPONSABLE DE SUBIR LOS ARCHIVOS (MÉDICO vs PACIENTE)
               Text(
                 '¿Quién subirá los resultados / archivos del estudio? *',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: tema.textPrimary),
@@ -783,7 +756,6 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
               ),
               const SizedBox(height: 12),
 
-              // 5. DESCRIPCIÓN / SOLICITUD
               Text(
                 'Descripción / Solicitud del Estudio:',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: tema.textPrimary),
@@ -802,7 +774,6 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
               ),
               const SizedBox(height: 12),
 
-              // 6. OBSERVACIONES DEL MÉDICO
               Text(
                 'Observaciones del Médico:',
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: tema.textPrimary),
@@ -821,7 +792,6 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
               ),
               const SizedBox(height: 14),
 
-              // 7. ARCHIVOS YA GUARDADOS (EN MODO EDICIÓN)
               if (_esEdicion && _archivosExistentes.isNotEmpty) ...[
                 Text(
                   'Archivos ya adjuntos (${_archivosExistentes.length}):',
@@ -857,7 +827,6 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
                 const SizedBox(height: 12),
               ],
 
-              // 8. CARGA DE NUEVOS ARCHIVOS
               if (_subeElPaciente && !_esEdicion)
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -922,7 +891,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
                     spacing: 8,
                     runSpacing: 8,
                     children: List.generate(_archivosAdjuntos.length, (idx) {
-                      final f = _archivosAdjuntos[idx] as _ArchivoEstudioSeleccionado;
+                      final f = _archivosAdjuntos[idx];
                       final esPdf = f.extension == 'pdf';
                       return Chip(
                         backgroundColor: tema.primary.withValues(alpha: 0.1),

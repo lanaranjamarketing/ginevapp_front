@@ -1,6 +1,6 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:convert';
-import 'dart:html' as html;
+import '../../../core/web_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../../core/api_service.dart';
@@ -308,7 +308,7 @@ class FinanzasModalesDialog {
                                         final url = comprobanteUrl.startsWith('http')
                                             ? comprobanteUrl
                                             : '${ApiService.baseUrl.replaceAll('/api', '')}$comprobanteUrl';
-                                        html.window.open(url, '_blank');
+                                        abrirUrlExterna(url);
                                       },
                                       icon: const Icon(Icons.attachment, size: 15),
                                       label: const Text('Ver Comprobante',

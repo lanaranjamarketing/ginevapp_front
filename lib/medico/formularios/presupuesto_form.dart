@@ -1,6 +1,6 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:convert';
-import 'dart:html' as html;
+import '../../core/web_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../core/api_service.dart';
@@ -307,7 +307,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
       if (data is Map && data['status'] == 'success') {
         final pdfUrl = (data['url_pdf'] ?? data['pdf_url'] ?? '').toString();
         if (pdfUrl.isNotEmpty) {
-          html.window.open(pdfUrl, '_blank');
+          abrirUrlExterna(pdfUrl);
         }
         _limpiarFormulario();
 
@@ -543,7 +543,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
               final destino = urlPdf.isNotEmpty
                   ? urlPdf
                   : '${ApiService.baseUrl.replaceAll('/api', '')}/validar-presupuesto?presupuesto=$numP';
-              html.window.open(destino, '_blank');
+              abrirUrlExterna(destino);
             },
             child: Container(
               width: 34,

@@ -1,6 +1,6 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:convert';
-import 'dart:html' as html;
+import '../../../core/web_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../../core/api_service.dart';
@@ -186,7 +186,7 @@ class _PresupuestosMedicoViewState extends State<PresupuestosMedicoView> {
           data['status'] == 'success') {
         final pdfUrl = (data['url_pdf'] ?? data['pdf_url'] ?? '').toString().trim();
         if (pdfUrl.isNotEmpty) {
-          html.window.open(pdfUrl, '_blank');
+          abrirUrlExterna(pdfUrl);
         } else {
           final itemsCopia = _itemsSeleccionados.map((e) => Map.from(e as Map)).toList();
           await PresupuestoDocDialog.mostrar(
@@ -1040,7 +1040,7 @@ class _PresupuestosMedicoViewState extends State<PresupuestosMedicoView> {
                               const SizedBox(width: 10),
                               IconButton(
                                 tooltip: 'Ver / Imprimir Presupuesto PDF',
-                                onPressed: () => html.window.open(pdfUrl, '_blank'),
+                                onPressed: () => abrirUrlExterna(pdfUrl),
                                 icon: Icon(Icons.picture_as_pdf_outlined, color: tema.primary),
                               ),
                             ],

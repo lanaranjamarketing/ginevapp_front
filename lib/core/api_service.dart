@@ -1230,6 +1230,25 @@ class ApiService {
     }
   }
 
+  static Future subirIconoPlataformaMaster(int masterId, List bytes, String filename) async {
+    try {
+      final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/master/identidad/icono'));
+      request.fields['master_id'] = masterId.toString();
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'icono',
+          bytes.cast<int>(),
+          filename: filename,
+        ),
+      );
+      final streamed = await request.send();
+      final response = await http.Response.fromStream(streamed);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al subir ícono: $e'};
+    }
+  }
+
   static Future cerrarSesion() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('token');

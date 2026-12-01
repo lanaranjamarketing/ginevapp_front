@@ -1,6 +1,6 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:convert';
-import 'dart:html' as html;
+import '../../core/web_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../core/api_service.dart';
@@ -557,7 +557,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
       if (data is Map && data['status'] == 'success') {
         final pdfUrl = (data['url_factura_pdf'] ?? '').toString();
         if (pdfUrl.isNotEmpty) {
-          html.window.open(pdfUrl, '_blank');
+          abrirUrlExterna(pdfUrl);
         }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

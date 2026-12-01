@@ -1,8 +1,7 @@
 import 'dart:convert';
-import 'dart:js_interop';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:web/web.dart' as web;
+import '../../core/web_utils.dart';
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 
@@ -224,7 +223,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     );
   }
 
-  void _exportarCsv() {
+  Future<void> _exportarCsv() async {
     final datos = _pacientesFiltradosYOrdenados;
     if (datos.isEmpty) {
       _notificar('No hay pacientes filtrados para exportar.', esError: true);
@@ -276,11 +275,15 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     final bom = [0xEF, 0xBB, 0xBF];
     final bytes = Uint8List.fromList([...bom, ...utf8.encode(buffer.toString())]);
     final fechaArchivo = DateTime.now().toIso8601String().split('T').first;
-    _descargarArchivoWeb(bytes, 'pacientes_ginevapp_$fechaArchivo.csv', 'text/csv;charset=utf-8;');
+    await descargarBytesArchivo(
+      bytes,
+      'pacientes_ginevapp_$fechaArchivo.csv',
+      mimeType: 'text/csv;charset=utf-8;',
+    );
     _notificar('CSV exportado (${datos.length} pacientes).');
   }
 
-  void _exportarPdfHorizontal() {
+  Future<void> _exportarPdfHorizontal() async {
     final datos = _pacientesFiltradosYOrdenados;
     if (datos.isEmpty) {
       _notificar('No hay pacientes filtrados para exportar.', esError: true);
@@ -427,21 +430,12 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
 
     final pdfBytes = Uint8List.fromList(latin1.encode(pdfBuffer.toString()));
     final fechaArchivo = DateTime.now().toIso8601String().split('T').first;
-    _descargarArchivoWeb(pdfBytes, 'pacientes_ginevapp_horizontal_$fechaArchivo.pdf', 'application/pdf');
-    _notificar('PDF Horizontal exportado (${datos.length} pacientes).');
-  }
-
-  void _descargarArchivoWeb(Uint8List bytes, String filename, String mimeType) {
-    final blob = web.Blob(
-      [bytes.toJS].toJS,
-      web.BlobPropertyBag(type: mimeType),
+    await descargarBytesArchivo(
+      pdfBytes,
+      'pacientes_ginevapp_horizontal_$fechaArchivo.pdf',
+      mimeType: 'application/pdf',
     );
-    final url = web.URL.createObjectURL(blob);
-    final anchor = web.document.createElement('a') as web.HTMLAnchorElement;
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.click();
-    web.URL.revokeObjectURL(url);
+    _notificar('PDF Horizontal exportado (${datos.length} pacientes).');
   }
 
   Future<void> _cambiarEstatus(Map pac, String nuevoEstatus) async {

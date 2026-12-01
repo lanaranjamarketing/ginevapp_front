@@ -1,9 +1,9 @@
-// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:async';
 import 'dart:convert';
-import 'dart:html' as html;
 import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../../core/web_utils.dart';
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 
@@ -235,7 +235,6 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
           }
         }
 
-        // Respaldo: buscar cita activa del paciente si no vino citaId
         if (citaEncontrada == null && _pacienteId > 0) {
           for (final c in citas) {
             if (c is Map && (int.tryParse((c['paciente_id'] ?? '0').toString()) ?? 0) == _pacienteId) {
@@ -312,43 +311,22 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     return '$anios años';
   }
 
-  Future _adjuntarArchivoExamen(int index) async {
-    final input = html.FileUploadInputElement()..accept = '.pdf,image/*';
-    final completer = Completer<void>();
+  Future<void> _adjuntarArchivoExamen(int index) async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
+    );
 
-    input.onChange.listen((_) {
-      final files = input.files;
-      if (files != null && files.isNotEmpty) {
-        final file = files.first;
-        final reader = html.FileReader();
-        reader.readAsArrayBuffer(file);
-        reader.onLoadEnd.listen((_) {
-          final result = reader.result;
-          if (result is ByteBuffer) {
-            final bytes = result.asUint8List();
-            if (mounted) {
-              setState(() {
-                _examenes[index].archivoBytes = bytes;
-                _examenes[index].archivoNombre = file.name;
-              });
-            }
-          } else if (result is Uint8List) {
-            if (mounted) {
-              setState(() {
-                _examenes[index].archivoBytes = result;
-                _examenes[index].archivoNombre = file.name;
-              });
-            }
-          }
-          if (!completer.isCompleted) completer.complete();
+    if (files.isNotEmpty) {
+      final file = files.first;
+      final bytes = await file.readAsBytes();
+      if (bytes.isNotEmpty && mounted) {
+        setState(() {
+          _examenes[index].archivoBytes = bytes;
+          _examenes[index].archivoNombre = file.name;
         });
-      } else if (!completer.isCompleted) {
-        completer.complete();
       }
-    });
-
-    input.click();
-    await completer.future;
+    }
   }
 
   void _mostrarModalConfirmacionFinal() {
@@ -453,7 +431,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     );
   }
 
-  Future _guardarHistoriaDefinitiva() async {
+  Future<void> _guardarHistoriaDefinitiva() async {
     setState(() => _guardando = true);
 
     final tema = AppThemeController.instance;
@@ -528,13 +506,14 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       final pdfUrl = (res['pdf_url'] ?? '').toString().trim();
 
       if (pdfUrl.isNotEmpty) {
-        html.window.open(pdfUrl, '_blank');
+        await abrirUrlExterna(pdfUrl);
       } else if (historiaId > 0) {
         final fallbackUrl =
             '${ApiService.baseUrl}/historias/pdf?id=$historiaId&color_primario=${Uri.encodeComponent(colorPrimarioHex)}&color_secundario=${Uri.encodeComponent(colorSecundarioHex)}';
-        html.window.open(fallbackUrl, '_blank');
+        await abrirUrlExterna(fallbackUrl);
       }
 
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(res['mensaje'] ?? 'Historia clínica guardada e informe PDF generado.'),

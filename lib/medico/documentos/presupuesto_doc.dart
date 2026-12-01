@@ -1,6 +1,5 @@
-// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
-import 'dart:html' as html;
 import 'package:flutter/material.dart';
+import '../../core/web_utils.dart';
 import '../../core/theme_service.dart';
 
 class PresupuestoDocDialog extends StatelessWidget {
@@ -78,7 +77,7 @@ class PresupuestoDocDialog extends StatelessWidget {
         .replaceAll('"', '&quot;');
   }
 
-  void _imprimirOExportarPdfHtml() {
+  Future<void> _imprimirOExportarPdfHtml() async {
     final nombreMedico =
         _escaparHtml('${medico['nombre'] ?? ''}${medico['apellido'] ?? ''}'.trim());
     final especialidad =
@@ -158,9 +157,11 @@ class PresupuestoDocDialog extends StatelessWidget {
 </html>
 ''';
 
-    final blob = html.Blob([contenido], 'text/html');
-    final url = html.Url.createObjectUrlFromBlob(blob);
-    html.window.open(url, '_blank');
+    await descargarTextoArchivo(
+      contenido,
+      'presupuesto_medico_$fechaHoy.html',
+      mimeType: 'text/html;charset=utf-8;',
+    );
   }
 
   @override

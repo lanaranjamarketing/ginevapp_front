@@ -1,4 +1,6 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 
@@ -15,6 +17,10 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   bool _cargando = true;
   bool _guardandoOperativos = false;
   bool _precargandoVe = false;
+  bool _subiendoIcono = false;
+  Uint8List? _iconoBytesLocal;
+  String _iconoUrlActual = '';
+  final ImagePicker _picker = ImagePicker();
 
   // Ubicaciones permitidas
   List _ubicaciones = [];
@@ -87,6 +93,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
       final cfg = resCfg['configuracion'] as Map;
       _nombrePlataformaCtrl.text = (cfg['plataforma_nombre'] ?? 'GinevApp').toString();
       _taglineCtrl.text = (cfg['plataforma_tagline'] ?? '').toString();
+      _iconoUrlActual = (cfg['plataforma_icono_url'] ?? '').toString().trim();
       _soporteWhatsappCtrl.text = (cfg['soporte_whatsapp'] ?? '').toString();
       _soporteEmailCtrl.text = (cfg['soporte_email'] ?? '').toString();
       _otpMinutosCtrl.text = (cfg['otp_expiracion_minutos'] ?? '10').toString();
@@ -101,6 +108,51 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
     }
 
     setState(() => _cargando = false);
+  }
+
+  Future<void> _seleccionarYSubirIconoPlataforma() async {
+    try {
+      final XFile? archivo = await _picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 90,
+        maxWidth: 1024,
+        maxHeight: 1024,
+      );
+      if (archivo == null) return;
+
+      final bytes = await archivo.readAsBytes();
+      if (!mounted) return;
+
+      setState(() {
+        _iconoBytesLocal = bytes;
+        _subiendoIcono = true;
+      });
+
+      final res = await ApiService.subirIconoPlataformaMaster(_masterId, bytes, archivo.name);
+      if (!mounted) return;
+
+      setState(() => _subiendoIcono = false);
+
+      if (res is Map && res['status'] == 'success') {
+        final nuevaUrl = (res['icono_url'] ?? res['plataforma_icono_url'] ?? '').toString().trim();
+        if (nuevaUrl.isNotEmpty) {
+          final sep = nuevaUrl.contains('?') ? '&' : '?';
+          setState(() {
+            _iconoUrlActual = '$nuevaUrl${sep}t=${DateTime.now().millisecondsSinceEpoch}';
+          });
+        }
+        _mostrarSnack((res['mensaje'] ?? 'Ícono de la plataforma actualizado.').toString());
+      } else {
+        _mostrarSnack(
+          (res is Map ? (res['mensaje'] ?? 'No se pudo subir el ícono.') : 'Error al subir ícono.').toString(),
+          esError: true,
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _subiendoIcono = false);
+      _mostrarSnack('Error al seleccionar ícono: $e', esError: true);
+    }
   }
 
   List<String> get _paisesDisponibles {
@@ -868,6 +920,13 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   }
 
   Widget _construirBloqueAjustesOperativos(AppThemeController tema, bool esEscritorio) {
+    ImageProvider? iconoProvider;
+    if (_iconoBytesLocal != null) {
+      iconoProvider = MemoryImage(_iconoBytesLocal!);
+    } else if (_iconoUrlActual.isNotEmpty) {
+      iconoProvider = NetworkImage(_iconoUrlActual);
+    }
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -926,6 +985,90 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
             ],
           ),
           const SizedBox(height: 18),
+
+          // Sub-bloque de Identidad: Ícono de la Plataforma
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: tema.background,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: tema.borderSoft),
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 14,
+              runSpacing: 10,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 60,
+                      height: 60,
+                      decoration: BoxDecoration(
+                        color: tema.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: tema.primary.withValues(alpha: 0.35), width: 1.5),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: iconoProvider != null
+                            ? Image(
+                                image: iconoProvider,
+                                width: 60,
+                                height: 60,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Icon(
+                                  Icons.medical_services_rounded,
+                                  color: tema.primary,
+                                  size: 30,
+                                ),
+                              )
+                            : Icon(
+                                Icons.medical_services_rounded,
+                                color: tema.primary,
+                                size: 30,
+                              ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Ícono de la Plataforma (Identidad)',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'PNG o JPG cuadrado (recomendado 512x512 o 1024x1024 px).',
+                          style: TextStyle(fontSize: 12, color: tema.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: tema.primaryDark,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: _subiendoIcono ? null : _seleccionarYSubirIconoPlataforma,
+                  icon: _subiendoIcono
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.upload_rounded, size: 18),
+                  label: Text(_subiendoIcono ? 'Subiendo ícono...' : 'Cambiar Ícono'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
 
           if (esEscritorio)
             Row(
