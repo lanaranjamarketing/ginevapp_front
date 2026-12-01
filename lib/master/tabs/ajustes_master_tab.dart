@@ -23,6 +23,9 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   String _filtroEstado = 'Todos';
   final _busquedaCtrl = TextEditingController();
 
+  // Control de países desplegados en el acordeón
+  final Set _paisesExpandidos = {};
+
   // Parámetros Operativos e Identidad
   final _nombrePlataformaCtrl = TextEditingController(text: 'GinevApp');
   final _taglineCtrl = TextEditingController();
@@ -75,7 +78,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
     final resUbi = resultados[0];
     if (resUbi is Map && resUbi['status'] == 'success') {
       final rawList = resUbi['ubicaciones'] is List ? resUbi['ubicaciones'] as List : [];
-      _ubicaciones = rawList.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      _ubicaciones = rawList.map((e) => Map.from(e as Map)).toList();
       _totalMedicosRed = int.tryParse((resUbi['total_medicos'] ?? '0').toString()) ?? 0;
     }
 
@@ -101,7 +104,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   }
 
   List<String> get _paisesDisponibles {
-    final setPaises = <String>{};
+    final setPaises = Set<String>();
     for (final u in _ubicaciones) {
       final p = (u['pais'] ?? '').toString().trim();
       if (p.isNotEmpty) setPaises.add(p);
@@ -111,7 +114,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   }
 
   List<String> get _estadosDisponibles {
-    final setEstados = <String>{};
+    final setEstados = Set<String>();
     for (final u in _ubicaciones) {
       final p = (u['pais'] ?? '').toString().trim();
       final e = (u['estado'] ?? '').toString().trim();
@@ -141,6 +144,23 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
       }
       return true;
     }).toList();
+  }
+
+  Map _agruparPorPais(List lista) {
+    final mapa = {};
+    for (final u in lista) {
+      final pais = (u['pais'] ?? 'Sin País').toString().trim();
+      if (!mapa.containsKey(pais)) {
+        mapa[pais] = [];
+      }
+      (mapa[pais] as List).add(u);
+    }
+    final clavesOrdenadas = mapa.keys.map((e) => e.toString()).toList()..sort();
+    final resultado = {};
+    for (final k in clavesOrdenadas) {
+      resultado[k] = mapa[k];
+    }
+    return resultado;
   }
 
   Future<void> _precargarVenezuela() async {
@@ -210,12 +230,34 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
     }
   }
 
-  Future<void> _abrirModalUbicacion({Map? existente}) async {
+  Future<void> _abrirModalUbicacion({Map? existente, String? paisPreseleccionado}) async {
     final tema = AppThemeController.instance;
     final esEdicion = existente != null;
-    final paisCtrl = TextEditingController(text: (existente?['pais'] ?? 'Venezuela').toString());
-    final codigoCtrl = TextEditingController(text: (existente?['codigo_pais'] ?? '+58').toString());
-    final banderaCtrl = TextEditingController(text: (existente?['bandera'] ?? '🇻🇪').toString());
+
+    String banderaInicial = (existente?['bandera'] ?? '🇻🇪').toString();
+    String codigoInicial = (existente?['codigo_pais'] ?? '+58').toString();
+    final paisInicial = (existente?['pais'] ?? paisPreseleccionado ?? 'Venezuela').toString();
+
+    if (!esEdicion && paisPreseleccionado != null) {
+      Map ref = {};
+      for (final u in _ubicaciones) {
+        if ((u['pais'] ?? '').toString().toLowerCase() == paisPreseleccionado.toLowerCase()) {
+          ref = u as Map;
+          break;
+        }
+      }
+      if (ref.isNotEmpty) {
+        banderaInicial = (ref['bandera'] ?? '🌐').toString();
+        codigoInicial = (ref['codigo_pais'] ?? '').toString();
+      } else {
+        banderaInicial = '🌐';
+        codigoInicial = '';
+      }
+    }
+
+    final paisCtrl = TextEditingController(text: paisInicial);
+    final codigoCtrl = TextEditingController(text: codigoInicial);
+    final banderaCtrl = TextEditingController(text: banderaInicial);
     final estadoCtrl = TextEditingController(text: (existente?['estado'] ?? '').toString());
     final ciudadCtrl = TextEditingController(text: (existente?['ciudad'] ?? '').toString());
     bool activo = existente == null ? true : (existente['activo'].toString() == '1');
@@ -308,9 +350,10 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
                           return;
                         }
                         setModalState(() => guardandoModal = true);
-                        final payload = <String, dynamic>{
+                        final paisGuardado = paisCtrl.text.trim();
+                        final payload = {
                           if (esEdicion) 'id': existente['id'],
-                          'pais': paisCtrl.text.trim(),
+                          'pais': paisGuardado,
                           'codigo_pais': codigoCtrl.text.trim(),
                           'bandera': banderaCtrl.text.trim(),
                           'estado': estadoCtrl.text.trim(),
@@ -320,7 +363,8 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
                         final res = await ApiService.guardarUbicacionMaster(_masterId, payload);
                         if (!mounted) return;
                         if (res is Map && res['status'] == 'success') {
-                          Navigator.pop(ctx);
+                          _paisesExpandidos.add(paisGuardado);
+                          if (ctx.mounted) Navigator.pop(ctx);
                           _mostrarSnack((res['mensaje'] ?? 'Ubicación guardada.').toString());
                           await _cargarTodo();
                         } else {
@@ -342,7 +386,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
 
   Future<void> _guardarAjustesOperativos() async {
     setState(() => _guardandoOperativos = true);
-    final payload = <String, dynamic>{
+    final payload = {
       'plataforma_nombre': _nombrePlataformaCtrl.text.trim(),
       'plataforma_tagline': _taglineCtrl.text.trim(),
       'soporte_whatsapp': _soporteWhatsappCtrl.text.trim(),
@@ -418,11 +462,8 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. GESTIÓN DE COBERTURA GEOGRÁFICA (PAÍSES / ESTADOS / CIUDADES PERMITIDAS)
         _construirBloqueCoberturaGeografica(tema, esEscritorio),
         const SizedBox(height: 20),
-
-        // 2. IDENTIDAD, SOPORTE Y REGLAS DE ACCESO OPERATIVO
         _construirBloqueAjustesOperativos(tema, esEscritorio),
       ],
     );
@@ -430,9 +471,15 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
 
   Widget _construirBloqueCoberturaGeografica(AppThemeController tema, bool esEscritorio) {
     final filtradas = _ubicacionesFiltradas;
+    final agrupadasPorPais = _agruparPorPais(filtradas);
+    final paisesEntradas = agrupadasPorPais.entries.toList();
+
     final activasCount = _ubicaciones.where((u) => u['activo'].toString() == '1').length;
     final paisesCount = _paisesDisponibles.length - 1;
     final estadosCount = _estadosDisponibles.length - 1;
+    final hayFiltroActivo = _filtroPais != 'Todos' ||
+        _filtroEstado != 'Todos' ||
+        _busquedaCtrl.text.trim().isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -444,7 +491,6 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Cabecera
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -467,7 +513,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
                         style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.textPrimary),
                       ),
                       Text(
-                        'Define los países, estados y ciudades habilitados para los consultorios y controla cuántos médicos operan en cada zona.',
+                        'Haz clic sobre cada país para desplegar o contraer sus ciudades habilitadas.',
                         style: TextStyle(fontSize: 12, color: tema.textSecondary),
                       ),
                     ],
@@ -500,7 +546,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
                     ),
                     onPressed: () => _abrirModalUbicacion(),
                     icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                    label: const Text('Agregar Ciudad', style: TextStyle(fontWeight: FontWeight.bold)),
+                    label: const Text('Agregar País / Ciudad', style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
@@ -508,7 +554,6 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
           ),
           const SizedBox(height: 16),
 
-          // Chips de métricas rápidas
           Wrap(
             spacing: 10,
             runSpacing: 8,
@@ -521,7 +566,6 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
           ),
           const SizedBox(height: 16),
 
-          // Filtros jerárquicos (País -> Estado -> Buscador)
           if (esEscritorio)
             Row(
               children: [
@@ -538,6 +582,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
                         setState(() {
                           _filtroPais = v;
                           _filtroEstado = 'Todos';
+                          if (v != 'Todos') _paisesExpandidos.add(v);
                         });
                       }
                     },
@@ -578,6 +623,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
                   setState(() {
                     _filtroPais = v;
                     _filtroEstado = 'Todos';
+                    if (v != 'Todos') _paisesExpandidos.add(v);
                   });
                 }
               },
@@ -600,8 +646,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
           ],
           const SizedBox(height: 16),
 
-          // Listado / Tabla de ubicaciones con conteo de médicos por País/Estado/Ciudad
-          if (filtradas.isEmpty)
+          if (paisesEntradas.isEmpty)
             Container(
               padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
               decoration: BoxDecoration(
@@ -610,7 +655,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
                 border: Border.all(color: tema.borderSoft),
               ),
               child: Text(
-                'No hay ubicaciones configuradas con ese criterio. Usa "Precargar Venezuela" o "Agregar Ciudad".',
+                'No hay ubicaciones configuradas con ese criterio. Usa "Precargar Venezuela" o "Agregar País / Ciudad".',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: tema.textSecondary, fontSize: 13),
               ),
@@ -619,84 +664,200 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
             ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: filtradas.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (_, idx) {
-                final u = filtradas[idx];
-                final activa = u['activo'].toString() == '1';
-                final medCiudad = int.tryParse((u['medicos_ciudad'] ?? '0').toString()) ?? 0;
-                final medEstado = int.tryParse((u['medicos_estado'] ?? '0').toString()) ?? 0;
-                final medPais = int.tryParse((u['medicos_pais'] ?? '0').toString()) ?? 0;
+              itemCount: paisesEntradas.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 8),
+              itemBuilder: (_, idxPais) {
+                final entry = paisesEntradas[idxPais];
+                final nombrePais = entry.key.toString();
+                final ciudadesPais = entry.value as List;
+
+                final primera = ciudadesPais.first as Map;
+                final bandera = (primera['bandera'] ?? '🌐').toString();
+                final codigoPais = (primera['codigo_pais'] ?? '').toString();
+                final medPais = int.tryParse((primera['medicos_pais'] ?? '0').toString()) ?? 0;
+                final ciudadesActivasPais =
+                    ciudadesPais.where((u) => u['activo'].toString() == '1').length;
+                final estadosUnicosPais = ciudadesPais
+                    .map((u) => (u['estado'] ?? '').toString().trim())
+                    .where((e) => e.isNotEmpty)
+                    .toSet()
+                    .length;
+
+                final estaExpandido = hayFiltroActivo || _paisesExpandidos.contains(nombrePais);
 
                 return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     color: tema.background,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: activa ? tema.borderSoft : Colors.red.withValues(alpha: 0.25)),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: estaExpandido ? tema.primary.withValues(alpha: 0.45) : tema.borderSoft,
+                      width: estaExpandido ? 1.3 : 1,
+                    ),
                   ),
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: [
-                      // Jerarquía País > Estado > Ciudad
-                      Row(
+                  child: Theme(
+                    data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      key: PageStorageKey('pais_acordeon_${nombrePais}_$estaExpandido'),
+                      initiallyExpanded: estaExpandido,
+                      onExpansionChanged: (abierto) {
+                        setState(() {
+                          if (abierto) {
+                            _paisesExpandidos.add(nombrePais);
+                          } else {
+                            _paisesExpandidos.remove(nombrePais);
+                          }
+                        });
+                      },
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      childrenPadding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                      leading: Text(bandera, style: const TextStyle(fontSize: 26)),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              nombrePais,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: tema.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (codigoPais.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: tema.surface,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: tema.borderSoft),
+                              ),
+                              child: Text(
+                                codigoPais,
+                                style: TextStyle(fontSize: 11, color: tema.textSecondary, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            _badgeConteo(
+                              tema,
+                              '$ciudadesActivasPais / ${ciudadesPais.length} ciudades activas',
+                              destacar: ciudadesActivasPais > 0,
+                            ),
+                            _badgeConteo(tema, '$estadosUnicosPais estado(s)', destacar: false),
+                            _badgeConteo(tema, '$medPais méd. en país', destacar: medPais > 0),
+                          ],
+                        ),
+                      ),
+                      trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            (u['bandera'] ?? '🌐').toString(),
-                            style: const TextStyle(fontSize: 20),
+                          IconButton(
+                            tooltip: 'Agregar ciudad en $nombrePais',
+                            icon: Icon(Icons.add_circle_outline, color: tema.primary),
+                            onPressed: () => _abrirModalUbicacion(paisPreseleccionado: nombrePais),
                           ),
-                          const SizedBox(width: 10),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${u['ciudad']}',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                  color: activa ? tema.textPrimary : tema.textSecondary,
+                          Icon(
+                            estaExpandido ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                            color: tema.primary,
+                          ),
+                        ],
+                      ),
+                      children: [
+                        Divider(height: 12, color: tema.borderSoft),
+                        ListView.separated(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: ciudadesPais.length,
+                          separatorBuilder: (context, index) => const SizedBox(height: 8),
+                          itemBuilder: (_, idxCiudad) {
+                            final u = ciudadesPais[idxCiudad] as Map;
+                            final activa = u['activo'].toString() == '1';
+                            final medCiudad = int.tryParse((u['medicos_ciudad'] ?? '0').toString()) ?? 0;
+                            final medEstado = int.tryParse((u['medicos_estado'] ?? '0').toString()) ?? 0;
+
+                            return Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                              decoration: BoxDecoration(
+                                color: tema.surface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: activa ? tema.borderSoft : Colors.red.withValues(alpha: 0.25),
                                 ),
                               ),
-                              Text(
-                                '${u['estado']} • ${u['pais']} (${u['codigo_pais'] ?? ''})',
-                                style: TextStyle(fontSize: 12, color: tema.textSecondary),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                              child: Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 12,
+                                runSpacing: 8,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.location_on_outlined,
+                                        size: 18,
+                                        color: activa ? tema.primary : tema.textSecondary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${u['ciudad']}',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 14,
+                                              color: activa ? tema.textPrimary : tema.textSecondary,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${u['estado']}',
+                                            style: TextStyle(fontSize: 12, color: tema.textSecondary),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
 
-                      // Contadores por Ciudad / Estado / País + Acciones
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          _badgeConteo(tema, 'Ciudad: $medCiudad méd.', destacar: medCiudad > 0),
-                          _badgeConteo(tema, 'Estado: $medEstado', destacar: false),
-                          _badgeConteo(tema, 'País: $medPais', destacar: false),
-                          Switch(
-                            value: activa,
-                            activeTrackColor: tema.primary,
-                            onChanged: (v) => _toggleEstadoUbicacion(u, v),
-                          ),
-                          IconButton(
-                            tooltip: 'Editar ubicación',
-                            icon: Icon(Icons.edit_outlined, size: 18, color: tema.primary),
-                            onPressed: () => _abrirModalUbicacion(existente: u),
-                          ),
-                          IconButton(
-                            tooltip: 'Eliminar ubicación',
-                            icon: Icon(Icons.delete_outline, size: 18, color: Colors.red.shade700),
-                            onPressed: () => _eliminarUbicacion(u),
-                          ),
-                        ],
-                      ),
-                    ],
+                                  Wrap(
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      _badgeConteo(tema, 'Ciudad: $medCiudad méd.', destacar: medCiudad > 0),
+                                      _badgeConteo(tema, 'Estado: $medEstado', destacar: false),
+                                      Switch(
+                                        value: activa,
+                                        activeTrackColor: tema.primary,
+                                        onChanged: (v) => _toggleEstadoUbicacion(u, v),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Editar ubicación',
+                                        icon: Icon(Icons.edit_outlined, size: 18, color: tema.primary),
+                                        onPressed: () => _abrirModalUbicacion(existente: u),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Eliminar ubicación',
+                                        icon: Icon(Icons.delete_outline, size: 18, color: Colors.red.shade700),
+                                        onPressed: () => _eliminarUbicacion(u),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -874,7 +1035,6 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
           ],
           const SizedBox(height: 16),
 
-          // Interruptores operativos
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: BoxDecoration(
