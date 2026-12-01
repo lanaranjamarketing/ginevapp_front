@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
@@ -37,27 +38,11 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   String _especialidadSeleccionada = 'Todas';
   String _medicoSeleccionadoId = 'Todos';
 
-  bool _mostrarMapa = true;
-  double _zoomMapa = 11.5;
+  // El mapa es secundario: oculto por defecto para dar protagonismo a los especialistas
+  bool _mostrarMapa = false;
+  double _zoomMapa = 12.0;
 
   Map? _medicoActivo;
-
-  static const Map _coordsCiudades = {
-    'caracas': [10.4806, -66.9036],
-    'chacao': [10.4910, -66.8536],
-    'el hatillo': [10.4227, -66.8260],
-    'los teques': [10.3445, -66.9989],
-    'maracaibo': [10.6427, -71.6125],
-    'valencia': [10.1621, -68.0077],
-    'maracay': [10.2469, -67.5958],
-    'barquisimeto': [10.0678, -69.3474],
-    'barcelona': [10.1363, -64.6863],
-    'lecheria': [10.1942, -64.6914],
-    'bogota': [4.7110, -74.0721],
-    'medellin': [6.2442, -75.5812],
-    'miami': [25.7617, -80.1918],
-    'madrid': [40.4168, -3.7038],
-  };
 
   @override
   void initState() {
@@ -72,9 +57,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   }
 
   List _extraerLista(dynamic fuente) {
-    if (fuente is List) {
-      return fuente;
-    }
+    if (fuente is List) return fuente;
     if (fuente is Map) {
       for (final key in ['medicos', 'data', 'items', 'servicios', 'calendarios', 'sedes', 'dias']) {
         if (fuente[key] is List) {
@@ -83,6 +66,38 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
       }
     }
     return [];
+  }
+
+  List _decodificarSedes(dynamic sedesRaw) {
+    if (sedesRaw is List) return sedesRaw;
+    if (sedesRaw is String && sedesRaw.trim().startsWith('[')) {
+      try {
+        final dec = jsonDecode(sedesRaw);
+        if (dec is List) return dec;
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  String _resolverAvatarUrl(Map m) {
+    final candidatos = [
+      m['avatar_url'],
+      m['avatar'],
+      m['foto_url'],
+      m['foto'],
+      m['imagen_url'],
+      m['perfil_avatar'],
+    ];
+    for (final c in candidatos) {
+      final url = (c ?? '').toString().trim();
+      if (url.isNotEmpty && url != 'null') {
+        if (url.startsWith('http://')) {
+          return url.replaceFirst('http://', 'https://');
+        }
+        return url;
+      }
+    }
+    return '';
   }
 
   Future _cargarCatalogoMedicos() async {
@@ -151,35 +166,34 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
             (m['especialidad'] ?? m['medico_especialidad'] ?? 'Medicina General')
                 .toString()
                 .trim();
+        m['avatar_norm'] = _resolverAvatarUrl(m);
 
-        final sedesRaw = m['sedes'];
+        final sedesRaw = _decodificarSedes(m['sedes'] ?? m['sedes_multiples']);
         final sedesList = [];
-        if (sedesRaw is List) {
-          for (final s in sedesRaw) {
-            if (s is Map) {
-              final sedeMap = Map.from(s);
-              sedeMap['pais_norm'] = (sedeMap['pais'] ?? m['pais'] ?? 'Venezuela').toString().trim();
-              sedeMap['estado_norm'] = (sedeMap['estado'] ?? m['estado'] ?? '').toString().trim();
-              sedeMap['ciudad_norm'] = (sedeMap['ciudad'] ?? sedeMap['ubicacion'] ?? '').toString().trim();
-              sedeMap['direccion_norm'] = (sedeMap['direccion'] ?? sedeMap['nombre'] ?? '').toString().trim();
-              sedesList.add(sedeMap);
-            } else if (s != null && s.toString().trim().isNotEmpty) {
-              sedesList.add({
-                'nombre': s.toString().trim(),
-                'pais_norm': (m['pais'] ?? 'Venezuela').toString().trim(),
-                'estado_norm': (m['estado'] ?? '').toString().trim(),
-                'ciudad_norm': s.toString().trim(),
-                'direccion_norm': s.toString().trim(),
-              });
-            }
+        for (final s in sedesRaw) {
+          if (s is Map) {
+            final sedeMap = Map.from(s);
+            sedeMap['pais_norm'] = (sedeMap['pais'] ?? m['pais'] ?? 'Venezuela').toString().trim();
+            sedeMap['estado_norm'] = (sedeMap['estado'] ?? m['estado'] ?? '').toString().trim();
+            sedeMap['ciudad_norm'] = (sedeMap['ciudad'] ?? sedeMap['ubicacion'] ?? '').toString().trim();
+            sedeMap['direccion_norm'] = (sedeMap['direccion'] ?? sedeMap['nombre'] ?? '').toString().trim();
+            sedesList.add(sedeMap);
+          } else if (s != null && s.toString().trim().isNotEmpty) {
+            sedesList.add({
+              'nombre': s.toString().trim(),
+              'pais_norm': (m['pais'] ?? 'Venezuela').toString().trim(),
+              'estado_norm': (m['estado'] ?? '').toString().trim(),
+              'ciudad_norm': s.toString().trim(),
+              'direccion_norm': s.toString().trim(),
+            });
           }
         }
 
         if (sedesList.isEmpty) {
-          final paisFb = (m['pais'] ?? '').toString().trim();
-          final estadoFb = (m['estado'] ?? '').toString().trim();
+          final paisFb = (m['pais'] ?? m['pais_fiscal'] ?? '').toString().trim();
+          final estadoFb = (m['estado'] ?? m['estado_fiscal'] ?? '').toString().trim();
           final ciudadFb = (m['ciudad'] ?? m['sede'] ?? '').toString().trim();
-          final dirFb = (m['direccion_detalle'] ?? m['direccion'] ?? '').toString().trim();
+          final dirFb = (m['direccion_detalle'] ?? m['direccion'] ?? m['direccion_fiscal'] ?? '').toString().trim();
           if (paisFb.isNotEmpty || estadoFb.isNotEmpty || ciudadFb.isNotEmpty || dirFb.isNotEmpty) {
             sedesList.add({
               'nombre': 'Consultorio Principal',
@@ -198,6 +212,10 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         if (key.isNotEmpty) {
           if (mapaPorId.containsKey(key)) {
             final existente = mapaPorId[key] as Map;
+            if ((existente['avatar_norm'] ?? '').toString().isEmpty &&
+                (m['avatar_norm'] ?? '').toString().isNotEmpty) {
+              existente['avatar_norm'] = m['avatar_norm'];
+            }
             final existentesSedes = List.from(existente['sedes_norm'] as List);
             existentesSedes.addAll(sedesList);
             existente['sedes_norm'] = existentesSedes;
@@ -397,6 +415,16 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     }).toList();
   }
 
+  // Solo toma coordenadas GPS reales guardadas por el médico (sin inventar por ciudad)
+  LatLng? _coordenadasRealesSede(Map s) {
+    final lat = double.tryParse((s['lat'] ?? s['latitud'] ?? '').toString().trim());
+    final lng = double.tryParse((s['lng'] ?? s['longitud'] ?? '').toString().trim());
+    if (lat != null && lng != null && (lat.abs() > 0.0001 || lng.abs() > 0.0001)) {
+      return LatLng(lat, lng);
+    }
+    return null;
+  }
+
   List _construirPinesMapa(List filtrados) {
     final pines = [];
     for (final item in filtrados) {
@@ -407,16 +435,13 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         if (s is! Map) continue;
         if (!_sedeCoincideFiltro(s)) continue;
 
-        final lat = double.tryParse((s['lat'] ?? s['latitud'] ?? '').toString());
-        final lng = double.tryParse((s['lng'] ?? s['longitud'] ?? '').toString());
-        if (lat != null && lng != null && (lat != 0 || lng != 0)) {
-          // Desplazamiento mínimo (~12 metros) si dos médicos comparten edificio exacto
-          final offset = pines.length * 0.00012;
+        final puntoReal = _coordenadasRealesSede(s);
+        if (puntoReal != null) {
           pines.add({
             'medico': item,
             'sede': s,
             'indice_sede': i + 1,
-            'punto': LatLng(lat + offset, lng + offset),
+            'punto': puntoReal,
           });
         }
       }
@@ -435,20 +460,13 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
       }
       return LatLng(sumLat / pines.length, sumLng / pines.length);
     }
-
-    if (_ciudadSeleccionada != 'Todas') {
-      final c = _coordsCiudades[_ciudadSeleccionada.trim().toLowerCase()];
-      if (c is List && c.length >= 2) {
-        return LatLng(c[0] as double, c[1] as double);
-      }
-    }
-
     return const LatLng(10.4806, -66.9036);
   }
 
   void _centrarMapaEnPines(List pines) {
+    if (!_mostrarMapa || pines.isEmpty) return;
     final centro = _calcularCentroMapa(pines);
-    final zoomObjetivo = pines.length == 1 ? 15.0 : (_ciudadSeleccionada != 'Todas' ? 12.5 : 11.0);
+    final zoomObjetivo = pines.length == 1 ? 15.5 : 12.0;
     _zoomMapa = zoomObjetivo;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -460,12 +478,13 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   }
 
   Future<void> _abrirEnMapsExterno(Map sede, String nombreMedico) async {
-    final lat = double.tryParse((sede['lat'] ?? sede['latitud'] ?? '').toString());
-    final lng = double.tryParse((sede['lng'] ?? sede['longitud'] ?? '').toString());
+    final punto = _coordenadasRealesSede(sede);
 
     Uri url;
-    if (lat != null && lng != null && (lat != 0 || lng != 0)) {
-      url = Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng');
+    if (punto != null) {
+      url = Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=${punto.latitude},${punto.longitude}',
+      );
     } else {
       final partes = [
         (sede['direccion_norm'] ?? sede['direccion'] ?? '').toString().trim(),
@@ -479,11 +498,54 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     await launchUrl(url, mode: LaunchMode.externalApplication);
   }
 
+  Widget _construirAvatarMedico(
+    AppThemeController tema,
+    Map medico, {
+    double radio = 26,
+    double borde = 0,
+  }) {
+    final avatarUrl = (medico['avatar_norm'] ?? '').toString().trim();
+    final nombre = (medico['nombre_completo'] ?? 'M').toString();
+    final limpio = nombre.replaceFirst(RegExp(r'^Dr\(a\)\.\s*', caseSensitive: false), '').trim();
+    final inicial = limpio.isNotEmpty ? limpio[0].toUpperCase() : 'M';
+
+    final avatar = CircleAvatar(
+      radius: radio,
+      backgroundColor: tema.primary.withValues(alpha: 0.14),
+      backgroundImage: avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
+      onBackgroundImageError: avatarUrl.isNotEmpty ? (_, __) {} : null,
+      child: avatarUrl.isEmpty
+          ? Text(
+              inicial,
+              style: TextStyle(
+                fontSize: radio * 0.72,
+                fontWeight: FontWeight.bold,
+                color: tema.primary,
+              ),
+            )
+          : null,
+    );
+
+    if (borde <= 0) return avatar;
+
+    return Container(
+      padding: EdgeInsets.all(borde),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        shape: BoxShape.circle,
+        border: Border.all(color: tema.primary, width: borde),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, blurRadius: 5, offset: Offset(0, 2)),
+        ],
+      ),
+      child: avatar,
+    );
+  }
+
   void _mostrarFichaPinMedico(Map medico, Map sede, int indiceSede) {
     final tema = AppThemeController.instance;
     final nombre = (medico['nombre_completo'] ?? 'Especialista').toString();
     final esp = (medico['especialidad_norm'] ?? '').toString();
-    final avatarUrl = (medico['avatar_url'] ?? medico['avatar'] ?? '').toString().trim();
     final bio =
         (medico['bio'] ?? medico['tagline'] ?? medico['presentacion'] ?? '').toString().trim();
 
@@ -492,9 +554,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     final pais = (sede['pais_norm'] ?? sede['pais'] ?? '').toString().trim();
     final direccion = (sede['direccion_norm'] ?? sede['direccion'] ?? sede['nombre'] ?? '').toString().trim();
     final ubicacionTxt = [ciudad, estado, pais].where((e) => e.isNotEmpty).join(', ');
-
-    final inicial = nombre.replaceFirst(RegExp(r'^Dr\(a\)\.\s*', caseSensitive: false), '').trim();
-    final letraInicial = inicial.isNotEmpty ? inicial[0].toUpperCase() : 'M';
 
     showDialog(
       context: context,
@@ -510,28 +569,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
             children: [
               Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(2.5),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: tema.primary, width: 2.5),
-                    ),
-                    child: CircleAvatar(
-                      radius: 30,
-                      backgroundColor: tema.primary.withValues(alpha: 0.14),
-                      backgroundImage: avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
-                      child: avatarUrl.isEmpty
-                          ? Text(
-                              letraInicial,
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                color: tema.primary,
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
+                  _construirAvatarMedico(tema, medico, radio: 28, borde: 2),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
@@ -707,13 +745,13 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
           ],
         ),
         content: SizedBox(
-          width: 620,
+          width: 600,
           child: SingleChildScrollView(
             child: sedes.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.symmetric(vertical: 20),
                     child: Text(
-                      'Este especialista aún no ha registrado sedes o coordenadas en el mapa.',
+                      'Este especialista aún no ha registrado sedes en el mapa.',
                       style: TextStyle(color: tema.textSecondary),
                     ),
                   )
@@ -727,10 +765,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                       final ciudad = (s['ciudad_norm'] ?? s['ciudad'] ?? '').toString().trim();
                       final direccion = (s['direccion_norm'] ?? s['direccion'] ?? s['nombre'] ?? '').toString().trim();
                       final ubicacionLinea = [ciudad, estado, pais].where((e) => e.isNotEmpty).join(', ');
-
-                      final lat = double.tryParse((s['lat'] ?? s['latitud'] ?? '').toString());
-                      final lng = double.tryParse((s['lng'] ?? s['longitud'] ?? '').toString());
-                      final tieneCoords = lat != null && lng != null && (lat != 0 || lng != 0);
+                      final punto = _coordenadasRealesSede(s);
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 14),
@@ -766,16 +801,16 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                                 style: TextStyle(fontSize: 13, color: tema.textSecondary),
                               ),
                             ],
-                            if (tieneCoords) ...[
+                            if (punto != null) ...[
                               const SizedBox(height: 10),
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
                                 child: SizedBox(
                                   width: double.infinity,
-                                  height: 210,
+                                  height: 200,
                                   child: FlutterMap(
                                     options: MapOptions(
-                                      initialCenter: LatLng(lat, lng),
+                                      initialCenter: punto,
                                       initialZoom: 16.0,
                                     ),
                                     children: [
@@ -786,7 +821,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                                       MarkerLayer(
                                         markers: [
                                           Marker(
-                                            point: LatLng(lat, lng),
+                                            point: punto,
                                             width: 44,
                                             height: 44,
                                             alignment: Alignment.topCenter,
@@ -801,6 +836,12 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                                     ],
                                   ),
                                 ),
+                              ),
+                            ] else ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                'El especialista aún no ha marcado el pin GPS exacto de esta sede.',
+                                style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: tema.textSecondary),
                               ),
                             ],
                             const SizedBox(height: 10),
@@ -862,7 +903,18 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
       builder: (ctx) => AlertDialog(
         backgroundColor: tema.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(nombre, style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary)),
+        title: Row(
+          children: [
+            _construirAvatarMedico(tema, medico, radio: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                nombre,
+                style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary),
+              ),
+            ),
+          ],
+        ),
         content: SizedBox(
           width: 500,
           child: SingleChildScrollView(
@@ -1013,15 +1065,24 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: tema.primary,
-                    side: BorderSide(color: tema.primary),
+                if (pinesMapa.isNotEmpty)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _mostrarMapa ? Colors.white : tema.primary,
+                      backgroundColor: _mostrarMapa ? tema.primary : Colors.transparent,
+                      side: BorderSide(color: tema.primary),
+                    ),
+                    onPressed: () {
+                      setState(() => _mostrarMapa = !_mostrarMapa);
+                      if (_mostrarMapa) {
+                        _centrarMapaEnPines(pinesMapa);
+                      }
+                    },
+                    icon: const Icon(Icons.map_outlined, size: 16),
+                    label: Text(
+                      _mostrarMapa ? 'Ocultar Mapa' : 'Explorar en Mapa (${pinesMapa.length})',
+                    ),
                   ),
-                  onPressed: () => setState(() => _mostrarMapa = !_mostrarMapa),
-                  icon: Icon(_mostrarMapa ? Icons.visibility_off_outlined : Icons.map_outlined, size: 17),
-                  label: Text(_mostrarMapa ? 'Ocultar Mapa' : 'Mostrar Mapa (${pinesMapa.length})'),
-                ),
                 OutlinedButton.icon(
                   onPressed: _cargarCatalogoMedicos,
                   icon: const Icon(Icons.refresh, size: 16),
@@ -1033,11 +1094,11 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         ),
         const SizedBox(height: 14),
         _construirBarraFiltros(tema, pinesMapa),
-        if (_mostrarMapa) ...[
+        if (_mostrarMapa && pinesMapa.isNotEmpty) ...[
           const SizedBox(height: 14),
-          _construirMapaGeneralEspecialistas(tema, pinesMapa),
+          _construirMapaSecundarioEspecialistas(tema, pinesMapa),
         ],
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
         if (filtrados.isEmpty)
           Container(
             padding: const EdgeInsets.all(24),
@@ -1058,11 +1119,11 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     );
   }
 
-  Widget _construirMapaGeneralEspecialistas(AppThemeController tema, List pines) {
+  Widget _construirMapaSecundarioEspecialistas(AppThemeController tema, List pines) {
     final centroInicial = _calcularCentroMapa(pines);
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: tema.background,
         borderRadius: BorderRadius.circular(12),
@@ -1073,34 +1134,27 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         children: [
           Row(
             children: [
-              Icon(Icons.explore_outlined, color: tema.primary, size: 20),
-              const SizedBox(width: 8),
+              Icon(Icons.pin_drop_outlined, color: tema.primary, size: 18),
+              const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  pines.isNotEmpty
-                      ? 'Mapa de Especialistas (${pines.length} ubicaciones) • Toca un avatar para ver sus datos y agendar'
-                      : 'Mapa de Cobertura • Ningún especialista filtrado tiene coordenadas GPS aún',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: tema.textPrimary,
-                  ),
+                  'Mapa de consultorios (${pines.length} ubicaciones guardadas) • Toca un avatar para agendar',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tema.textPrimary),
                 ),
               ),
-              if (pines.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () => _centrarMapaEnPines(pines),
-                  icon: Icon(Icons.center_focus_strong, size: 16, color: tema.primary),
-                  label: const Text('Centrar pines', style: TextStyle(fontSize: 12)),
-                ),
+              TextButton.icon(
+                onPressed: () => _centrarMapaEnPines(pines),
+                icon: Icon(Icons.center_focus_strong, size: 15, color: tema.primary),
+                label: const Text('Centrar', style: TextStyle(fontSize: 12)),
+              ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(10),
             child: SizedBox(
               width: double.infinity,
-              height: 310,
+              height: 230,
               child: Stack(
                 children: [
                   FlutterMap(
@@ -1124,60 +1178,23 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                           final sede = pinMap['sede'] as Map;
                           final indiceSede = (pinMap['indice_sede'] ?? 1) as int;
                           final punto = pinMap['punto'] as LatLng;
-
                           final nombre = (medico['nombre_completo'] ?? 'Médico').toString();
-                          final avatarUrl =
-                              (medico['avatar_url'] ?? medico['avatar'] ?? '').toString().trim();
-                          final limpioNombre = nombre
-                              .replaceFirst(RegExp(r'^Dr\(a\)\.\s*', caseSensitive: false), '')
-                              .trim();
-                          final letra = limpioNombre.isNotEmpty ? limpioNombre[0].toUpperCase() : 'M';
 
                           return Marker(
                             point: punto,
-                            width: 60,
-                            height: 68,
+                            width: 54,
+                            height: 62,
                             alignment: Alignment.topCenter,
                             child: GestureDetector(
                               onTap: () => _mostrarFichaPinMedico(medico, sede, indiceSede),
                               child: Tooltip(
-                                message: '$nombre (${medico['especialidad_norm'] ?? ''})',
+                                message: '$nombre • ${medico['especialidad_norm'] ?? ''}',
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(2.5),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(color: tema.primary, width: 3),
-                                        boxShadow: const [
-                                          BoxShadow(
-                                            color: Colors.black26,
-                                            blurRadius: 6,
-                                            offset: Offset(0, 3),
-                                          ),
-                                        ],
-                                      ),
-                                      child: CircleAvatar(
-                                        radius: 21,
-                                        backgroundColor: tema.primary.withValues(alpha: 0.16),
-                                        backgroundImage:
-                                            avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
-                                        child: avatarUrl.isEmpty
-                                            ? Text(
-                                                letra,
-                                                style: TextStyle(
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: tema.primary,
-                                                ),
-                                              )
-                                            : null,
-                                      ),
-                                    ),
+                                    _construirAvatarMedico(tema, medico, radio: 19, borde: 2.5),
                                     CustomPaint(
-                                      size: const Size(14, 8),
+                                      size: const Size(12, 7),
                                       painter: _TrianguloPinPainter(color: tema.primary),
                                     ),
                                   ],
@@ -1190,8 +1207,8 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                     ],
                   ),
                   Positioned(
-                    right: 10,
-                    bottom: 10,
+                    right: 8,
+                    bottom: 8,
                     child: Column(
                       children: [
                         _botonZoomMapa(
@@ -1236,9 +1253,9 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(6),
         child: SizedBox(
-          width: 32,
-          height: 32,
-          child: Icon(icon, size: 18, color: Colors.black87),
+          width: 30,
+          height: 30,
+          child: Icon(icon, size: 17, color: Colors.black87),
         ),
       ),
     );
@@ -1461,7 +1478,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   Widget _construirTarjetaMedico(AppThemeController tema, Map medico) {
     final nombre = (medico['nombre_completo'] ?? 'Especialista').toString();
     final esp = (medico['especialidad_norm'] ?? '').toString();
-    final avatarUrl = (medico['avatar_url'] ?? medico['avatar'] ?? '').toString().trim();
     final sedes = _sedesDeMedico(medico);
 
     final resumenSedes = sedes
@@ -1489,12 +1505,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CircleAvatar(
-            radius: 26,
-            backgroundColor: tema.primary.withValues(alpha: 0.12),
-            backgroundImage: avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
-            child: avatarUrl.isEmpty ? Icon(Icons.person_rounded, color: tema.primary) : null,
-          ),
+          _construirAvatarMedico(tema, medico, radio: 28),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
