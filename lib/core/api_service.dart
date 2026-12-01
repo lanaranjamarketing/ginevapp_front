@@ -191,7 +191,7 @@ class ApiService {
       request.files.add(
         http.MultipartFile.fromBytes(
           'avatar',
-          bytes.cast(),
+          bytes.cast<int>(),
           filename: filename,
         ),
       );
@@ -690,7 +690,10 @@ class ApiService {
         for (final item in archivosExamenes) {
           if (item is Map) {
             final int index = int.tryParse((item['index'] ?? '0').toString()) ?? 0;
-            final Uint8List? bytes = item['bytes'] as Uint8List?;
+            final rawBytes = item['bytes'];
+            final List<int>? bytes = rawBytes is Uint8List
+                ? rawBytes
+                : (rawBytes is List ? rawBytes.cast<int>() : null);
             final String filename = (item['filename'] ?? 'examen.pdf').toString();
             if (bytes != null && bytes.isNotEmpty) {
               request.files.add(
