@@ -8,12 +8,12 @@ import '../formularios/agendar_cita_paciente_form.dart';
 
 class ServiciosPacienteTab extends StatefulWidget {
   final Map usuario;
-  final VoidCallback onCitaAgendada;
+  final VoidCallback? onCitaAgendada;
 
   const ServiciosPacienteTab({
     super.key,
     required this.usuario,
-    required this.onCitaAgendada,
+    this.onCitaAgendada,
   });
 
   @override
@@ -24,8 +24,8 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   bool _cargando = true;
   bool _vistaMapa = false;
 
-  List> _medicos = [];
-  List> _ubicacionesPermitidas = [];
+  List _medicos = [];
+  List _ubicacionesPermitidas = [];
 
   // Filtros del Marketplace
   String _paisFiltro = 'Todos';
@@ -38,11 +38,11 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   // Control del Mapa Interactivo
   final MapController _mapController = MapController();
   String _regionMapaSel = 'Todo Venezuela';
-  Map<String, dynamic>? _pinSeleccionado;
+  Map? _pinSeleccionado;
 
   // Médico seleccionado para ver servicios y agendar
-  Map<String, dynamic>? _medicoSeleccionado;
-  List<int> _serviciosSeleccionadosIds = [];
+  Map? _medicoSeleccionado;
+  List _serviciosSeleccionadosIds = [];
 
   // Coordenadas y zoom de referencia para regiones y ciudades permitidas
   static const Map<String, List<double>> _centrosRegiones = {
@@ -114,7 +114,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     setState(() => _cargando = true);
 
     final resultados = await Future.wait([
-      ApiService.obtenerMarketplaceServicios(),
+      ApiService.obtenerMedicosDisponibles(),
       ApiService.obtenerCatalogos(),
     ]);
 
@@ -123,24 +123,31 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     final resMarket = resultados[0];
     final resCat = resultados[1];
 
-    final listaMedicos = >[];
-    if (resMarket is Map && resMarket['status'] == 'success' && resMarket['medicos'] is List) {
-      for (final m in (resMarket['medicos'] as List)) {
+    final listaMedicos = [];
+    if (resMarket is Map) {
+      final rawList = resMarket['medicos'] is List
+          ? resMarket['medicos'] as List
+          : (resMarket['data'] is List
+              ? resMarket['data'] as List
+              : (resMarket['data'] is Map && (resMarket['data'] as Map)['medicos'] is List
+                  ? (resMarket['data'] as Map)['medicos'] as List
+                  : []));
+      for (final m in rawList) {
         if (m is Map) {
-          listaMedicos.add(Map<String, dynamic>.from(m));
+          listaMedicos.add(Map.from(m));
         }
       }
     }
 
-    final listaUbicaciones = >[];
-    if (resCat is Map && resCat['status'] == 'success' && resCat['data'] is Map) {
-      final catData = resCat['data'] as Map;
+    final listaUbicaciones = [];
+    if (resCat is Map) {
+      final catData = resCat['data'] is Map ? resCat['data'] as Map : resCat;
       if (catData['ubicaciones_permitidas'] is List) {
         for (final u in (catData['ubicaciones_permitidas'] as List)) {
           if (u is Map) {
             final activo = (u['activo'] ?? 1).toString();
             if (activo == '0' || activo.toLowerCase() == 'false') continue;
-            listaUbicaciones.add(Map<String, dynamic>.from(u));
+            listaUbicaciones.add(Map.from(u));
           }
         }
       }
@@ -153,7 +160,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     });
   }
 
-  String _nombreCompletoMedico(Map<String, dynamic> med) {
+  String _nombreCompletoMedico(Map med) {
     final sexo = (med['sexo'] ?? '').toString().toLowerCase();
     final prefijo = sexo == 'femenino' ? 'Dra.' : (sexo == 'masculino' ? 'Dr.' : 'Dr(a).');
     final nom = (med['nombre'] ?? '').toString().trim();
@@ -164,7 +171,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     return full.isNotEmpty ? '$prefijo $full' : 'Especialista Médico';
   }
 
-  String _inicialesMedico(Map<String, dynamic> med) {
+  String _inicialesMedico(Map med) {
     final nom = (med['nombre'] ?? '').toString().trim();
     final ape = (med['apellido'] ?? '').toString().trim();
     final i1 = nom.isNotEmpty ? nom[0].toUpperCase() : 'M';
@@ -183,12 +190,12 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     return 'https://api.ginevapp.com$clean';
   }
 
-  List> _sedesDeMedico(Map<String, dynamic> med) {
-    final res = >[];
+  List _sedesDeMedico(Map med) {
+    final res = [];
     if (med['sedes'] is List) {
       for (final s in (med['sedes'] as List)) {
         if (s is Map) {
-          res.add(Map<String, dynamic>.from(s));
+          res.add(Map.from(s));
         }
       }
     }
@@ -206,12 +213,12 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     return res;
   }
 
-  List> _serviciosDeMedico(Map<String, dynamic> med) {
-    final res = >[];
+  List _serviciosDeMedico(Map med) {
+    final res = [];
     if (med['servicios'] is List) {
       for (final s in (med['servicios'] as List)) {
         if (s is Map) {
-          res.add(Map<String, dynamic>.from(s));
+          res.add(Map.from(s));
         }
       }
     }
@@ -221,13 +228,19 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   List<String> get _paisesDisponibles {
     final set = <String>{'Todos'};
     for (final u in _ubicacionesPermitidas) {
-      final p = (u['pais'] ?? '').toString().trim();
-      if (p.isNotEmpty) set.add(p);
+      if (u is Map) {
+        final p = (u['pais'] ?? '').toString().trim();
+        if (p.isNotEmpty) set.add(p);
+      }
     }
     for (final m in _medicos) {
-      for (final s in _sedesDeMedico(m)) {
-        final p = (s['pais'] ?? '').toString().trim();
-        if (p.isNotEmpty) set.add(p);
+      if (m is Map) {
+        for (final s in _sedesDeMedico(m)) {
+          if (s is Map) {
+            final p = (s['pais'] ?? '').toString().trim();
+            if (p.isNotEmpty) set.add(p);
+          }
+        }
       }
     }
     return set.toList();
@@ -236,17 +249,23 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   List<String> get _estadosDisponibles {
     final set = <String>{'Todos'};
     for (final u in _ubicacionesPermitidas) {
-      final p = (u['pais'] ?? '').toString().trim();
-      final e = (u['estado'] ?? '').toString().trim();
-      if (_paisFiltro != 'Todos' && p.toLowerCase() != _paisFiltro.toLowerCase()) continue;
-      if (e.isNotEmpty) set.add(e);
-    }
-    for (final m in _medicos) {
-      for (final s in _sedesDeMedico(m)) {
-        final p = (s['pais'] ?? '').toString().trim();
-        final e = (s['estado'] ?? '').toString().trim();
+      if (u is Map) {
+        final p = (u['pais'] ?? '').toString().trim();
+        final e = (u['estado'] ?? '').toString().trim();
         if (_paisFiltro != 'Todos' && p.toLowerCase() != _paisFiltro.toLowerCase()) continue;
         if (e.isNotEmpty) set.add(e);
+      }
+    }
+    for (final m in _medicos) {
+      if (m is Map) {
+        for (final s in _sedesDeMedico(m)) {
+          if (s is Map) {
+            final p = (s['pais'] ?? '').toString().trim();
+            final e = (s['estado'] ?? '').toString().trim();
+            if (_paisFiltro != 'Todos' && p.toLowerCase() != _paisFiltro.toLowerCase()) continue;
+            if (e.isNotEmpty) set.add(e);
+          }
+        }
       }
     }
     return set.toList();
@@ -255,21 +274,27 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   List<String> get _ciudadesDisponibles {
     final set = <String>{'Todas'};
     for (final u in _ubicacionesPermitidas) {
-      final p = (u['pais'] ?? '').toString().trim();
-      final e = (u['estado'] ?? '').toString().trim();
-      final c = (u['ciudad'] ?? '').toString().trim();
-      if (_paisFiltro != 'Todos' && p.toLowerCase() != _paisFiltro.toLowerCase()) continue;
-      if (_estadoFiltro != 'Todos' && e.toLowerCase() != _estadoFiltro.toLowerCase()) continue;
-      if (c.isNotEmpty) set.add(c);
-    }
-    for (final m in _medicos) {
-      for (final s in _sedesDeMedico(m)) {
-        final p = (s['pais'] ?? '').toString().trim();
-        final e = (s['estado'] ?? '').toString().trim();
-        final c = (s['ciudad'] ?? '').toString().trim();
+      if (u is Map) {
+        final p = (u['pais'] ?? '').toString().trim();
+        final e = (u['estado'] ?? '').toString().trim();
+        final c = (u['ciudad'] ?? '').toString().trim();
         if (_paisFiltro != 'Todos' && p.toLowerCase() != _paisFiltro.toLowerCase()) continue;
         if (_estadoFiltro != 'Todos' && e.toLowerCase() != _estadoFiltro.toLowerCase()) continue;
         if (c.isNotEmpty) set.add(c);
+      }
+    }
+    for (final m in _medicos) {
+      if (m is Map) {
+        for (final s in _sedesDeMedico(m)) {
+          if (s is Map) {
+            final p = (s['pais'] ?? '').toString().trim();
+            final e = (s['estado'] ?? '').toString().trim();
+            final c = (s['ciudad'] ?? '').toString().trim();
+            if (_paisFiltro != 'Todos' && p.toLowerCase() != _paisFiltro.toLowerCase()) continue;
+            if (_estadoFiltro != 'Todos' && e.toLowerCase() != _estadoFiltro.toLowerCase()) continue;
+            if (c.isNotEmpty) set.add(c);
+          }
+        }
       }
     }
     return set.toList();
@@ -278,8 +303,10 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   List<String> get _especialidadesDisponibles {
     final set = <String>{'Todas'};
     for (final m in _medicos) {
-      final esp = (m['especialidad'] ?? '').toString().trim();
-      if (esp.isNotEmpty) set.add(esp);
+      if (m is Map) {
+        final esp = (m['especialidad'] ?? '').toString().trim();
+        if (esp.isNotEmpty) set.add(esp);
+      }
     }
     return set.toList();
   }
@@ -289,22 +316,9 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     final vistos = <String>{'todo venezuela', 'caracas'};
 
     for (final u in _ubicacionesPermitidas) {
-      final ciudad = (u['ciudad'] ?? '').toString().trim();
-      final estado = (u['estado'] ?? '').toString().trim();
-      if (ciudad.isNotEmpty && !vistos.contains(ciudad.toLowerCase())) {
-        vistos.add(ciudad.toLowerCase());
-        opciones.add(ciudad);
-      }
-      if (estado.isNotEmpty && !vistos.contains(estado.toLowerCase())) {
-        vistos.add(estado.toLowerCase());
-        opciones.add(estado);
-      }
-    }
-
-    for (final m in _medicos) {
-      for (final s in _sedesDeMedico(m)) {
-        final ciudad = (s['ciudad'] ?? '').toString().trim();
-        final estado = (s['estado'] ?? '').toString().trim();
+      if (u is Map) {
+        final ciudad = (u['ciudad'] ?? '').toString().trim();
+        final estado = (u['estado'] ?? '').toString().trim();
         if (ciudad.isNotEmpty && !vistos.contains(ciudad.toLowerCase())) {
           vistos.add(ciudad.toLowerCase());
           opciones.add(ciudad);
@@ -315,13 +329,33 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         }
       }
     }
+
+    for (final m in _medicos) {
+      if (m is Map) {
+        for (final s in _sedesDeMedico(m)) {
+          if (s is Map) {
+            final ciudad = (s['ciudad'] ?? '').toString().trim();
+            final estado = (s['estado'] ?? '').toString().trim();
+            if (ciudad.isNotEmpty && !vistos.contains(ciudad.toLowerCase())) {
+              vistos.add(ciudad.toLowerCase());
+              opciones.add(ciudad);
+            }
+            if (estado.isNotEmpty && !vistos.contains(estado.toLowerCase())) {
+              vistos.add(estado.toLowerCase());
+              opciones.add(estado);
+            }
+          }
+        }
+      }
+    }
     return opciones;
   }
 
-  List> get _medicosFiltrados {
+  List get _medicosFiltrados {
     final q = _busquedaCtrl.text.trim().toLowerCase();
 
     return _medicos.where((med) {
+      if (med is! Map) return false;
       final uid = int.tryParse((med['user_id'] ?? med['id'] ?? '0').toString()) ?? 0;
       if (_medicoIdFiltro > 0 && uid != _medicoIdFiltro) return false;
 
@@ -333,21 +367,21 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
       final sedes = _sedesDeMedico(med);
       if (_paisFiltro != 'Todos') {
         final okPais = sedes.any(
-          (s) => (s['pais'] ?? '').toString().trim().toLowerCase() == _paisFiltro.toLowerCase(),
+          (s) => s is Map && (s['pais'] ?? '').toString().trim().toLowerCase() == _paisFiltro.toLowerCase(),
         );
         if (!okPais) return false;
       }
 
       if (_estadoFiltro != 'Todos') {
         final okEstado = sedes.any(
-          (s) => (s['estado'] ?? '').toString().trim().toLowerCase() == _estadoFiltro.toLowerCase(),
+          (s) => s is Map && (s['estado'] ?? '').toString().trim().toLowerCase() == _estadoFiltro.toLowerCase(),
         );
         if (!okEstado) return false;
       }
 
       if (_ciudadFiltro != 'Todas') {
         final okCiudad = sedes.any(
-          (s) => (s['ciudad'] ?? '').toString().trim().toLowerCase() == _ciudadFiltro.toLowerCase(),
+          (s) => s is Map && (s['ciudad'] ?? '').toString().trim().toLowerCase() == _ciudadFiltro.toLowerCase(),
         );
         if (!okCiudad) return false;
       }
@@ -356,11 +390,11 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         final nombreDoc = _nombreCompletoMedico(med).toLowerCase();
         final bio = (med['bio'] ?? med['tagline'] ?? '').toString().toLowerCase();
         final ubicacionesTxt = sedes
-            .map((s) => '${s['ciudad'] ?? ''} ${s['estado'] ?? ''} ${s['direccion'] ?? ''}')
+            .map((s) => s is Map ? '${s['ciudad'] ?? ''} ${s['estado'] ?? ''} ${s['direccion'] ?? ''}' : '')
             .join(' ')
             .toLowerCase();
         final serviciosTxt = _serviciosDeMedico(med)
-            .map((srv) => '${srv['nombre_servicio'] ?? ''} ${srv['descripcion'] ?? ''}')
+            .map((srv) => srv is Map ? '${srv['nombre_servicio'] ?? ''} ${srv['descripcion'] ?? ''}' : '')
             .join(' ')
             .toLowerCase();
 
@@ -377,19 +411,19 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     }).toList();
   }
 
-  /// Construye la lista de marcadores para el mapa combinando coordenadas GPS exactas
-  /// y respaldo por ciudad/estado permitido para que todos los médicos aparezcan con su avatar.
-  List> get _pinesMapa {
-    final pines = >[];
+  List get _pinesMapa {
+    final pines = [];
     final regionLower = _regionMapaSel.trim().toLowerCase();
     final filtrarPorRegion = regionLower != 'todo venezuela' && regionLower != 'venezuela';
 
     int offsetIndex = 0;
 
     for (final med in _medicosFiltrados) {
+      if (med is! Map) continue;
       final sedes = _sedesDeMedico(med);
       for (int i = 0; i < sedes.length; i++) {
         final s = sedes[i];
+        if (s is! Map) continue;
         final ciudad = (s['ciudad'] ?? '').toString().trim();
         final estado = (s['estado'] ?? '').toString().trim();
         final pais = (s['pais'] ?? 'Venezuela').toString().trim();
@@ -397,7 +431,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         if (filtrarPorRegion) {
           final coincideCiudad = ciudad.toLowerCase() == regionLower;
           final coincideEstado = estado.toLowerCase() == regionLower;
-          // Para Caracas incluir también municipios del Área Metropolitana (Chacao, El Hatillo, Baruta, Sucre)
           final esAreaCaracas = regionLower == 'caracas' &&
               ['caracas', 'chacao', 'el hatillo', 'baruta', 'sucre', 'distrito capital']
                   .contains(ciudad.toLowerCase());
@@ -414,7 +447,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
           final refCiudad = _centrosRegiones[ciudad.toLowerCase()] ??
               _centrosRegiones[estado.toLowerCase()] ??
               _centrosRegiones['caracas']!;
-          // Ligero desplazamiento en espiral para evitar solapamiento si varios médicos están en la misma ciudad sin GPS exacto
           final deltaLat = ((offsetIndex % 5) - 2) * 0.0045;
           final deltaLng = (((offsetIndex ~/ 5) % 5) - 2) * 0.0045;
           lat = refCiudad[0] + deltaLat;
@@ -452,7 +484,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     } else {
       final pines = _pinesMapa;
       if (pines.isNotEmpty) {
-        final primero = pines.first;
+        final primero = pines.first as Map;
         _mapController.move(
           LatLng((primero['lat'] as double), (primero['lng'] as double)),
           12.0,
@@ -468,7 +500,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  void _mostrarPerfilCompletoModal(Map<String, dynamic> med) {
+  void _mostrarPerfilCompletoModal(Map med) {
     final tema = AppThemeController.instance;
     final nombre = _nombreCompletoMedico(med);
     final especialidad = (med['especialidad'] ?? 'Especialista Médico').toString();
@@ -605,6 +637,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                       ),
                       const SizedBox(height: 8),
                       ...sedes.map((s) {
+                        if (s is! Map) return const SizedBox.shrink();
                         final ubic = [s['ciudad'], s['estado'], s['pais']]
                             .map((e) => (e ?? '').toString().trim())
                             .where((e) => e.isNotEmpty)
@@ -668,6 +701,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                         ),
                         const SizedBox(height: 8),
                         ...servicios.map((srv) {
+                          if (srv is! Map) return const SizedBox.shrink();
                           final nomSrv = (srv['nombre_servicio'] ?? 'Consulta').toString();
                           final precio = (srv['precio_usd'] ?? srv['precio'] ?? '0').toString();
                           final esCombo = (srv['tipo'] ?? '').toString().toLowerCase() == 'combo';
@@ -769,7 +803,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
       );
     }
 
-    // Si el paciente ya seleccionó un especialista, mostrar el flujo guiado de servicios + agenda
     if (_medicoSeleccionado != null) {
       return _construirFlujoAgendamiento(tema);
     }
@@ -779,7 +812,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Encabezado con conmutador Lista / Explorar en Mapa siempre visible
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
@@ -827,7 +859,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                       ),
                     ],
                   ),
-                  // Botones de cambio de vista: Lista vs Explorar en Mapa
                   Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
@@ -860,7 +891,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
               ),
               const SizedBox(height: 16),
 
-              // Buscador rápido
               TextField(
                 controller: _busquedaCtrl,
                 onChanged: (_) => setState(() {}),
@@ -886,7 +916,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
               ),
               const SizedBox(height: 12),
 
-              // Filtros en cascada: País -> Estado -> Ciudad -> Especialidad -> Médico
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
@@ -979,7 +1008,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         ),
         const SizedBox(height: 16),
 
-        // Contenido principal: Vista Mapa Interactivo o Tarjetas Marketplace
         if (_vistaMapa)
           _construirSeccionMapa(tema, esEscritorio)
         else if (listaFiltrada.isEmpty)
@@ -1041,7 +1069,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Barra de navegación rápida por Venezuela, Caracas y ubicaciones permitidas
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -1079,7 +1106,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
           ),
           const SizedBox(height: 10),
 
-          // Chips de acceso directo rápido (Todo Venezuela, Caracas, Valencia, Maracaibo, etc.)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -1104,7 +1130,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
           ),
           const SizedBox(height: 12),
 
-          // Contenedor del Mapa OpenStreetMap con Pines de Avatar
           ClipRRect(
             borderRadius: BorderRadius.circular(14),
             child: SizedBox(
@@ -1129,13 +1154,14 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                       ),
                       MarkerLayer(
                         markers: pines.map((pin) {
-                          final med = pin['medico'] as Map<String, dynamic>;
-                          final lat = pin['lat'] as double;
-                          final lng = pin['lng'] as double;
+                          final pinMap = pin as Map;
+                          final med = pinMap['medico'] as Map;
+                          final lat = pinMap['lat'] as double;
+                          final lng = pinMap['lng'] as double;
                           final avatarUrl = _normalizarUrlAvatar((med['avatar_url'] ?? '').toString());
                           final seleccionado = _pinSeleccionado != null &&
                               (_pinSeleccionado!['medico'] as Map)['user_id'] == med['user_id'] &&
-                              _pinSeleccionado!['sede_index'] == pin['sede_index'];
+                              _pinSeleccionado!['sede_index'] == pinMap['sede_index'];
 
                           return Marker(
                             point: LatLng(lat, lng),
@@ -1145,7 +1171,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                             child: GestureDetector(
                               onTap: () {
                                 setState(() {
-                                  _pinSeleccionado = pin;
+                                  _pinSeleccionado = pinMap;
                                 });
                               },
                               child: Column(
@@ -1200,7 +1226,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                     ],
                   ),
 
-                  // Tarjeta flotante inferior cuando el paciente toca un médico en el mapa
                   if (_pinSeleccionado != null)
                     Positioned(
                       left: 12,
@@ -1219,10 +1244,10 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
 
   Widget _construirTarjetaPinSeleccionado(
     AppThemeController tema,
-    Map<String, dynamic> pin,
+    Map pin,
   ) {
-    final med = pin['medico'] as Map<String, dynamic>;
-    final sede = pin['sede'] as Map<String, dynamic>;
+    final med = pin['medico'] as Map;
+    final sede = pin['sede'] as Map;
     final nombre = _nombreCompletoMedico(med);
     final especialidad = (med['especialidad'] ?? 'Especialista Médico').toString();
     final avatarUrl = _normalizarUrlAvatar((med['avatar_url'] ?? '').toString());
@@ -1341,24 +1366,23 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
   Widget _construirGridMedicos(
     AppThemeController tema,
     bool esEscritorio,
-    List> medicos,
+    List medicos,
   ) {
     if (!esEscritorio) {
       return Column(
         children: medicos
             .map((med) => Padding(
                   padding: const EdgeInsets.only(bottom: 14),
-                  child: _construirTarjetaMedico(tema, med),
+                  child: _construirTarjetaMedico(tema, med as Map),
                 ))
             .toList(),
       );
     }
 
-    // En escritorio distribuimos en filas de 2 tarjetas equilibradas
     final filas = <Widget>[];
     for (int i = 0; i < medicos.length; i += 2) {
-      final izq = medicos[i];
-      final der = (i + 1 < medicos.length) ? medicos[i + 1] : null;
+      final izq = medicos[i] as Map;
+      final der = (i + 1 < medicos.length) ? (medicos[i + 1] as Map) : null;
       filas.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 16),
@@ -1376,7 +1400,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     return Column(children: filas);
   }
 
-  Widget _construirTarjetaMedico(AppThemeController tema, Map<String, dynamic> med) {
+  Widget _construirTarjetaMedico(AppThemeController tema, Map med) {
     final nombre = _nombreCompletoMedico(med);
     final especialidad = (med['especialidad'] ?? 'Especialista Médico').toString();
     final tagline = (med['tagline'] ?? '').toString().trim();
@@ -1387,6 +1411,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
 
     final ciudadesSedes = sedes
         .map((s) {
+          if (s is! Map) return '';
           final c = (s['ciudad'] ?? '').toString().trim();
           final e = (s['estado'] ?? '').toString().trim();
           final p = (s['pais'] ?? '').toString().trim();
@@ -1500,7 +1525,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
           ),
           const Divider(height: 22),
 
-          // Vista previa de servicios/combos
           Text(
             servicios.isEmpty
                 ? 'Consulta Médica Especializada'
@@ -1513,6 +1537,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
               spacing: 6,
               runSpacing: 6,
               children: servicios.take(3).map((srv) {
+                if (srv is! Map) return const SizedBox.shrink();
                 final nomSrv = (srv['nombre_servicio'] ?? 'Consulta').toString();
                 final precio = (srv['precio_usd'] ?? srv['precio'] ?? '0').toString();
                 return Container(
@@ -1531,7 +1556,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
             ),
           const SizedBox(height: 14),
 
-          // Botones de acción
           Row(
             children: [
               OutlinedButton.icon(
@@ -1583,6 +1607,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
 
     double totalUsd = 0;
     for (final srv in servicios) {
+      if (srv is! Map) continue;
       final sid = int.tryParse((srv['id'] ?? '0').toString()) ?? 0;
       if (_serviciosSeleccionadosIds.contains(sid)) {
         totalUsd += double.tryParse((srv['precio_usd'] ?? srv['precio'] ?? '0').toString()) ?? 0;
@@ -1592,7 +1617,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Barra de regreso al Marketplace
         Row(
           children: [
             OutlinedButton.icon(
@@ -1622,7 +1646,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         ),
         const SizedBox(height: 14),
 
-        // Resumen del especialista elegido
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -1677,7 +1700,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         ),
         const SizedBox(height: 14),
 
-        // Paso 1: Selección de servicios o combos (si el médico tiene catálogo cargado)
         if (servicios.isNotEmpty) ...[
           Container(
             padding: const EdgeInsets.all(16),
@@ -1720,6 +1742,7 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                 ),
                 const SizedBox(height: 10),
                 ...servicios.map((srv) {
+                  if (srv is! Map) return const SizedBox.shrink();
                   final sid = int.tryParse((srv['id'] ?? '0').toString()) ?? 0;
                   final nomSrv = (srv['nombre_servicio'] ?? 'Consulta').toString();
                   final desc = (srv['descripcion'] ?? '').toString();
@@ -1758,17 +1781,21 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
           const SizedBox(height: 14),
         ],
 
-        // Paso 2: Formulario de fecha, sede y horario (AgendarCitaPacienteForm)
         AgendarCitaPacienteForm(
-          usuario: widget.usuario,
-          medicoPreseleccionado: med,
-          serviciosPreseleccionadosIds: _serviciosSeleccionadosIds,
+          usuario: Map.from(widget.usuario),
+          medico: Map.from(med),
+          onVolver: () {
+            setState(() {
+              _medicoSeleccionado = null;
+              _serviciosSeleccionadosIds = [];
+            });
+          },
           onCitaAgendada: () {
             setState(() {
               _medicoSeleccionado = null;
               _serviciosSeleccionadosIds = [];
             });
-            widget.onCitaAgendada();
+            widget.onCitaAgendada?.call();
           },
         ),
       ],
