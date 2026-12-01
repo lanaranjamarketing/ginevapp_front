@@ -6,7 +6,7 @@ COPY pubspec.* ./
 RUN flutter pub get
 
 COPY . .
-RUN flutter build web --release
+RUN flutter build web --release --pwa-strategy=none
 
 # Etapa 2: Servir los archivos estáticos con Nginx (rápido y ligero)
 FROM nginx:alpine
