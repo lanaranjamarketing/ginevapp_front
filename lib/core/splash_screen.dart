@@ -17,7 +17,7 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
     with SingleTickerProviderStateMixin {
   static const Color _brandColor = Color(0xFF4A0E2E);
 
-  // Ajusta la carpeta si tus PNG están en otra ruta dentro de assets/
+  // Asegúrate de que estos dos archivos existan con este nombre exacto en assets/icon/
   static const String _assetLogoWhite = 'assets/icon/Gdegineavppwhite.png';
   static const String _assetLogoColor = 'assets/icon/Gdegineavppcolor.png';
 
@@ -31,7 +31,7 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
   // Fase 3: Cambio artístico a pantalla blanca y sustitución por logo a color
   late final Animation<double> _artisticFlipProgress;
 
-  // Fase 4: Desplazamiento del logo a la izquierda y aparición de "INEV APP"
+  // Fase 4: Desplazamiento del logo a la izquierda y aparición de "INEVAPP"
   late final Animation<double> _splitTextProgress;
 
   bool _navego = false;
@@ -71,7 +71,7 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
       curve: const Interval(0.50, 0.68, curve: Curves.easeInOutCubic),
     );
 
-    // 4) 70% -> 92%: Desplazamiento suave a la izquierda y revelado de "INEV APP"
+    // 4) 70% -> 92%: Desplazamiento suave a la izquierda y revelado de "INEVAPP"
     _splitTextProgress = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.70, 0.92, curve: Curves.easeOutCubic),
@@ -135,10 +135,10 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
           final flip = _artisticFlipProgress.value;
           final split = _splitTextProgress.value;
 
-          // Ancho dinámico del bloque de texto "INEV APP" para que al expandirse
+          // Ancho dinámico del bloque de texto "INEVAPP" para que al expandirse
           // empuje suavemente el logo G hacia la izquierda y el conjunto quede
-          // perfectamente centrado en pantalla.
-          const double maxTextBlockWidth = 178.0;
+          // perfectamente centrado en pantalla formando GINEVAPP.
+          const double maxTextBlockWidth = 166.0;
           final double currentTextBlockWidth = maxTextBlockWidth * split;
 
           return Stack(
@@ -164,7 +164,7 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
                   child: Container(color: Colors.white),
                 ),
 
-              // CAPA 4: Logotipo centrado y composición final (G + INEV APP)
+              // CAPA 4: Logotipo centrado y composición final (G + INEVAPP)
               Center(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -218,8 +218,7 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
                         ),
                       ),
 
-                      // Texto "INEV APP" que desplaza el ícono a la izquierda
-                      // dejando todo el logotipo compuesto centrado en pantalla
+                      // Texto "INEVAPP" unido al ícono G formando el logotipo completo
                       ClipRect(
                         child: SizedBox(
                           width: currentTextBlockWidth,
@@ -228,7 +227,7 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
                             child: Transform.translate(
                               offset: Offset((1.0 - split) * -18.0, 0.0),
                               child: Padding(
-                                padding: const EdgeInsets.only(left: 10),
+                                padding: const EdgeInsets.only(left: 4),
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
                                   alignment: Alignment.centerLeft,
@@ -239,12 +238,12 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
                                       style: TextStyle(
                                         fontSize: 32,
                                         color: _brandColor,
-                                        letterSpacing: 1.5,
+                                        letterSpacing: 1.2,
                                         height: 1.0,
                                       ),
                                       children: [
                                         TextSpan(
-                                          text: 'INEV ',
+                                          text: 'INEV',
                                           style: TextStyle(
                                             fontWeight: FontWeight.w700,
                                           ),
