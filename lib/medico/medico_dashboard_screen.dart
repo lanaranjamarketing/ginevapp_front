@@ -90,8 +90,20 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
   }
 
   bool get _firmaListo {
-    final firma = (_usuarioActual['firma_url'] ?? '').toString().trim();
-    return firma.isNotEmpty;
+    final candidatos = [
+      _usuarioActual['firma_url'],
+      _usuarioActual['firma'],
+      _usuarioActual['firma_digital'],
+      _usuarioActual['firma_base64'],
+      _usuarioActual['firma_imagen'],
+      _usuarioActual['signature_url'],
+    ];
+    for (final c in candidatos) {
+      if (c != null && c.toString().trim().isNotEmpty && c.toString().trim() != 'null') {
+        return true;
+      }
+    }
+    return false;
   }
 
   bool get _calendarioListo {
