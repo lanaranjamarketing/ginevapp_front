@@ -182,7 +182,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
         return origin;
       }
     } catch (_) {}
-    return 'https://app.ginevapp.com';
+    return 'https://dashboard.ginevapp.com';
   }
 
   String _normalizarSlug(String raw) {
@@ -229,7 +229,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
   }
 
   String get _urlBiolinkPublico {
-    return '$_urlBaseAppWeb/#/dr/$_slugBiolinkActivo';
+    return '$_urlBaseAppWeb/dr/$_slugBiolinkActivo';
   }
 
   String get _urlCheckinQr {
@@ -259,6 +259,13 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
   bool get _sedesCompleto {
     final sedes = _perfil['sedes'];
     return sedes is List && sedes.isNotEmpty;
+  }
+
+  void _emitirPerfilActualizado() {
+    if (_callbackPerfil == null) return;
+    final payload = Map<String, dynamic>.from(_perfil);
+    payload['calendarios'] = List.from(_calendarios);
+    _callbackPerfil!(payload);
   }
 
   @override
@@ -351,6 +358,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     }
 
     _sincronizarBloques();
+    _emitirPerfilActualizado();
     if (mounted) {
       setState(() => _cargando = false);
     }
@@ -602,9 +610,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     if (res is Map && res['status'] == 'success') {
       _perfil['biolink_slug'] = slugLimpio;
       _perfil['slug'] = slugLimpio;
-      if (_callbackPerfil != null) {
-        _callbackPerfil!(Map<String, dynamic>.from(_perfil));
-      }
+      _emitirPerfilActualizado();
       _notificar(res['mensaje'] ?? 'BioLink Único actualizado correctamente');
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'No se pudo guardar el BioLink', esError: true);
@@ -658,9 +664,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
         _avatarCtrl.text = res['avatar_url'].toString();
         _perfil['avatar_url'] = res['avatar_url'].toString();
       });
-      if (_callbackPerfil != null) {
-        _callbackPerfil!(Map<String, dynamic>.from(_perfil));
-      }
+      _emitirPerfilActualizado();
       _notificar(res['mensaje'] ?? 'Foto de perfil subida correctamente');
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'No se pudo subir la imagen', esError: true);
@@ -693,9 +697,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _perfil['tagline'] = _taglineCtrl.text.trim();
       _perfil['bio'] = _bioCtrl.text.trim();
       _perfil['redes_sociales'] = redesPayload;
-      if (_callbackPerfil != null) {
-        _callbackPerfil!(Map<String, dynamic>.from(_perfil));
-      }
+      _emitirPerfilActualizado();
       _notificar(res['mensaje'] ?? 'Perfil público actualizado');
       setState(() => _editandoPublico = false);
     } else {
@@ -731,9 +733,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _perfil['segundo_apellido'] = _segundoApellidoCtrl.text.trim();
       _perfil['sexo'] = _sexoSel;
       _perfil['fecha_nacimiento'] = _fnacCtrl.text.trim();
-      if (_callbackPerfil != null) {
-        _callbackPerfil!(Map<String, dynamic>.from(_perfil));
-      }
+      _emitirPerfilActualizado();
       setState(() => _expandidoPersonales = false);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar datos personales', esError: true);
@@ -741,6 +741,12 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
   }
 
   Future _guardarBloqueProfesionales() async {
+    if (_especialidadSel.trim().isEmpty ||
+        (_mppsCtrl.text.trim().isEmpty && _cmmCtrl.text.trim().isEmpty)) {
+      _notificar('Indique su especialidad y al menos su matrícula MPPS o CMM', esError: true);
+      return;
+    }
+
     setState(() => _guardandoProfesionales = true);
     final res = await ApiService.guardarPerfilMedico({
       'medico_id': _medicoId,
@@ -761,9 +767,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _perfil['especialidad'] = _especialidadSel;
       _perfil['mpps'] = _mppsCtrl.text.trim();
       _perfil['cmm'] = _cmmCtrl.text.trim();
-      if (_callbackPerfil != null) {
-        _callbackPerfil!(Map<String, dynamic>.from(_perfil));
-      }
+      _emitirPerfilActualizado();
       setState(() => _expandidoProfesionales = false);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar datos profesionales', esError: true);
@@ -817,9 +821,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _perfil['inicio_factura'] = inicioFacturaNum;
       _perfil['numero_control'] = inicioFacturaNum;
       _perfil['inicio_presupuesto'] = inicioPresupuestoNum;
-      if (_callbackPerfil != null) {
-        _callbackPerfil!(Map<String, dynamic>.from(_perfil));
-      }
+      _emitirPerfilActualizado();
       _notificar(res['mensaje'] ?? 'Datos fiscales y correlativos actualizados');
       setState(() => _expandidoFiscales = false);
     } else {
@@ -868,6 +870,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
 
     if (res is Map && res['status'] == 'success') {
       _perfil['metodos_cobro'] = listaMetodos;
+      _emitirPerfilActualizado();
       _notificar(res['mensaje'] ?? 'Métodos de cobro guardados correctamente');
       setState(() => _expandidoBancarios = false);
     } else {
@@ -909,6 +912,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
 
     if (res is Map && res['status'] == 'success') {
       _perfil['sedes'] = listaSedes;
+      _emitirPerfilActualizado();
       _notificar('Sede ${index + 1} guardada correctamente');
       setState(() {});
     } else {
@@ -1143,9 +1147,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
             setState(() {
               _perfil['firma_url'] = url;
             });
-            if (_callbackPerfil != null) {
-              _callbackPerfil!(Map<String, dynamic>.from(_perfil));
-            }
+            _emitirPerfilActualizado();
           },
         ),
         const SizedBox(height: 20),

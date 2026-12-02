@@ -33,6 +33,12 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
   Timer? _relojTimer;
   late Map _usuarioActual;
 
+  // Control de configuración obligatoria para médicos nuevos
+  bool _verificandoConfiguracion = true;
+  bool _configuracionObligatoriaCompleta = true;
+  bool _estabaBloqueadoPreviamente = false;
+  List _calendariosMedico = [];
+
   // Datos operativos dinámicos del Home
   bool _cargandoHome = true;
   double _ingresosHoy = 0.0;
@@ -61,6 +67,50 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     return int.tryParse((_usuarioActual['id'] ?? '0').toString()) ?? 0;
   }
 
+  bool get _profesionalesListo {
+    final esp = (_usuarioActual['especialidad'] ?? '').toString().trim();
+    final mpps = (_usuarioActual['mpps'] ?? '').toString().trim();
+    final cmm = (_usuarioActual['cmm'] ?? '').toString().trim();
+    return esp.isNotEmpty && (mpps.isNotEmpty || cmm.isNotEmpty);
+  }
+
+  bool get _fiscalesListo {
+    final rif = (_usuarioActual['rif_num'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+    return rif.length >= 6;
+  }
+
+  bool get _bancariosListo {
+    final metodos = _usuarioActual['metodos_cobro'];
+    return metodos is List && metodos.isNotEmpty;
+  }
+
+  bool get _sedesListo {
+    final sedes = _usuarioActual['sedes'];
+    return sedes is List && sedes.isNotEmpty;
+  }
+
+  bool get _firmaListo {
+    final firma = (_usuarioActual['firma_url'] ?? '').toString().trim();
+    return firma.isNotEmpty;
+  }
+
+  bool get _calendarioListo {
+    return _calendariosMedico.isNotEmpty;
+  }
+
+  List<String> get _requisitosFaltantes {
+    final faltantes = <String>[];
+    if (!_profesionalesListo) faltantes.add('Datos Profesionales (Especialidad y MPPS/CMM)');
+    if (!_fiscalesListo) faltantes.add('Datos Fiscales y Correlativos (RIF)');
+    if (!_bancariosListo) faltantes.add('Datos Bancarios / Métodos de Cobro');
+    if (!_sedesListo) faltantes.add('Sedes de Atención');
+    if (!_firmaListo) faltantes.add('Firma Digital del Médico');
+    if (!_calendarioListo) faltantes.add('Mi Calendario y Horario de Atención');
+    return faltantes;
+  }
+
+  bool get _panelBloqueado => !_verificandoConfiguracion && !_configuracionObligatoriaCompleta;
+
   @override
   void initState() {
     super.initState();
@@ -84,18 +134,142 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     super.dispose();
   }
 
-  Future _cargarPerfilMedicoInicial() async {
-    if (_medicoId <= 0) return;
-    final res = await ApiService.obtenerAjustesMedico(_medicoId);
-    if (!mounted) return;
-    if (res is Map && res['status'] == 'success' && res['data'] is Map) {
-      final perfil = res['data']['perfil'];
-      if (perfil is Map) {
-        setState(() {
-          _usuarioActual.addAll(Map.from(perfil));
-        });
+  void _evaluarEstadoConfiguracion({bool mostrarModalFelicitacion = false}) {
+    final completoAhora = _requisitosFaltantes.isEmpty;
+
+    if (!completoAhora) {
+      setState(() {
+        _configuracionObligatoriaCompleta = false;
+        _estabaBloqueadoPreviamente = true;
+        _indiceTab = 6;
+      });
+    } else {
+      final veniaDeBloqueo = _estabaBloqueadoPreviamente;
+      setState(() {
+        _configuracionObligatoriaCompleta = true;
+        _estabaBloqueadoPreviamente = false;
+        if (veniaDeBloqueo && _indiceTab == 6) {
+          _indiceTab = 0;
+        }
+      });
+
+      if (veniaDeBloqueo) {
+        _cargarDatosOperativosHome();
+        if (mostrarModalFelicitacion && mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _mostrarDialogoBienvenidaCompleta();
+          });
+        }
       }
     }
+  }
+
+  void _mostrarDialogoBienvenidaCompleta() {
+    final tema = AppThemeController.instance;
+    final nombre = _capitalizar((_usuarioActual['nombre'] ?? '').toString());
+    final apellido = _capitalizar((_usuarioActual['apellido'] ?? '').toString());
+    final sexo = (_usuarioActual['sexo'] ?? '').toString().trim().toLowerCase();
+    final prefijo = (sexo == 'femenino' || sexo == 'f') ? 'Dra.' : 'Dr.';
+    final tituloMedico = '$prefijo $nombre $apellido'.trim();
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: tema.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 68,
+                  height: 68,
+                  decoration: BoxDecoration(
+                    color: Colors.green.shade50,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.green.shade300, width: 2),
+                  ),
+                  child: Icon(Icons.verified_rounded, color: Colors.green.shade700, size: 38),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  '¡Gracias por completar tus datos, $tituloMedico!',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: tema.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Tu consultorio digital está 100% configurado. Ya puedes utilizar la aplicación con todos sus beneficios: agendar citas, atender pacientes, emitir recetas e informes con tu firma digital, generar presupuestos y gestionar tus finanzas.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.45,
+                    color: tema.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          actions: [
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: tema.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () => Navigator.pop(ctx),
+                icon: const Icon(Icons.rocket_launch_rounded, size: 18),
+                label: const Text(
+                  'Comenzar a usar GinevApp',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future _cargarPerfilMedicoInicial() async {
+    if (_medicoId <= 0) {
+      if (mounted) {
+        setState(() => _verificandoConfiguracion = false);
+      }
+      return;
+    }
+
+    final res = await ApiService.obtenerAjustesMedico(_medicoId);
+    if (!mounted) return;
+
+    if (res is Map && res['status'] == 'success' && res['data'] is Map) {
+      final data = res['data'] as Map;
+      final perfil = data['perfil'];
+      if (perfil is Map) {
+        _usuarioActual.addAll(Map.from(perfil));
+      }
+      if (data['calendarios'] is List) {
+        _calendariosMedico = List.from(data['calendarios'] as List);
+      }
+    }
+
+    setState(() {
+      _verificandoConfiguracion = false;
+    });
+    _evaluarEstadoConfiguracion(mostrarModalFelicitacion: false);
   }
 
   void _seleccionarTab(
@@ -108,6 +282,21 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     Map? cita,
     bool soloVerHistorial = false,
   }) {
+    if (_panelBloqueado && nuevoIndice != 6) {
+      final faltantes = _requisitosFaltantes;
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.amber.shade900,
+          content: Text(
+            'Completa los ${faltantes.length} requisito(s) pendiente(s) en Ajustes para desbloquear todo el sistema.',
+          ),
+        ),
+      );
+      setState(() => _indiceTab = 6);
+      return;
+    }
+
     setState(() {
       _indiceTab = nuevoIndice;
       _abrirAgregarPaciente = (nuevoIndice == 3) ? abrirAgregarPaciente : false;
@@ -346,19 +535,28 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
               children: List.generate(_itemsMenu.length, (index) {
                 final item = _itemsMenu[index];
                 final activo = _indiceTab == index;
+                final bloqueado = _panelBloqueado && index != 6;
                 return ListTile(
                   leading: Icon(
-                    item['icono'] as IconData,
-                    color: activo ? tema.primary : tema.textSecondary,
+                    bloqueado ? Icons.lock_outline : (item['icono'] as IconData),
+                    color: bloqueado
+                        ? tema.textSecondary.withValues(alpha: 0.45)
+                        : (activo ? tema.primary : tema.textSecondary),
                   ),
                   title: Text(
                     item['label'] as String,
                     style: TextStyle(
                       fontWeight: activo ? FontWeight.bold : FontWeight.w500,
-                      color: activo ? tema.primary : tema.textPrimary,
+                      color: bloqueado
+                          ? tema.textSecondary.withValues(alpha: 0.5)
+                          : (activo ? tema.primary : tema.textPrimary),
                     ),
                   ),
-                  trailing: activo ? Icon(Icons.check_circle, color: tema.primary, size: 18) : null,
+                  trailing: activo
+                      ? Icon(Icons.check_circle, color: tema.primary, size: 18)
+                      : (bloqueado
+                          ? Icon(Icons.lock_rounded, color: tema.textSecondary.withValues(alpha: 0.4), size: 16)
+                          : null),
                   onTap: () {
                     Navigator.pop(ctx);
                     _seleccionarTab(index);
@@ -518,6 +716,90 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     );
   }
 
+  Widget _construirBannerConfiguracionObligatoria(AppThemeController tema) {
+    final faltantes = _requisitosFaltantes;
+    final completados = 6 - faltantes.length;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade50,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.amber.shade400, width: 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.lock_person_rounded, color: Colors.amber.shade900, size: 26),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Configuración Inicial Obligatoria ($completados de 6 completados)',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.amber.shade900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Para habilitar tu consultorio digital y navegar por los módulos de consultas, pacientes y finanzas, completa y guarda estas 6 secciones en esta pantalla:',
+            style: TextStyle(fontSize: 13, color: Colors.amber.shade900, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _chipRequisito('Datos Profesionales', _profesionalesListo),
+              _chipRequisito('Datos Fiscales y Correlativos', _fiscalesListo),
+              _chipRequisito('Datos Bancarios / Cobro', _bancariosListo),
+              _chipRequisito('Sedes de Atención', _sedesListo),
+              _chipRequisito('Firma Digital del Médico', _firmaListo),
+              _chipRequisito('Calendario y Horario', _calendarioListo),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chipRequisito(String titulo, bool listo) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: listo ? Colors.green.shade50 : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: listo ? Colors.green.shade400 : Colors.amber.shade400),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            listo ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+            size: 15,
+            color: listo ? Colors.green.shade700 : Colors.amber.shade900,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            titulo,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: listo ? Colors.green.shade900 : Colors.amber.shade900,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
@@ -531,6 +813,25 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     final especialidad = (_usuarioActual['especialidad'] ?? 'Ginecología y Obstetricia').toString();
     final avatarUrl = (_usuarioActual['avatar_url'] ?? _usuarioActual['avatarUrl'] ?? '').toString().trim();
 
+    if (_verificandoConfiguracion) {
+      return Scaffold(
+        backgroundColor: tema.background,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(color: tema.primary),
+              const SizedBox(height: 14),
+              Text(
+                'Verificando configuración de tu consultorio...',
+                style: TextStyle(fontSize: 14, color: tema.textSecondary, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: tema.background,
       appBar: esEscritorio
@@ -540,11 +841,12 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
               foregroundColor: Colors.white,
               title: const Text('GinevApp Médico', style: TextStyle(fontWeight: FontWeight.bold)),
               actions: [
-                IconButton(
-                  icon: const Icon(Icons.menu),
-                  tooltip: 'Módulos',
-                  onPressed: () => _mostrarMenuMovil(tema),
-                ),
+                if (!_panelBloqueado)
+                  IconButton(
+                    icon: const Icon(Icons.menu),
+                    tooltip: 'Módulos',
+                    onPressed: () => _mostrarMenuMovil(tema),
+                  ),
                 IconButton(
                   icon: const Icon(Icons.logout),
                   tooltip: 'Cerrar sesión',
@@ -572,13 +874,14 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                   _construirTopNavbarWeb(tema),
                   const SizedBox(height: 22),
                 ],
+                if (_panelBloqueado) _construirBannerConfiguracionObligatoria(tema),
                 _construirContenidoTab(tema, esEscritorio),
               ],
             ),
           ),
         ),
       ),
-      bottomNavigationBar: esEscritorio
+      bottomNavigationBar: (esEscritorio || _panelBloqueado)
           ? null
           : NavigationBar(
               selectedIndex: _indiceTab < 3 ? _indiceTab : 3,
@@ -618,7 +921,9 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
   }
 
   Widget _construirContenidoTab(AppThemeController tema, bool esEscritorio) {
-    switch (_indiceTab) {
+    final tabEfectivo = _panelBloqueado ? 6 : _indiceTab;
+
+    switch (tabEfectivo) {
       case 0:
         return _construirVistaHome(tema, esEscritorio);
       case 1:
@@ -675,12 +980,16 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
             setState(() {
               _usuarioActual.addAll(Map.from(nuevoPerfil));
               widget.usuario.addAll(nuevoPerfil);
+              if (nuevoPerfil['calendarios'] is List) {
+                _calendariosMedico = List.from(nuevoPerfil['calendarios'] as List);
+              }
             });
+            _evaluarEstadoConfiguracion(mostrarModalFelicitacion: true);
           },
         );
       default:
-        final label = _itemsMenu[_indiceTab]['label'] as String;
-        final icono = _itemsMenu[_indiceTab]['icono'] as IconData;
+        final label = _itemsMenu[tabEfectivo]['label'] as String;
+        final icono = _itemsMenu[tabEfectivo]['icono'] as IconData;
         return Container(
           padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
           decoration: BoxDecoration(
@@ -870,25 +1179,33 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
         children: List.generate(_itemsMenu.length, (index) {
           final item = _itemsMenu[index];
           final activo = _indiceTab == index;
+          final bloqueado = _panelBloqueado && index != 6;
           return InkWell(
             onTap: () => _seleccionarTab(index),
             borderRadius: BorderRadius.circular(8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              decoration: BoxDecoration(
-                color: activo ? tema.primary : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(item['icono'] as IconData, color: Colors.white, size: 17),
-                  const SizedBox(width: 8),
-                  Text(
-                    item['label'] as String,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
-                  ),
-                ],
+            child: Opacity(
+              opacity: bloqueado ? 0.45 : 1.0,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: activo ? tema.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      bloqueado ? Icons.lock_outline : (item['icono'] as IconData),
+                      color: Colors.white,
+                      size: 17,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      item['label'] as String,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                  ],
+                ),
               ),
             ),
           );

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 import 'core/api_service.dart';
 import 'core/theme_service.dart';
 import 'core/splash_screen.dart';
@@ -10,6 +11,7 @@ import 'publico/registro_medico_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  usePathUrlStrategy();
   await AppThemeController.instance.cargarTemaDesdeApi();
   final sesion = await ApiService.obtenerUsuarioGuardado();
   runApp(GinevApp(usuarioInicial: sesion));
