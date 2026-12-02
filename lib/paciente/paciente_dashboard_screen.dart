@@ -825,6 +825,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
             : 'Pendiente por completar en perfil';
 
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
         color: tema.surface,
@@ -832,7 +833,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
         border: Border.all(color: tema.borderSoft),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
             alignment: WrapAlignment.spaceBetween,
@@ -1032,6 +1033,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     final tipoCita = (cita?['tipo_cita'] ?? '').toString().trim();
 
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: tema.background,
@@ -1162,6 +1164,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     required String alergias,
   }) {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: tema.background,

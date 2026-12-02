@@ -270,32 +270,89 @@ class _AjustesPacienteTabState extends State<AjustesPacienteTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.settings_outlined, color: tema.primary, size: 22),
-                const SizedBox(width: 8),
-                Text(
-                  'Ajustes · Mi Perfil y Datos Clínicos',
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: tema.textPrimary),
+        if (esEscritorio)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(Icons.settings_outlined, color: tema.primary, size: 22),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Ajustes · Mi Perfil y Datos Clínicos',
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold,
+                          color: tema.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!_modoEdicion) ...[
+                const SizedBox(width: 12),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: tema.primary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () => setState(() => _modoEdicion = true),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Editar Mis Datos'),
                 ),
               ],
-            ),
-            if (!_modoEdicion)
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: tema.primary,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                onPressed: () => setState(() => _modoEdicion = true),
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                label: const Text('Editar Mis Datos'),
+            ],
+          )
+        else
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(Icons.settings_outlined, color: tema.primary, size: 22),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Ajustes · Mi Perfil y Datos Clínicos',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: tema.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-          ],
-        ),
+              if (!_modoEdicion) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tema.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: () => setState(() => _modoEdicion = true),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: const Text(
+                      'Editar Mis Datos',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
         if (_mensaje != null) ...[
           const SizedBox(height: 14),
           Container(
@@ -347,6 +404,7 @@ class _AjustesPacienteTabState extends State<AjustesPacienteTab> {
     ].where((e) => e != null && e.toString().trim().isNotEmpty).join(', ');
 
     final tarjetaAvatar = Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
         color: tema.background,
@@ -556,7 +614,9 @@ class _AjustesPacienteTabState extends State<AjustesPacienteTab> {
           const SizedBox(height: 14),
           _campoTexto(tema, 'Alergias Severas', _alergiasCtrl, ancho: double.infinity, maxLines: 2),
           const SizedBox(height: 20),
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
             children: [
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
@@ -570,7 +630,6 @@ class _AjustesPacienteTabState extends State<AjustesPacienteTab> {
                     : const Icon(Icons.save_outlined, size: 18),
                 label: Text(_guardando ? 'Guardando...' : 'Guardar Cambios'),
               ),
-              const SizedBox(width: 12),
               OutlinedButton(
                 onPressed: () {
                   _inicializarControladores();
