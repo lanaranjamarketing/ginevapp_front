@@ -1,5 +1,5 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
-import '../../../core/web_utils.dart';
+import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import '../../../core/theme_service.dart';
 import 'finanzas_helpers.dart';
@@ -34,6 +34,9 @@ class LibroDiarioMedicoView extends StatelessWidget {
   final VoidCallback onEliminarEgresosSeleccionados;
   final Future<void> Function(Map mov) onConfirmarYFacturar;
 
+  // Mapa {cuenta_cobrar_id: saldo_pendiente_usd} para bloquear facturación parcial
+  final Map<int, double> saldosCuentasPorCobrar;
+
   const LibroDiarioMedicoView({
     super.key,
     required this.tema,
@@ -59,6 +62,7 @@ class LibroDiarioMedicoView extends StatelessWidget {
     required this.onToggleEgresoSeleccionado,
     required this.onEliminarEgresosSeleccionados,
     required this.onConfirmarYFacturar,
+    this.saldosCuentasPorCobrar = const {},
   });
 
   // Filtra asientos contables reales (excluye presupuestos pendientes en $0.00 y respaldos internos sin monto)
@@ -75,6 +79,19 @@ class LibroDiarioMedicoView extends StatelessWidget {
       }
       return true;
     }).toList();
+  }
+
+  double _resolverSaldoPendienteCxc(Map r, int cuentaCobrarId) {
+    // 1. Si el backend ya adjuntó el saldo pendiente en el movimiento
+    final rawSaldo = r['saldo_pendiente_cxc'] ?? r['saldo_pendiente_usd'] ?? r['saldo_cuenta'];
+    if (rawSaldo != null && rawSaldo.toString().trim().isNotEmpty) {
+      return double.tryParse(rawSaldo.toString()) ?? 0.0;
+    }
+    // 2. Si existe en el mapa de Cuentas por Cobrar cargado en FinanzasMedicoTab
+    if (saldosCuentasPorCobrar.containsKey(cuentaCobrarId)) {
+      return saldosCuentasPorCobrar[cuentaCobrarId] ?? 0.0;
+    }
+    return 0.0;
   }
 
   @override
@@ -265,6 +282,11 @@ class LibroDiarioMedicoView extends StatelessWidget {
     final esEgreso = concepto.contains('[EGRESO]') || haber > 0;
     final estaFacturado = (int.tryParse((r['facturado'] ?? '0').toString()) ?? 0) == 1;
 
+    final cuentaCobrarId = int.tryParse(
+          (r['cuenta_cobrar_id'] ?? r['cuenta_por_cobrar_id'] ?? r['cuenta_id'] ?? '0').toString(),
+        ) ??
+        0;
+
     if (!esEgreso && debe > 0) {
       if (estaFacturado) {
         final pdfUrl = (r['url_factura_pdf'] ?? '').toString();
@@ -274,7 +296,7 @@ class LibroDiarioMedicoView extends StatelessWidget {
           child: InkWell(
             onTap: () {
               if (pdfUrl.isNotEmpty) {
-                abrirUrlExterna(pdfUrl);
+                html.window.open(pdfUrl, '_blank');
               } else {
                 onConfirmarYFacturar(r);
               }
@@ -291,6 +313,55 @@ class LibroDiarioMedicoView extends StatelessWidget {
           ),
         );
       }
+
+      // Bloqueo para ingresos asociados a un financiamiento (cuenta_cobrar_id > 0)
+      if (cuentaCobrarId > 0) {
+        final saldoPendiente = _resolverSaldoPendienteCxc(r, cuentaCobrarId);
+
+        if (saldoPendiente > 0.009) {
+          return Tooltip(
+            message:
+                'Pendiente por completar cuotas (Saldo restante: \$${saldoPendiente.toStringAsFixed(2)} USD)',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Checkbox(
+                  value: false,
+                  onChanged: null, // Deshabilitado hasta liquidar el plan
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.4)),
+                  ),
+                  child: Text(
+                    'Pendiente \$${saldoPendiente.toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        // Saldo == $0.00: Plan liquidado -> Habilitado para facturar consolidado
+        return Tooltip(
+          message: 'Plan liquidado (\$0.00) · Facturar monto total del servicio financiado',
+          child: Checkbox(
+            value: false,
+            activeColor: tema.primary,
+            onChanged: (_) => onConfirmarYFacturar(r),
+          ),
+        );
+      }
+
+      // Ingreso de contado normal
       return Tooltip(
         message: 'Marcar para facturar (Factura Serie A)',
         child: Checkbox(

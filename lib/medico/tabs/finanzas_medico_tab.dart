@@ -1,18 +1,18 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:convert';
-import '../../core/web_utils.dart';
+import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 import '../formularios/presupuesto_form.dart';
+import 'presupuestos_medico_tab.dart';
 import 'finanzas/finanzas_helpers.dart';
 import 'finanzas/finanzas_modales_dialog.dart';
 import 'finanzas/libro_diario_medico_view.dart';
 import 'finanzas/cuentas_por_pagar_medico_view.dart';
 import 'finanzas/cuentas_por_cobrar_medico_view.dart';
 import 'finanzas/pagos_medico_view.dart';
-import 'finanzas/presupuestos_medico_view.dart';
 
 class FinanzasMedicoTab extends StatefulWidget {
   final Map usuario;
@@ -46,7 +46,6 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
   var _presupuestos = [];
   var _pacientes = [];
   var _servicios = [];
-  String? _errorCargaPresupuestos;
   double _tasaBcv = 1.0;
   String _ultimaActBcv = '';
 
@@ -75,6 +74,26 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     final uid = int.tryParse((widget.usuario['user_id'] ?? '0').toString()) ?? 0;
     if (uid > 0) return uid;
     return int.tryParse((widget.usuario['id'] ?? '0').toString()) ?? 0;
+  }
+
+  Map<int, double> get _saldosCuentasPorCobrar {
+    final mapa = <int, double>{};
+    for (final raw in _cuentasPorCobrar) {
+      if (raw is! Map) continue;
+      final cuenta = Map.from(raw);
+      final id = int.tryParse((cuenta['id'] ?? cuenta['cuenta_id'] ?? '0').toString()) ?? 0;
+      if (id <= 0) continue;
+
+      final vals = FinanzasHelpers.extraerValoresCuenta(
+        cuenta,
+        movimientos: _movimientos,
+        pacientes: _pacientes,
+        tasaBcv: _tasaBcv,
+      );
+      final saldo = (vals['saldo_usd'] as num?)?.toDouble() ?? 0.0;
+      mapa[id] = saldo;
+    }
+    return mapa;
   }
 
   @override
@@ -140,10 +159,8 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
         if (decoded is Map) return decoded;
         if (decoded is List) return {'status': 'success', 'data': decoded};
       }
-      return {'status': 'error', 'mensaje': 'HTTP ${resp.statusCode}'};
-    } catch (e) {
-      return {'status': 'error', 'mensaje': e.toString()};
-    }
+    } catch (_) {}
+    return {'status': 'fallback', 'data': []};
   }
 
   Future<void> _cargarTodo() async {
@@ -220,7 +237,6 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     }
 
     bool cargadosDesdeApiPres = false;
-    _errorCargaPresupuestos = null;
     if (resPres is Map && (resPres['status'] == 'success' || resPres['ok'] == true)) {
       final rawData = resPres['data'];
       final fuentePres = rawData is Iterable
@@ -230,8 +246,6 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
               : (resPres['presupuestos'] is Iterable ? resPres['presupuestos'] : const []));
       _presupuestos = List.from(fuentePres);
       cargadosDesdeApiPres = true;
-    } else if (resPres is Map && resPres['mensaje'] != null) {
-      _errorCargaPresupuestos = resPres['mensaje'].toString();
     }
 
     if (!cargadosDesdeApiPres) {
@@ -513,17 +527,28 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
 
   Future<void> _confirmarYFacturar(Map mov) async {
     final tema = AppThemeController.instance;
+    final cuentaCobrarId = int.tryParse(
+          (mov['cuenta_cobrar_id'] ?? mov['cuenta_por_cobrar_id'] ?? mov['cuenta_id'] ?? '0')
+              .toString(),
+        ) ??
+        0;
+    final esFinanciadoLiquidado = cuentaCobrarId > 0;
+
     final confirmar = await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: Text(
-          'Confirmación de Facturación',
+          esFinanciadoLiquidado
+              ? 'Confirmación de Facturación Consolidada'
+              : 'Confirmación de Facturación',
           style: TextStyle(color: tema.primary, fontWeight: FontWeight.bold, fontSize: 18),
         ),
-        content: const Text(
-          '¿Desea facturar esta transacción?\nSe emitirá una Factura Serie A oficial y no podrá volver a facturarse.',
-          style: TextStyle(fontSize: 14),
+        content: Text(
+          esFinanciadoLiquidado
+              ? 'Este plan de financiamiento ya está liquidado (\$0.00).\n¿Desea emitir la Factura Serie A oficial por el monto total consolidado del servicio financiado?'
+              : '¿Desea facturar esta transacción?\nSe emitirá una Factura Serie A oficial y no podrá volver a facturarse.',
+          style: const TextStyle(fontSize: 14),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
@@ -548,6 +573,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'finanza_id': finanzaId,
+          if (cuentaCobrarId > 0) 'cuenta_cobrar_id': cuentaCobrarId,
           'color_primario': FinanzasHelpers.colorAHex(tema.primary),
         }),
       );
@@ -557,7 +583,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
       if (data is Map && data['status'] == 'success') {
         final pdfUrl = (data['url_factura_pdf'] ?? '').toString();
         if (pdfUrl.isNotEmpty) {
-          abrirUrlExterna(pdfUrl);
+          html.window.open(pdfUrl, '_blank');
         }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1095,6 +1121,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
             },
             onEliminarEgresosSeleccionados: _eliminarEgresosSeleccionados,
             onConfirmarYFacturar: _confirmarYFacturar,
+            saldosCuentasPorCobrar: _saldosCuentasPorCobrar,
           )
         else if (_seccionActiva == 'cuentas_por_pagar')
           CuentasPorPagarMedicoView(
@@ -1175,17 +1202,16 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
             tasaBcv: _tasaBcv,
           )
         else
-          PresupuestosMedicoView(
-            tema: tema,
-            esMovil: esMovil,
+          PresupuestosMedicoTab(
             presupuestos: presupuestosLista,
-            errorCargaApi: _errorCargaPresupuestos,
             tasaBcv: _tasaBcv,
             medicoId: _medicoId,
-            medico: Map.from(widget.usuario),
             pacientes: _pacientes,
-            servicios: _servicios,
+            onCrearPresupuesto: () => setState(() => _modoPresupuesto = true),
             onRecargarTodo: _cargarTodo,
+            resolverNombreCliente: (item) =>
+                FinanzasHelpers.resolverNombreCliente(item, _pacientes),
+            fmtFechaDdMmYyyy: FinanzasHelpers.fmtFechaDdMmYyyy,
           ),
       ],
     );
