@@ -1,6 +1,5 @@
-// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
-import 'dart:html' as html;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme_service.dart';
 import 'finanzas_helpers.dart';
 
@@ -64,6 +63,12 @@ class LibroDiarioMedicoView extends StatelessWidget {
     required this.onConfirmarYFacturar,
     this.saldosCuentasPorCobrar = const {},
   });
+
+  Future<void> _abrirPdfExterno(String pdfUrl) async {
+    final uri = Uri.tryParse(pdfUrl);
+    if (uri == null) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
 
   // Filtra asientos contables reales (excluye presupuestos pendientes en $0.00 y respaldos internos sin monto)
   List get _registrosContables {
@@ -315,7 +320,7 @@ class LibroDiarioMedicoView extends StatelessWidget {
           child: InkWell(
             onTap: () {
               if (pdfUrl.isNotEmpty) {
-                html.window.open(pdfUrl, '_blank');
+                _abrirPdfExterno(pdfUrl);
               } else {
                 onConfirmarYFacturar(r);
               }

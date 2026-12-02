@@ -251,7 +251,9 @@ class _ServiciosMedicoTabState extends State {
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
-    final esEscritorio = MediaQuery.of(context).size.width >= 900;
+    final anchoPantalla = MediaQuery.of(context).size.width;
+    final esEscritorio = anchoPantalla >= 900;
+    final esMovil = anchoPantalla < 768;
 
     if (_cargando) {
       return Center(
@@ -263,7 +265,7 @@ class _ServiciosMedicoTabState extends State {
     }
 
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: EdgeInsets.all(esMovil ? 16 : 22),
       decoration: BoxDecoration(
         color: tema.surface,
         borderRadius: BorderRadius.circular(14),
@@ -276,37 +278,68 @@ class _ServiciosMedicoTabState extends State {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // CABECERA
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.medical_services_outlined, color: tema.primary, size: 24),
-                  const SizedBox(width: 10),
-                  Text(
-                    'Servicios y Combos Médicos (\$ Dólares)',
-                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: tema.textPrimary),
+          if (esMovil) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(Icons.medical_services_outlined, color: tema.primary, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Servicios y Combos Médicos',
+                    style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.bold, color: tema.textPrimary),
                   ),
-                ],
-              ),
-              if (!_mostrarFormulario)
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: tema.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: _abrirNuevoFormulario,
-                  icon: const Icon(Icons.add_rounded, size: 20),
-                  label: const Text('Agregar Nuevo Servicio', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
+              ],
+            ),
+            if (!_mostrarFormulario) ...[
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: tema.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: _abrirNuevoFormulario,
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('Agregar Nuevo Servicio', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
             ],
-          ),
+          ] else
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.medical_services_outlined, color: tema.primary, size: 24),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        'Servicios y Combos Médicos',
+                        style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                      ),
+                    ),
+                  ],
+                ),
+                if (!_mostrarFormulario)
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tema.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: _abrirNuevoFormulario,
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                    label: const Text('Agregar Nuevo Servicio', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+              ],
+            ),
           const SizedBox(height: 20),
 
           // FORMULARIO DESPLEGABLE (CREAR / EDITAR)
@@ -481,9 +514,11 @@ class _ServiciosMedicoTabState extends State {
                         });
                       },
                     ),
-                    Text(
-                      'Puede ser Financiado (Semanal)',
-                      style: TextStyle(fontWeight: FontWeight.w600, color: tema.textPrimary, fontSize: 13),
+                    Flexible(
+                      child: Text(
+                        'Puede ser Financiado (Semanal)',
+                        style: TextStyle(fontWeight: FontWeight.w600, color: tema.textPrimary, fontSize: 13),
+                      ),
                     ),
                   ],
                 ),
@@ -506,7 +541,7 @@ class _ServiciosMedicoTabState extends State {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SizedBox(
-                    width: 210,
+                    width: esEscritorio ? 210 : double.infinity,
                     child: TextField(
                       controller: _cuotasCtrl,
                       keyboardType: TextInputType.number,
@@ -537,7 +572,9 @@ class _ServiciosMedicoTabState extends State {
           ],
 
           const SizedBox(height: 18),
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
             children: [
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
@@ -557,7 +594,6 @@ class _ServiciosMedicoTabState extends State {
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
-              const SizedBox(width: 12),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
@@ -792,6 +828,7 @@ class _ServiciosMedicoTabState extends State {
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(

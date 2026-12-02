@@ -983,7 +983,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
         'badge': 'CS',
       },
       {
-        'titulo': 'TOTAL PACIENTES',
+        'titulo': 'PACIENTES',
         'valor': '$_totalPacientesCount',
         'sub': 'Registrados',
         'badge': 'P',
@@ -1018,6 +1018,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                   children: [
                     Text(
                       (kpi['titulo'] ?? '').toString(),
+                      maxLines: 1,
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: tema.textSecondary),
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -1029,6 +1030,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                     const SizedBox(height: 2),
                     Text(
                       (kpi['sub'] ?? '').toString(),
+                      maxLines: 1,
                       style: TextStyle(fontSize: 11, color: tema.textSecondary),
                       overflow: TextOverflow.ellipsis,
                     ),

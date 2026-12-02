@@ -868,6 +868,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
+    final esMovil = MediaQuery.of(context).size.width < 768;
 
     if (_pacienteEnConsulta != null) {
       final pacienteConMonto = Map<String, dynamic>.from(_pacienteEnConsulta!);
@@ -913,7 +914,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
         : todosFiltrados.sublist(inicioIdx, finIdx);
 
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: EdgeInsets.all(esMovil ? 16 : 22),
       decoration: BoxDecoration(
         color: tema.surface,
         borderRadius: BorderRadius.circular(14),
@@ -935,51 +936,90 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.folder_open_outlined, color: tema.primary, size: 24),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(Icons.folder_open_outlined, color: tema.primary, size: 24),
+                      ),
                       const SizedBox(width: 10),
-                      Text(
-                        'Archivo Clínico: Consultas Completadas y Exámenes',
-                        style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                      Flexible(
+                        child: Text(
+                          'Archivo Clínico: Consultas Completadas y Exámenes',
+                          style: TextStyle(
+                            fontSize: esMovil ? 17 : 19,
+                            fontWeight: FontWeight.bold,
+                            color: tema.textPrimary,
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 6),
                   Text(
                     'Visualiza las consultas completadas con sus exámenes asociados, informes médicos en PDF y estudios independientes.',
                     style: TextStyle(fontSize: 13, color: tema.textSecondary),
                   ),
                 ],
               ),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: tema.primary,
-                      side: BorderSide(color: tema.primary, width: 1.4),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              if (esMovil)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: tema.primary,
+                        side: BorderSide(color: tema.primary, width: 1.4),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () => _abrirDialogoAgregarExamen(),
+                      icon: const Icon(Icons.biotech_outlined, size: 19),
+                      label: const Text('Agregar Exámenes', style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
-                    onPressed: () => _abrirDialogoAgregarExamen(),
-                    icon: const Icon(Icons.biotech_outlined, size: 19),
-                    label: const Text('Agregar Exámenes', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: tema.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    const SizedBox(height: 10),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: tema.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: _abrirDialogoComenzarConsulta,
+                      icon: const Icon(Icons.add_circle_outline, size: 19),
+                      label: const Text('Comenzar Consulta', style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
-                    onPressed: _abrirDialogoComenzarConsulta,
-                    icon: const Icon(Icons.add_circle_outline, size: 19),
-                    label: const Text('Comenzar Consulta', style: TextStyle(fontWeight: FontWeight.bold)),
-                  ),
-                ],
-              ),
+                  ],
+                )
+              else
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: tema.primary,
+                        side: BorderSide(color: tema.primary, width: 1.4),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () => _abrirDialogoAgregarExamen(),
+                      icon: const Icon(Icons.biotech_outlined, size: 19),
+                      label: const Text('Agregar Exámenes', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: tema.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: _abrirDialogoComenzarConsulta,
+                      icon: const Icon(Icons.add_circle_outline, size: 19),
+                      label: const Text('Comenzar Consulta', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
             ],
           ),
           const SizedBox(height: 18),
@@ -1016,7 +1056,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                   _paginaActual = 1;
                 }),
               ),
-              const SizedBox(width: 8),
+              if (!esMovil) const SizedBox(width: 8),
               OutlinedButton.icon(
                 onPressed: _cargarDatos,
                 icon: const Icon(Icons.refresh, size: 17),
@@ -1039,7 +1079,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 SizedBox(
-                  width: 240,
+                  width: esMovil ? double.infinity : 240,
                   child: TextField(
                     controller: _buscadorCtrl,
                     onChanged: (_) => setState(() => _paginaActual = 1),
@@ -1055,7 +1095,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                 ),
 
                 SizedBox(
-                  width: 210,
+                  width: esMovil ? double.infinity : 210,
                   child: DropdownButtonFormField<int>(
                     initialValue: _filtroPacienteId,
                     isExpanded: true,
@@ -1064,7 +1104,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                       isDense: true,
                       filled: true,
                       fillColor: tema.surface,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     items: [
@@ -1089,7 +1129,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                 ),
 
                 SizedBox(
-                  width: 185,
+                  width: esMovil ? double.infinity : 185,
                   child: DropdownButtonFormField<String>(
                     initialValue: _filtroEstatus,
                     isExpanded: true,
@@ -1098,7 +1138,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                       isDense: true,
                       filled: true,
                       fillColor: tema.surface,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     items: const [
@@ -1113,36 +1153,75 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                   ),
                 ),
 
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: tema.surface,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                if (esMovil)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: tema.surface,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 13),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: () => _seleccionarFechaFiltro(esDesde: true),
+                          icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                          label: Text(
+                            _fechaDesde == null ? 'Desde: Todas' : 'Desde: ${_formatearFechaCorta(_fechaDesde!)}',
+                            style: const TextStyle(fontSize: 12),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: tema.surface,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 13),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: () => _seleccionarFechaFiltro(esDesde: false),
+                          icon: const Icon(Icons.event_outlined, size: 16),
+                          label: Text(
+                            _fechaHasta == null ? 'Hasta: Todas' : 'Hasta: ${_formatearFechaCorta(_fechaHasta!)}',
+                            style: const TextStyle(fontSize: 12),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: tema.surface,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: () => _seleccionarFechaFiltro(esDesde: true),
+                    icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                    label: Text(
+                      _fechaDesde == null ? 'Desde: Todas' : 'Desde: ${_formatearFechaCorta(_fechaDesde!)}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
-                  onPressed: () => _seleccionarFechaFiltro(esDesde: true),
-                  icon: const Icon(Icons.calendar_today_outlined, size: 16),
-                  label: Text(
-                    _fechaDesde == null ? 'Desde: Todas' : 'Desde: ${_formatearFechaCorta(_fechaDesde!)}',
-                    style: const TextStyle(fontSize: 12),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: tema.surface,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: () => _seleccionarFechaFiltro(esDesde: false),
+                    icon: const Icon(Icons.event_outlined, size: 16),
+                    label: Text(
+                      _fechaHasta == null ? 'Hasta: Todas' : 'Hasta: ${_formatearFechaCorta(_fechaHasta!)}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
-                ),
-
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: tema.surface,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onPressed: () => _seleccionarFechaFiltro(esDesde: false),
-                  icon: const Icon(Icons.event_outlined, size: 16),
-                  label: Text(
-                    _fechaHasta == null ? 'Hasta: Todas' : 'Hasta: ${_formatearFechaCorta(_fechaHasta!)}',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
+                ],
 
                 SizedBox(
-                  width: 195,
+                  width: esMovil ? double.infinity : 195,
                   child: DropdownButtonFormField<String>(
                     initialValue: _ordenamiento,
                     isExpanded: true,
@@ -1151,7 +1230,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                       isDense: true,
                       filled: true,
                       fillColor: tema.surface,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     items: const [
@@ -1173,10 +1252,13 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                     _fechaDesde != null ||
                     _fechaHasta != null ||
                     _ordenamiento != 'fecha_desc')
-                  TextButton.icon(
-                    onPressed: _limpiarFiltrosSecundarios,
-                    icon: const Icon(Icons.filter_alt_off_outlined, size: 17),
-                    label: const Text('Limpiar filtros'),
+                  SizedBox(
+                    width: esMovil ? double.infinity : null,
+                    child: TextButton.icon(
+                      onPressed: _limpiarFiltrosSecundarios,
+                      icon: const Icon(Icons.filter_alt_off_outlined, size: 17),
+                      label: const Text('Limpiar filtros'),
+                    ),
                   ),
               ],
             ),
@@ -1228,76 +1310,171 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
           if (!_cargando && totalRegistros > 0) ...[
             const SizedBox(height: 10),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: EdgeInsets.symmetric(horizontal: esMovil ? 12 : 16, vertical: 12),
               decoration: BoxDecoration(
                 color: tema.background,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: tema.borderSoft),
               ),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 10,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Mostrando ${inicioIdx + 1} - $finIdx de $totalRegistros registros',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tema.textSecondary),
-                      ),
-                      const SizedBox(width: 16),
-                      Text('Por página:', style: TextStyle(fontSize: 12, color: tema.textSecondary)),
-                      const SizedBox(width: 6),
-                      DropdownButton<int>(
-                        value: _itemsPorPagina,
-                        underline: const SizedBox(),
-                        items: const [
-                          DropdownMenuItem<int>(value: 5, child: Text('5')),
-                          DropdownMenuItem<int>(value: 10, child: Text('10')),
-                          DropdownMenuItem<int>(value: 20, child: Text('20')),
-                          DropdownMenuItem<int>(value: 50, child: Text('50')),
-                        ],
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() {
-                              _itemsPorPagina = val;
-                              _paginaActual = 1;
-                            });
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: paginaSegura > 1
-                            ? () => setState(() => _paginaActual = paginaSegura - 1)
-                            : null,
-                        icon: const Icon(Icons.chevron_left, size: 18),
-                        label: const Text('Anterior'),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: Text(
-                          'Página $paginaSegura de $totalPaginas',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: tema.textPrimary),
+              child: esMovil
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              'Mostrando ${inicioIdx + 1} - $finIdx de $totalRegistros registros',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: tema.textSecondary,
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('Por página:', style: TextStyle(fontSize: 12, color: tema.textSecondary)),
+                                const SizedBox(width: 6),
+                                DropdownButton<int>(
+                                  value: _itemsPorPagina,
+                                  isDense: true,
+                                  underline: const SizedBox(),
+                                  items: const [
+                                    DropdownMenuItem<int>(value: 5, child: Text('5')),
+                                    DropdownMenuItem<int>(value: 10, child: Text('10')),
+                                    DropdownMenuItem<int>(value: 20, child: Text('20')),
+                                    DropdownMenuItem<int>(value: 50, child: Text('50')),
+                                  ],
+                                  onChanged: (val) {
+                                    if (val != null) {
+                                      setState(() {
+                                        _itemsPorPagina = val;
+                                        _paginaActual = 1;
+                                      });
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: paginaSegura < totalPaginas
-                            ? () => setState(() => _paginaActual = paginaSegura + 1)
-                            : null,
-                        icon: const Icon(Icons.chevron_right, size: 18),
-                        label: const Text('Siguiente'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                                ),
+                                onPressed: paginaSegura > 1
+                                    ? () => setState(() => _paginaActual = paginaSegura - 1)
+                                    : null,
+                                icon: const Icon(Icons.chevron_left, size: 17),
+                                label: const Text('Anterior', style: TextStyle(fontSize: 12.5)),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              child: Text(
+                                '$paginaSegura / $totalPaginas',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: tema.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                                ),
+                                onPressed: paginaSegura < totalPaginas
+                                    ? () => setState(() => _paginaActual = paginaSegura + 1)
+                                    : null,
+                                child: const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text('Siguiente', style: TextStyle(fontSize: 12.5)),
+                                    SizedBox(width: 4),
+                                    Icon(Icons.chevron_right, size: 17),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  : Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 10,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Mostrando ${inicioIdx + 1} - $finIdx de $totalRegistros registros',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tema.textSecondary),
+                            ),
+                            const SizedBox(width: 16),
+                            Text('Por página:', style: TextStyle(fontSize: 12, color: tema.textSecondary)),
+                            const SizedBox(width: 6),
+                            DropdownButton<int>(
+                              value: _itemsPorPagina,
+                              underline: const SizedBox(),
+                              items: const [
+                                DropdownMenuItem<int>(value: 5, child: Text('5')),
+                                DropdownMenuItem<int>(value: 10, child: Text('10')),
+                                DropdownMenuItem<int>(value: 20, child: Text('20')),
+                                DropdownMenuItem<int>(value: 50, child: Text('50')),
+                              ],
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setState(() {
+                                    _itemsPorPagina = val;
+                                    _paginaActual = 1;
+                                  });
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: paginaSegura > 1
+                                  ? () => setState(() => _paginaActual = paginaSegura - 1)
+                                  : null,
+                              icon: const Icon(Icons.chevron_left, size: 18),
+                              label: const Text('Anterior'),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              child: Text(
+                                'Página $paginaSegura de $totalPaginas',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: paginaSegura < totalPaginas
+                                  ? () => setState(() => _paginaActual = paginaSegura + 1)
+                                  : null,
+                              icon: const Icon(Icons.chevron_right, size: 18),
+                              label: const Text('Siguiente'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
             ),
           ],
         ],

@@ -1,8 +1,7 @@
-// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:convert';
-import 'dart:html' as html;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 import '../formularios/presupuesto_form.dart';
@@ -115,6 +114,20 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     _montoCxpCtrl.dispose();
     _buscadorCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _abrirPdfExterno(String pdfUrl) async {
+    final uri = Uri.tryParse(pdfUrl);
+    if (uri == null) return;
+    final lanzado = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!lanzado && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('No se pudo abrir el PDF de la factura.'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
   }
 
   Future _cargarCuentasPorCobrarFallback() async {
@@ -583,8 +596,9 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
       if (data is Map && data['status'] == 'success') {
         final pdfUrl = (data['url_factura_pdf'] ?? '').toString();
         if (pdfUrl.isNotEmpty) {
-          html.window.open(pdfUrl, '_blank');
+          await _abrirPdfExterno(pdfUrl);
         }
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(data['mensaje'] ?? 'Factura Serie A generada correctamente.'),

@@ -162,10 +162,12 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
-    final esEscritorio = MediaQuery.of(context).size.width >= 950;
+    final anchoPantalla = MediaQuery.of(context).size.width;
+    final esEscritorio = anchoPantalla >= 950;
+    final esMovil = anchoPantalla < 768;
 
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: EdgeInsets.all(esMovil ? 16 : 22),
       decoration: BoxDecoration(
         color: tema.surface,
         borderRadius: BorderRadius.circular(14),
@@ -177,42 +179,73 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // BARRA SUPERIOR: TÍTULO + BOTÓN AGREGAR PACIENTE + FILTROS
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.people_alt_outlined, color: tema.primary, size: 24),
-                  const SizedBox(width: 10),
-                  Text(
+          // BARRA SUPERIOR: TÍTULO + BOTÓN AGREGAR PACIENTE
+          if (esMovil) ...[
+            Row(
+              children: [
+                Icon(Icons.people_alt_outlined, color: tema.primary, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
                     'Mis Pacientes',
-                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: tema.textPrimary),
                   ),
-                ],
-              ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: tema.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                onPressed: () {
-                  setState(() => _mostrarFormularioAgregar = !_mostrarFormularioAgregar);
-                },
-                icon: Icon(_mostrarFormularioAgregar ? Icons.close : Icons.person_add_alt_1_rounded, size: 19),
-                label: Text(
-                  _mostrarFormularioAgregar ? 'Cerrar Formulario' : 'Agregar Paciente',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tema.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-            ],
-          ),
+              onPressed: () {
+                setState(() => _mostrarFormularioAgregar = !_mostrarFormularioAgregar);
+              },
+              icon: Icon(_mostrarFormularioAgregar ? Icons.close : Icons.person_add_alt_1_rounded, size: 19),
+              label: Text(
+                _mostrarFormularioAgregar ? 'Cerrar Formulario' : 'Agregar Paciente',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ] else
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.people_alt_outlined, color: tema.primary, size: 24),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Mis Pacientes',
+                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                    ),
+                  ],
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: tema.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () {
+                    setState(() => _mostrarFormularioAgregar = !_mostrarFormularioAgregar);
+                  },
+                  icon: Icon(_mostrarFormularioAgregar ? Icons.close : Icons.person_add_alt_1_rounded, size: 19),
+                  label: Text(
+                    _mostrarFormularioAgregar ? 'Cerrar Formulario' : 'Agregar Paciente',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
           const SizedBox(height: 16),
 
           // FORMULARIO DESPLEGABLE PARA AGREGAR PACIENTE
@@ -221,99 +254,192 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
             const SizedBox(height: 20),
           ],
 
-          // BUSCADOR, ORDEN A-Z Y LÍMITE
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: esEscritorio ? 250 : double.infinity,
-                child: TextField(
-                  controller: _busquedaCtrl,
-                  onSubmitted: (_) {
+          // BUSCADOR, ORDEN A-Z Y LÍMITE (UNIFORMADO EN MÓVIL Y ESCRITORIO)
+          if (esMovil) ...[
+            TextField(
+              controller: _busquedaCtrl,
+              onSubmitted: (_) {
+                _paginaActual = 1;
+                _cargarPacientes();
+              },
+              decoration: InputDecoration(
+                hintText: 'Buscar por nombre o cédula...',
+                prefixIcon: const Icon(Icons.search, size: 19),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                isDense: true,
+                filled: true,
+                fillColor: tema.background,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _orden,
+                    isExpanded: true,
+                    isDense: true,
+                    decoration: InputDecoration(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'apellido_asc', child: Text('Apellido (A - Z)', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'apellido_desc', child: Text('Apellido (Z - A)', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'nombre_asc', child: Text('Nombre (A - Z)', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'nombre_desc', child: Text('Nombre (Z - A)', overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (val) {
+                      if (val == null) return;
+                      setState(() {
+                        _orden = val;
+                        _paginaActual = 1;
+                      });
+                      _cargarPacientes();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _limite,
+                    isExpanded: true,
+                    isDense: true,
+                    decoration: InputDecoration(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: '25', child: Text('25 por pág.', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: '50', child: Text('50 por pág.', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: '100', child: Text('100 por pág.', overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'todos', child: Text('Todos', overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (val) {
+                      if (val == null) return;
+                      setState(() {
+                        _limite = val;
+                        _paginaActual = 1;
+                      });
+                      _cargarPacientes();
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tema.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () {
+                _paginaActual = 1;
+                _cargarPacientes();
+              },
+              icon: const Icon(Icons.filter_list_rounded, size: 18),
+              label: const Text('Filtrar', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ] else
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: esEscritorio ? 250 : 280,
+                  child: TextField(
+                    controller: _busquedaCtrl,
+                    onSubmitted: (_) {
+                      _paginaActual = 1;
+                      _cargarPacientes();
+                    },
+                    decoration: InputDecoration(
+                      hintText: 'Buscar por nombre o cédula...',
+                      prefixIcon: const Icon(Icons.search, size: 19),
+                      isDense: true,
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 195,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _orden,
+                    isDense: true,
+                    decoration: InputDecoration(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'apellido_asc', child: Text('Apellido (A - Z)')),
+                      DropdownMenuItem(value: 'apellido_desc', child: Text('Apellido (Z - A)')),
+                      DropdownMenuItem(value: 'nombre_asc', child: Text('Nombre (A - Z)')),
+                      DropdownMenuItem(value: 'nombre_desc', child: Text('Nombre (Z - A)')),
+                    ],
+                    onChanged: (val) {
+                      if (val == null) return;
+                      setState(() {
+                        _orden = val;
+                        _paginaActual = 1;
+                      });
+                      _cargarPacientes();
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 165,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _limite,
+                    isDense: true,
+                    decoration: InputDecoration(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: '25', child: Text('25 por pág.')),
+                      DropdownMenuItem(value: '50', child: Text('50 por pág.')),
+                      DropdownMenuItem(value: '100', child: Text('100 por pág.')),
+                      DropdownMenuItem(value: 'todos', child: Text('Todos')),
+                    ],
+                    onChanged: (val) {
+                      if (val == null) return;
+                      setState(() {
+                        _limite = val;
+                        _paginaActual = 1;
+                      });
+                      _cargarPacientes();
+                    },
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: tema.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () {
                     _paginaActual = 1;
                     _cargarPacientes();
                   },
-                  decoration: InputDecoration(
-                    hintText: 'Buscar por nombre o cédula...',
-                    prefixIcon: const Icon(Icons.search, size: 19),
-                    isDense: true,
-                    filled: true,
-                    fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
+                  child: const Text('Filtrar', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
-              ),
-              SizedBox(
-                width: 195,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _orden,
-                  isDense: true,
-                  decoration: InputDecoration(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                    filled: true,
-                    fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'apellido_asc', child: Text('Apellido (A - Z)')),
-                    DropdownMenuItem(value: 'apellido_desc', child: Text('Apellido (Z - A)')),
-                    DropdownMenuItem(value: 'nombre_asc', child: Text('Nombre (A - Z)')),
-                    DropdownMenuItem(value: 'nombre_desc', child: Text('Nombre (Z - A)')),
-                  ],
-                  onChanged: (val) {
-                    if (val == null) return;
-                    setState(() {
-                      _orden = val;
-                      _paginaActual = 1;
-                    });
-                    _cargarPacientes();
-                  },
-                ),
-              ),
-              SizedBox(
-                width: 165,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _limite,
-                  isDense: true,
-                  decoration: InputDecoration(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                    filled: true,
-                    fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: '25', child: Text('25 por pág.')),
-                    DropdownMenuItem(value: '50', child: Text('50 por pág.')),
-                    DropdownMenuItem(value: '100', child: Text('100 por pág.')),
-                    DropdownMenuItem(value: 'todos', child: Text('Todos')),
-                  ],
-                  onChanged: (val) {
-                    if (val == null) return;
-                    setState(() {
-                      _limite = val;
-                      _paginaActual = 1;
-                    });
-                    _cargarPacientes();
-                  },
-                ),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: tema.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                onPressed: () {
-                  _paginaActual = 1;
-                  _cargarPacientes();
-                },
-                child: const Text('Filtrar', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
-            ],
-          ),
+              ],
+            ),
           const SizedBox(height: 20),
 
           // LISTADO
@@ -491,7 +617,9 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
             ],
           ),
           const SizedBox(height: 18),
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
             children: [
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
@@ -506,8 +634,11 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
                     : const Icon(Icons.save_outlined, size: 18),
                 label: Text(_guardando ? 'Guardando...' : 'Guardar Paciente', style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
-              const SizedBox(width: 12),
               OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
                 onPressed: () => setState(() => _mostrarFormularioAgregar = false),
                 child: const Text('Cancelar'),
               ),

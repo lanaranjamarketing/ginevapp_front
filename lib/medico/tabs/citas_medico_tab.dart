@@ -808,11 +808,24 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
-    final esEscritorio = MediaQuery.of(context).size.width >= 950;
+    final anchoPantalla = MediaQuery.of(context).size.width;
+    final esEscritorio = anchoPantalla >= 950;
+    final esMovil = anchoPantalla < 768;
     final visibles = _citasFiltradas;
 
+    final opcionesEstado = const [
+      DropdownMenuItem(value: 'activas', child: Text('Próximas / Activas', overflow: TextOverflow.ellipsis)),
+      DropdownMenuItem(value: 'historial', child: Text('Historial / Cerradas', overflow: TextOverflow.ellipsis)),
+      DropdownMenuItem(value: 'todas', child: Text('Todas las citas', overflow: TextOverflow.ellipsis)),
+      DropdownMenuItem(value: 'Reservada', child: Text('Reservada', overflow: TextOverflow.ellipsis)),
+      DropdownMenuItem(value: 'En Espera', child: Text('En Espera', overflow: TextOverflow.ellipsis)),
+      DropdownMenuItem(value: 'En Consulta', child: Text('En Consulta', overflow: TextOverflow.ellipsis)),
+      DropdownMenuItem(value: 'Completada', child: Text('Completada', overflow: TextOverflow.ellipsis)),
+      DropdownMenuItem(value: 'Cancelada', child: Text('Cancelada', overflow: TextOverflow.ellipsis)),
+    ];
+
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: EdgeInsets.all(esMovil ? 16 : 22),
       decoration: BoxDecoration(
         color: tema.surface,
         borderRadius: BorderRadius.circular(14),
@@ -825,45 +838,80 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // CABECERA: TÍTULO + BOTÓN AGENDAR CITA
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.calendar_month_outlined, color: tema.primary, size: 24),
-                  const SizedBox(width: 10),
-                  Text(
+          if (esMovil) ...[
+            Row(
+              children: [
+                Icon(Icons.calendar_month_outlined, color: tema.primary, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
                     'Mis Citas',
-                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: tema.textPrimary),
                   ),
-                ],
-              ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: tema.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                onPressed: () {
-                  final abrir = !_mostrarFormularioCita;
-                  setState(() => _mostrarFormularioCita = abrir);
-                  if (abrir) {
-                    _cargarDisponibilidad(_fechaNuevaCita);
-                  }
-                },
-                icon: Icon(_mostrarFormularioCita ? Icons.close : Icons.add_circle_outline, size: 19),
-                label: Text(
-                  _mostrarFormularioCita ? 'Cerrar Formulario' : 'Agendar Cita',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tema.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-            ],
-          ),
+              onPressed: () {
+                final abrir = !_mostrarFormularioCita;
+                setState(() => _mostrarFormularioCita = abrir);
+                if (abrir) {
+                  _cargarDisponibilidad(_fechaNuevaCita);
+                }
+              },
+              icon: Icon(_mostrarFormularioCita ? Icons.close : Icons.add_circle_outline, size: 19),
+              label: Text(
+                _mostrarFormularioCita ? 'Cerrar Formulario' : 'Agendar Cita',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ] else
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.calendar_month_outlined, color: tema.primary, size: 24),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Mis Citas',
+                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                    ),
+                  ],
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: tema.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () {
+                    final abrir = !_mostrarFormularioCita;
+                    setState(() => _mostrarFormularioCita = abrir);
+                    if (abrir) {
+                      _cargarDisponibilidad(_fechaNuevaCita);
+                    }
+                  },
+                  icon: Icon(_mostrarFormularioCita ? Icons.close : Icons.add_circle_outline, size: 19),
+                  label: Text(
+                    _mostrarFormularioCita ? 'Cerrar Formulario' : 'Agendar Cita',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
           const SizedBox(height: 16),
 
           // SLIDER DESLIZABLE DE DÍAS DEL CALENDARIO (CENTRADO EN HOY)
@@ -882,77 +930,140 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             const SizedBox(height: 20),
           ],
 
-          // FILTROS DE BÚSQUEDA, FECHA Y ESTADO
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: esEscritorio ? 240 : double.infinity,
-                child: TextField(
-                  controller: _busquedaCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'Buscar paciente o cédula...',
-                    prefixIcon: const Icon(Icons.search, size: 19),
+          // FILTROS DE BÚSQUEDA, FECHA Y ESTADO (UNIFORMADOS EN MÓVIL Y ESCRITORIO)
+          if (esMovil) ...[
+            TextField(
+              controller: _busquedaCtrl,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: 'Buscar paciente o cédula...',
+                prefixIcon: const Icon(Icons.search, size: 19),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                isDense: true,
+                filled: true,
+                fillColor: tema.background,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _fechaFiltroCtrl,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      hintText: 'AAAA-MM-DD',
+                      prefixIcon: const Icon(Icons.event, size: 18),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                      isDense: true,
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _filtroEstado,
+                    isExpanded: true,
                     isDense: true,
-                    filled: true,
-                    fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    decoration: InputDecoration(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    items: opcionesEstado,
+                    onChanged: (val) {
+                      if (val == null) return;
+                      setState(() => _filtroEstado = val);
+                    },
                   ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: tema.primary,
+                side: BorderSide(color: tema.primary),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              SizedBox(
-                width: 175,
-                child: TextField(
-                  controller: _fechaFiltroCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'AAAA-MM-DD',
-                    prefixIcon: const Icon(Icons.event, size: 18),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                    filled: true,
-                    fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              onPressed: _cargarDatosIniciales,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Actualizar', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ] else
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: esEscritorio ? 240 : 280,
+                  child: TextField(
+                    controller: _busquedaCtrl,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      hintText: 'Buscar paciente o cédula...',
+                      prefixIcon: const Icon(Icons.search, size: 19),
+                      isDense: true,
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
                   ),
                 ),
-              ),
-              SizedBox(
-                width: 220,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _filtroEstado,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    filled: true,
-                    fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                SizedBox(
+                  width: 175,
+                  child: TextField(
+                    controller: _fechaFiltroCtrl,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      hintText: 'AAAA-MM-DD',
+                      prefixIcon: const Icon(Icons.event, size: 18),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 'activas', child: Text('Próximas / Activas', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'historial', child: Text('Historial / Cerradas', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'todas', child: Text('Todas las citas', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'Reservada', child: Text('Reservada', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'En Espera', child: Text('En Espera', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'En Consulta', child: Text('En Consulta', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'Completada', child: Text('Completada', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: 'Cancelada', child: Text('Cancelada', overflow: TextOverflow.ellipsis)),
-                  ],
-                  onChanged: (val) {
-                    if (val == null) return;
-                    setState(() => _filtroEstado = val);
-                  },
                 ),
-              ),
-              OutlinedButton.icon(
-                onPressed: _cargarDatosIniciales,
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('Actualizar'),
-              ),
-            ],
-          ),
+                SizedBox(
+                  width: 220,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _filtroEstado,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      filled: true,
+                      fillColor: tema.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    items: opcionesEstado,
+                    onChanged: (val) {
+                      if (val == null) return;
+                      setState(() => _filtroEstado = val);
+                    },
+                  ),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: tema.primary,
+                    side: BorderSide(color: tema.primary),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: _cargarDatosIniciales,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Actualizar'),
+                ),
+              ],
+            ),
           const SizedBox(height: 20),
 
           // LISTADO DE CITAS
@@ -1311,25 +1422,29 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Text(
-                    'Editar Día: ${_formatearFechaVisible(_formatearFechaIso(dia))}',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: tema.primaryDark),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: tema.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(12),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Editar Día: ${_formatearFechaVisible(_formatearFechaIso(dia))}',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: tema.primaryDark),
                     ),
-                    child: Text(
-                      esOrdenLlegada ? 'Modalidad: Orden de Llegada' : 'Modalidad: Por Bloques',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: tema.primary),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: tema.primary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        esOrdenLlegada ? 'Modalidad: Orden de Llegada' : 'Modalidad: Por Bloques',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: tema.primary),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               IconButton(
                 onPressed: () => setState(() => _diaEditando = null),
@@ -1440,7 +1555,10 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 }).toList(),
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SizedBox(
                     width: 170,
@@ -1456,7 +1574,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: _agregarBloqueoManual,
                     icon: const Icon(Icons.add_circle_outline, size: 17),
@@ -1467,7 +1584,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             ],
           ],
           const SizedBox(height: 16),
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
             children: [
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
@@ -1480,7 +1599,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 icon: const Icon(Icons.save_outlined, size: 18),
                 label: const Text('Guardar Cambios del Día', style: TextStyle(fontWeight: FontWeight.bold)),
               ),
-              const SizedBox(width: 10),
               OutlinedButton(
                 onPressed: () => setState(() => _diaEditando = null),
                 child: const Text('Cancelar'),
@@ -1551,7 +1669,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 ),
               ),
               SizedBox(
-                width: 195,
+                width: esEscritorio ? 195 : double.infinity,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     backgroundColor: tema.surface,
@@ -1580,7 +1698,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 )
               else if (_bloquesDisponibles.isNotEmpty)
                 SizedBox(
-                  width: 160,
+                  width: esEscritorio ? 160 : double.infinity,
                   child: DropdownButtonFormField<String>(
                     initialValue: _bloqueSeleccionado,
                     isExpanded: true,
@@ -1603,7 +1721,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 )
               else
                 SizedBox(
-                  width: 165,
+                  width: esEscritorio ? 165 : double.infinity,
                   child: TextField(
                     controller: _horaManualCtrl,
                     decoration: InputDecoration(
@@ -1630,7 +1748,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             ],
           ),
           const SizedBox(height: 18),
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
             children: [
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
@@ -1645,8 +1765,11 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                     : const Icon(Icons.check_circle_outline, size: 18),
                 label: Text(_guardandoCita ? 'Guardando...' : 'Confirmar Cita', style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
-              const SizedBox(width: 12),
               OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
                 onPressed: () => setState(() => _mostrarFormularioCita = false),
                 child: const Text('Cancelar'),
               ),
@@ -1811,6 +1934,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   _construirBadgeEstatusFijo(estado, colorEst),
                 ],
               ),
