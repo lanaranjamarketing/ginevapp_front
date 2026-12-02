@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 import '../formularios/presupuesto_form.dart';
-import 'presupuestos_medico_tab.dart';
+import 'finanzas/presupuestos_medico_view.dart';
 import 'finanzas/finanzas_helpers.dart';
 import 'finanzas/finanzas_modales_dialog.dart';
 import 'finanzas/libro_diario_medico_view.dart';
@@ -1202,16 +1202,16 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
             tasaBcv: _tasaBcv,
           )
         else
-          PresupuestosMedicoTab(
+          PresupuestosMedicoView(
+            tema: tema,
+            esMovil: esMovil,
             presupuestos: presupuestosLista,
             tasaBcv: _tasaBcv,
             medicoId: _medicoId,
+            medico: Map.from(widget.usuario),
             pacientes: _pacientes,
-            onCrearPresupuesto: () => setState(() => _modoPresupuesto = true),
+            servicios: _servicios,
             onRecargarTodo: _cargarTodo,
-            resolverNombreCliente: (item) =>
-                FinanzasHelpers.resolverNombreCliente(item, _pacientes),
-            fmtFechaDdMmYyyy: FinanzasHelpers.fmtFechaDdMmYyyy,
           ),
       ],
     );
