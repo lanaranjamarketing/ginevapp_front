@@ -39,6 +39,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
   bool _cargandoDisponibilidad = false;
   int? _calendarioIdActivo;
   int? _sedeIdActiva;
+  String _sedeActivaNombre = 'Consultorio Principal';
+  String _horarioAtencionDia = '';
   String _modalidadDia = 'bloques';
   int _cuposDisponiblesDia = 0;
   var _bloquesHorarios = [];
@@ -63,6 +65,53 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
         widget.usuario['id'] ??
         0;
     return int.tryParse(raw.toString()) ?? 0;
+  }
+
+  int _resolverMedicoId() {
+    final raw = widget.medico['medico_id_norm'] ??
+        widget.medico['medico_id'] ??
+        widget.medico['user_id'] ??
+        widget.medico['id'] ??
+        0;
+    return int.tryParse(raw.toString()) ?? 0;
+  }
+
+  String _resolverNombreMedico() {
+    final yaFormateado = (widget.medico['nombre_completo'] ?? '').toString().trim();
+    if (yaFormateado.isNotEmpty) return yaFormateado;
+
+    final sexo = (widget.medico['sexo'] ?? '').toString().toLowerCase();
+    final prefijo = sexo == 'femenino' ? 'Dra.' : (sexo == 'masculino' ? 'Dr.' : 'Dr(a).');
+    final nom = (widget.medico['nombre'] ?? '').toString().trim();
+    final segNom = (widget.medico['segundo_nombre'] ?? '').toString().trim();
+    final ape = (widget.medico['apellido'] ?? '').toString().trim();
+    final segApe = (widget.medico['segundo_apellido'] ?? '').toString().trim();
+    final full = [nom, segNom, ape, segApe].where((e) => e.isNotEmpty).join(' ');
+    return full.isNotEmpty ? '$prefijo $full' : 'Especialista Médico';
+  }
+
+  String _resolverEspecialidadMedico() {
+    final esp = (widget.medico['especialidad_norm'] ??
+            widget.medico['especialidad'] ??
+            widget.medico['ocupacion'] ??
+            'Especialista Médico')
+        .toString()
+        .trim();
+    return esp.isNotEmpty ? esp : 'Especialista Médico';
+  }
+
+  String _resolverSedePorDefecto() {
+    if (widget.medico['sedes'] is List && (widget.medico['sedes'] as List).isNotEmpty) {
+      final primera = (widget.medico['sedes'] as List).first;
+      if (primera is Map) {
+        final nom = (primera['nombre'] ?? primera['nombre_sede'] ?? '').toString().trim();
+        final ciudad = (primera['ciudad'] ?? '').toString().trim();
+        final dir = (primera['direccion'] ?? '').toString().trim();
+        final partes = [nom, ciudad, dir].where((e) => e.isNotEmpty).toList();
+        if (partes.isNotEmpty) return partes.join(' · ');
+      }
+    }
+    return 'Consultorio Principal';
   }
 
   DateTime get _hoySoloFecha {
@@ -166,20 +215,62 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     return [];
   }
 
+  List _normalizarListaServicios(List rawServ) {
+    final limpios = [];
+    for (int i = 0; i < rawServ.length; i++) {
+      final s = rawServ[i];
+      if (s is Map) {
+        final estado = (s['estado'] ?? 'activo').toString().toLowerCase();
+        if (estado == 'inactivo') continue;
+
+        final copia = Map.from(s);
+        copia['id_interno'] = (copia['id'] ?? copia['servicio_id'] ?? 'srv_$i').toString();
+        copia['nombre_srv'] = (copia['nombre'] ??
+                copia['nombre_servicio'] ??
+                copia['titulo'] ??
+                copia['procedimiento'] ??
+                'Servicio médico')
+            .toString();
+        copia['precio_num'] = double.tryParse(
+                (copia['precio_usd'] ?? copia['precio'] ?? copia['monto'] ?? 0).toString()) ??
+            0.0;
+        copia['es_combo_flag'] =
+            (copia['tipo'] ?? '').toString().toLowerCase().contains('combo') ||
+                copia['es_combo'] == true ||
+                copia['es_combo'].toString() == '1';
+        final finRaw = copia['permite_financiamiento'];
+        copia['es_financiado_flag'] = finRaw == true ||
+            finRaw.toString() == '1' ||
+            finRaw.toString().toLowerCase() == 'true' ||
+            (copia['nombre_srv'] ?? '').toString().toLowerCase().contains('cashea') ||
+            (copia['nombre_srv'] ?? '').toString().toLowerCase().contains('financ');
+        copia['cuotas_num'] = int.tryParse((copia['cantidad_cuotas'] ?? 1).toString()) ?? 1;
+        copia['frecuencia_str'] = (copia['frecuencia_cuotas'] ?? 'semanal').toString();
+        limpios.add(copia);
+      }
+    }
+    return limpios;
+  }
+
   Future _inicializarDatosMedico() async {
-    final medIdInt = int.tryParse((widget.medico['medico_id_norm'] ?? '').toString()) ?? 0;
+    final medIdInt = _resolverMedicoId();
     final fechaBase = _hoySoloFecha;
+    final serviciosPrecargados = (widget.medico['servicios'] is List)
+        ? _normalizarListaServicios(widget.medico['servicios'] as List)
+        : [];
 
     setState(() {
       _pasoActual = 0;
-      _serviciosDisponibles = [];
+      _serviciosDisponibles = serviciosPrecargados;
       _serviciosSeleccionadosIds = {};
       _serviciosModoFinanciadoIds = {};
       _soloFinanciados = false;
-      _cargandoServicios = true;
+      _cargandoServicios = serviciosPrecargados.isEmpty && medIdInt > 0;
       _bloqueSeleccionado = null;
       _calendarioIdActivo = null;
       _sedeIdActiva = null;
+      _sedeActivaNombre = _resolverSedePorDefecto();
+      _horarioAtencionDia = '';
       _fechaSeleccionada = fechaBase;
       _mesCalendario = DateTime(fechaBase.year, fechaBase.month, 1);
       _disponibilidadMes = {};
@@ -191,43 +282,12 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
       final rawServ = (res is Map && (res['status'] == 'success' || res['ok'] == true))
           ? _extraerLista(res['data'] ?? res)
           : [];
-      final limpios = [];
-
-      for (int i = 0; i < rawServ.length; i++) {
-        final s = rawServ[i];
-        if (s is Map) {
-          final estado = (s['estado'] ?? 'activo').toString().toLowerCase();
-          if (estado == 'inactivo') continue;
-
-          final copia = Map.from(s);
-          copia['id_interno'] = (copia['id'] ?? copia['servicio_id'] ?? 'srv_$i').toString();
-          copia['nombre_srv'] = (copia['nombre'] ??
-                  copia['nombre_servicio'] ??
-                  copia['titulo'] ??
-                  copia['procedimiento'] ??
-                  'Servicio médico')
-              .toString();
-          copia['precio_num'] = double.tryParse(
-                  (copia['precio_usd'] ?? copia['precio'] ?? copia['monto'] ?? 0).toString()) ??
-              0.0;
-          copia['es_combo_flag'] =
-              (copia['tipo'] ?? '').toString().toLowerCase().contains('combo') ||
-                  copia['es_combo'] == true ||
-                  copia['es_combo'].toString() == '1';
-          final finRaw = copia['permite_financiamiento'];
-          copia['es_financiado_flag'] = finRaw == true ||
-              finRaw.toString() == '1' ||
-              finRaw.toString().toLowerCase() == 'true' ||
-              (copia['nombre_srv'] ?? '').toString().toLowerCase().contains('cashea') ||
-              (copia['nombre_srv'] ?? '').toString().toLowerCase().contains('financ');
-          copia['cuotas_num'] = int.tryParse((copia['cantidad_cuotas'] ?? 1).toString()) ?? 1;
-          copia['frecuencia_str'] = (copia['frecuencia_cuotas'] ?? 'semanal').toString();
-          limpios.add(copia);
-        }
-      }
+      final limpios = _normalizarListaServicios(rawServ);
 
       setState(() {
-        _serviciosDisponibles = limpios;
+        if (limpios.isNotEmpty) {
+          _serviciosDisponibles = limpios;
+        }
         _cargandoServicios = false;
       });
     } else {
@@ -303,8 +363,9 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     return null;
   }
 
-  Set _extraerDiasDeCalendario(Map c) {
-    final dias = <int>{};
+  /// Extrae la configuración detallada por weekday (1..7) desde dias_config
+  Map<int, Map> _extraerConfigDiasDeCalendario(Map c) {
+    final mapa = <int, Map>{};
 
     dynamic raw = c['dias_config'] ??
         c['dias'] ??
@@ -320,13 +381,13 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
         } catch (_) {
           for (final token in trimmed.split(',')) {
             final idx = _normalizarDiaSemana(token);
-            if (idx != null) dias.add(idx);
+            if (idx != null) mapa[idx] = {};
           }
         }
       } else {
         for (final token in trimmed.split(',')) {
           final idx = _normalizarDiaSemana(token);
-          if (idx != null) dias.add(idx);
+          if (idx != null) mapa[idx] = {};
         }
       }
     }
@@ -339,18 +400,27 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
           if (!activo) continue;
           final idx =
               _normalizarDiaSemana(d['dia'] ?? d['dia_semana'] ?? d['nombre'] ?? d['weekday']);
-          if (idx != null) dias.add(idx);
+          if (idx != null) mapa[idx] = Map.from(d);
         } else if (d != null) {
           final idx = _normalizarDiaSemana(d);
-          if (idx != null) dias.add(idx);
+          if (idx != null) mapa[idx] = {};
         }
       }
     } else if (raw is Map) {
       raw.forEach((k, v) {
-        final activo = v == true || v.toString() == '1' || (v is Map && v['activo'] != false);
-        if (activo) {
-          final idx = _normalizarDiaSemana(k);
-          if (idx != null) dias.add(idx);
+        if (v is Map) {
+          final activo =
+              v['activo'] == null || v['activo'] == true || v['activo'].toString() == '1';
+          if (activo) {
+            final idx = _normalizarDiaSemana(k);
+            if (idx != null) mapa[idx] = Map.from(v);
+          }
+        } else {
+          final activo = v == true || v.toString() == '1';
+          if (activo) {
+            final idx = _normalizarDiaSemana(k);
+            if (idx != null) mapa[idx] = {};
+          }
         }
       });
     }
@@ -370,12 +440,12 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
       if (c.containsKey(col)) {
         final val = c[col];
         if (val == true || val.toString() == '1' || val.toString().toLowerCase() == 'true') {
-          dias.add(weekdayNum);
+          mapa.putIfAbsent(weekdayNum, () => {});
         }
       }
     });
 
-    return dias;
+    return mapa;
   }
 
   int _calcularCuposDesdeRespuesta(dynamic res, int fallback) {
@@ -392,7 +462,10 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     int cuposBloques = 0;
     for (final b in bloquesRaw) {
       if (b is Map) {
-        final cupos = int.tryParse((b['cupos_libres'] ?? b['disponibles'] ?? 1).toString()) ?? 1;
+        final cupos = int.tryParse(
+                (b['cupos_disponibles'] ?? b['cupos_libres'] ?? b['disponibles'] ?? 1)
+                    .toString()) ??
+            1;
         final bloqueado = b['bloqueado'] == true ||
             b['bloqueado'].toString() == '1' ||
             b['disponible'] == false ||
@@ -405,8 +478,40 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     return cuposBloques > 0 ? cuposBloques : fallback;
   }
 
+  int _estimarCuposDiaConfig(Map calMap, Map diaCfg) {
+    final cuposDirectos = int.tryParse((diaCfg['cupos_dia'] ??
+                diaCfg['cupos'] ??
+                calMap['cupos_por_dia'] ??
+                calMap['cupos_dia'] ??
+                0)
+            .toString()) ??
+        0;
+    if (cuposDirectos > 0) return cuposDirectos;
+
+    final mod = (diaCfg['modalidad'] ?? diaCfg['tipo_atencion'] ?? '').toString().toLowerCase();
+    final cuposBloque = int.tryParse((calMap['cupos_por_bloque'] ?? 1).toString()) ?? 1;
+    if (mod.contains('llegada')) {
+      return cuposBloque > 1 ? cuposBloque : 15;
+    }
+
+    final ini = (diaCfg['hora_inicio'] ?? '08:00').toString();
+    final fin = (diaCfg['hora_fin'] ?? '16:00').toString();
+    final dur = int.tryParse((calMap['duracion_bloque'] ?? 30).toString()) ?? 30;
+    final pIni = ini.split(':');
+    final pFin = fin.split(':');
+    if (pIni.length >= 2 && pFin.length >= 2 && dur > 0) {
+      final minIni = (int.tryParse(pIni[0]) ?? 8) * 60 + (int.tryParse(pIni[1]) ?? 0);
+      final minFin = (int.tryParse(pFin[0]) ?? 16) * 60 + (int.tryParse(pFin[1]) ?? 0);
+      if (minFin > minIni) {
+        final bloquesCount = ((minFin - minIni) / dur).floor();
+        if (bloquesCount > 0) return bloquesCount * (cuposBloque > 0 ? cuposBloque : 1);
+      }
+    }
+    return 10;
+  }
+
   Future _cargarDisponibilidadMes(DateTime mes) async {
-    final medIdInt = int.tryParse((widget.medico['medico_id_norm'] ?? '').toString()) ?? 0;
+    final medIdInt = _resolverMedicoId();
     if (medIdInt <= 0) return;
 
     setState(() => _cargandoMes = true);
@@ -428,6 +533,7 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
         final dentroVigenciaMinima = !f.isBefore(hoy) && !f.isBefore(fechaMinUltima);
 
         Map? calendarioMatch;
+        Map diaCfgMatch = {};
         int cuposDia = 0;
 
         if (dentroVigenciaMinima) {
@@ -438,17 +544,15 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
             if (estadoCal == 'inactivo' || estadoCal == 'eliminado') continue;
 
             final fIni = _parseFechaSoloDia(calMap['fecha_inicio'] ?? calMap['desde']);
-            final fFin = _parseFechaSoloDia(calMap['fecha_fin'] ?? calMap['hasta']);
+            final fFin = _parseFechaSoloDia(calMap['fecha_fin'] ?? calMap['hasta'] ?? calMap['prevent_after_date']);
             if (fIni != null && f.isBefore(fIni)) continue;
             if (fFin != null && f.isAfter(fFin)) continue;
 
-            final diasAtencion = _extraerDiasDeCalendario(calMap);
-            if (diasAtencion.contains(f.weekday)) {
+            final configDias = _extraerConfigDiasDeCalendario(calMap);
+            if (configDias.containsKey(f.weekday)) {
               calendarioMatch = calMap;
-              cuposDia = int.tryParse(
-                      (calMap['cupos_por_dia'] ?? calMap['cupos_dia'] ?? calMap['cupos'] ?? 0)
-                          .toString()) ??
-                  0;
+              diaCfgMatch = configDias[f.weekday] ?? {};
+              cuposDia = _estimarCuposDiaConfig(calMap, diaCfgMatch);
               break;
             }
           }
@@ -462,6 +566,14 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
         final sedeId = calendarioMatch != null
             ? int.tryParse((calendarioMatch['sede_id'] ?? 0).toString())
             : null;
+        final sedeNombre = (diaCfgMatch['sede'] ??
+                calendarioMatch?['sede'] ??
+                _resolverSedePorDefecto())
+            .toString()
+            .trim();
+        final hIni = (diaCfgMatch['hora_inicio'] ?? '').toString().trim();
+        final hFin = (diaCfgMatch['hora_fin'] ?? '').toString().trim();
+        final horarioTxt = (hIni.isNotEmpty && hFin.isNotEmpty) ? '$hIni - $hFin' : '';
 
         if (atiende) {
           fechasActivasAConsultar.add(clave);
@@ -474,10 +586,14 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
           'cupos_libres': atiende ? cuposDia : 0,
           'calendario_id': calId,
           'sede_id': sedeId,
-          'modalidad': calendarioMatch != null
-              ? (calendarioMatch['modalidad'] ?? calendarioMatch['tipo_atencion'] ?? 'bloques')
-                  .toString()
-              : 'bloques',
+          'sede': sedeNombre.isNotEmpty ? sedeNombre : _resolverSedePorDefecto(),
+          'horario': horarioTxt,
+          'modalidad': (diaCfgMatch['modalidad'] ??
+                  diaCfgMatch['tipo_atencion'] ??
+                  calendarioMatch?['modalidad'] ??
+                  calendarioMatch?['tipo_atencion'] ??
+                  'bloques')
+              .toString(),
         };
       }
 
@@ -498,6 +614,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
               : (resDia is Map ? Map.from(resDia) : {});
           final calIdReal =
               int.tryParse((data['calendario_id'] ?? data['id_calendario'] ?? 0).toString()) ?? 0;
+          final sedeReal = (data['sede'] ?? '').toString().trim();
+          final modReal = (data['modalidad'] ?? '').toString().trim();
 
           mapaDias[fechaIso] = {
             ...previoMap,
@@ -505,6 +623,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
             'disponible': cuposReales > 0,
             'atiende': cuposReales > 0,
             if (calIdReal > 0) 'calendario_id': calIdReal,
+            if (sedeReal.isNotEmpty) 'sede': sedeReal,
+            if (modReal.isNotEmpty) 'modalidad': modReal,
           };
         }
       }
@@ -526,7 +646,7 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     DateTime fecha, {
     bool avanzarPasoAutomatico = false,
   }) async {
-    final medIdInt = int.tryParse((widget.medico['medico_id_norm'] ?? '').toString()) ?? 0;
+    final medIdInt = _resolverMedicoId();
 
     final fechaIso = _formatoFechaIso(fecha);
     final infoPrevia = _disponibilidadMes[fechaIso] is Map ? _disponibilidadMes[fechaIso] as Map : null;
@@ -544,6 +664,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
       _bloqueSeleccionado = null;
       _calendarioIdActivo = (calIdPrevio != null && calIdPrevio > 0) ? calIdPrevio : null;
       _sedeIdActiva = (sedeIdPrevia != null && sedeIdPrevia > 0) ? sedeIdPrevia : null;
+      _sedeActivaNombre = (infoPrevia?['sede'] ?? _resolverSedePorDefecto()).toString();
+      _horarioAtencionDia = (infoPrevia?['horario'] ?? '').toString();
       _cuposDisponiblesDia = int.tryParse((infoPrevia?['cupos_libres'] ?? 0).toString()) ?? 0;
       _modalidadDia = (infoPrevia?['modalidad'] ?? 'bloques').toString();
     });
@@ -562,6 +684,12 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     final calIdResp =
         int.tryParse((data['calendario_id'] ?? data['id_calendario'] ?? 0).toString()) ?? 0;
     final sedeIdResp = int.tryParse((data['sede_id'] ?? data['id_sede'] ?? 0).toString()) ?? 0;
+    final sedeRespNombre = (data['sede'] ?? '').toString().trim();
+
+    final hIniResp = (data['hora_inicio'] ?? '').toString().trim();
+    final hFinResp = (data['hora_fin'] ?? '').toString().trim();
+    final horarioResp =
+        (hIniResp.isNotEmpty && hFinResp.isNotEmpty) ? '$hIniResp - $hFinResp' : _horarioAtencionDia;
 
     final modalidad =
         (data['modalidad'] ?? data['tipo_atencion'] ?? _modalidadDia).toString().toLowerCase();
@@ -576,8 +704,21 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
         if (calIdDesdeBloque <= 0) {
           calIdDesdeBloque = int.tryParse((b['calendario_id'] ?? 0).toString()) ?? 0;
         }
+        final modBloque = (b['modalidad'] ?? '').toString().toLowerCase();
+        if (modBloque.contains('llegada')) {
+          final cuposLlegada = int.tryParse(
+                  (b['cupos_disponibles'] ?? b['cupos_libres'] ?? 0).toString()) ??
+              0;
+          if (cuposLlegada > 0) cuposLibresBloques = cuposLlegada;
+          continue;
+        }
+
         final hora = (b['hora'] ?? b['hora_inicio'] ?? b['bloque'] ?? '').toString().trim();
-        final cupos = int.tryParse((b['cupos_libres'] ?? b['disponibles'] ?? 1).toString()) ?? 1;
+        final hora12 = (b['hora_formato_12'] ?? hora).toString().trim();
+        final cupos = int.tryParse(
+                (b['cupos_disponibles'] ?? b['cupos_libres'] ?? b['disponibles'] ?? 1)
+                    .toString()) ??
+            1;
         final bloqueado = b['bloqueado'] == true ||
             b['bloqueado'].toString() == '1' ||
             b['disponible'] == false ||
@@ -586,6 +727,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
         if (hora.isNotEmpty) {
           bloquesList.add({
             'hora': hora,
+            'hora_label': hora12,
+            'sede': (b['sede'] ?? sedeRespNombre).toString(),
             'cupos': cupos,
             'bloqueado': bloqueado,
             'calendario_id': b['calendario_id'],
@@ -595,6 +738,7 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
         cuposLibresBloques += 1;
         bloquesList.add({
           'hora': b.toString().trim(),
+          'hora_label': b.toString().trim(),
           'cupos': 1,
           'bloqueado': false,
         });
@@ -631,6 +775,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     setState(() {
       _calendarioIdActivo = calIdFinal;
       if (sedeIdResp > 0) _sedeIdActiva = sedeIdResp;
+      if (sedeRespNombre.isNotEmpty) _sedeActivaNombre = sedeRespNombre;
+      if (horarioResp.isNotEmpty) _horarioAtencionDia = horarioResp;
       _modalidadDia = esOrdenLlegada ? 'orden_llegada' : 'bloques';
       _cuposDisponiblesDia = sinAtencionReal ? 0 : cuposFinal;
       _bloquesHorarios = bloquesList;
@@ -641,6 +787,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
         'disponible': !sinAtencionReal,
         'cupos_libres': sinAtencionReal ? 0 : cuposFinal,
         'calendario_id': calIdFinal,
+        'sede': _sedeActivaNombre,
+        'horario': _horarioAtencionDia,
       };
       _cargandoDisponibilidad = false;
       _pasoActual = siguientePaso;
@@ -650,7 +798,7 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'El ${_formatoDiaMesAno(fecha)} se atiende por orden de llegada (quedan ($cuposFinal) cupos). Revisa y confirma tu cita.',
+            'El ${_formatoDiaMesAno(fecha)} atiende en $_sedeActivaNombre por orden de llegada (quedan ($cuposFinal) cupos). Revisa y confirma tu cita.',
           ),
         ),
       );
@@ -762,7 +910,7 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
       if (parsed != null) serviciosIdsInt.add(parsed);
     }
 
-    final medIdInt = int.tryParse((widget.medico['medico_id_norm'] ?? '').toString()) ?? 0;
+    final medIdInt = _resolverMedicoId();
     final montoFinanciado = _totalFinanciadoUsd;
     final montoContado = _totalContadoUsd;
     final cuotasSemanales = _maxCuotasSeleccionadas;
@@ -772,9 +920,10 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
 
     final payload = {
       'paciente_id': pacienteId,
-      'medico_id': medIdInt > 0 ? medIdInt : widget.medico['medico_id_norm'],
+      'medico_id': medIdInt,
       'calendario_id': calId,
       if (_sedeIdActiva != null && _sedeIdActiva! > 0) 'sede_id': _sedeIdActiva,
+      'sede': _sedeActivaNombre,
       'fecha_cita': claveFecha,
       'hora_cita': _bloqueSeleccionado ?? '08:00:00',
       'modalidad': _modalidadDia,
@@ -935,6 +1084,13 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     final primerDiaMes = DateTime(_mesCalendario.year, _mesCalendario.month, 1);
     final totalDiasMes = DateTime(_mesCalendario.year, _mesCalendario.month + 1, 0).day;
     final offsetInicial = primerDiaMes.weekday - 1;
+
+    final claveSel = _formatoFechaIso(_fechaSeleccionada);
+    final infoSel = _disponibilidadMes[claveSel] is Map ? _disponibilidadMes[claveSel] as Map : null;
+    final hayDiaActivoSeleccionado = infoSel != null &&
+        (infoSel['disponible'] == true || infoSel['atiende'] == true) &&
+        !_fechaSeleccionada.isBefore(hoy) &&
+        !_fechaSeleccionada.isBefore(fechaMinUltima);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -1167,6 +1323,41 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                 );
               },
             ),
+          if (hayDiaActivoSeleccionado) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF10B981)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Día seleccionado: ${_formatoDiaMesAno(_fechaSeleccionada)} · $_cuposDisponiblesDia cupo(s) disponible(s)',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF065F46),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Sede: $_sedeActivaNombre',
+                    style: const TextStyle(fontSize: 12.5, color: Color(0xFF047857)),
+                  ),
+                  Text(
+                    _modalidadDia == 'orden_llegada'
+                        ? 'Modalidad: Por orden de llegada${_horarioAtencionDia.isNotEmpty ? ' ($_horarioAtencionDia)' : ''}'
+                        : 'Horario de atención: ${_horarioAtencionDia.isNotEmpty ? _horarioAtencionDia : 'Por bloques disponibles'}',
+                    style: const TextStyle(fontSize: 12.5, color: Color(0xFF047857)),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1175,8 +1366,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
-    final nombre = (widget.medico['nombre_completo'] ?? 'Especialista').toString();
-    final esp = (widget.medico['especialidad_norm'] ?? '').toString();
+    final nombre = _resolverNombreMedico();
+    final esp = _resolverEspecialidadMedico();
 
     final serviciosVisibles = _serviciosDisponibles.where((s) {
       if (s is! Map) return false;
@@ -1202,24 +1393,6 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            OutlinedButton.icon(
-              onPressed: widget.onVolver,
-              icon: const Icon(Icons.arrow_back, size: 16),
-              label: const Text('Cambiar especialista'),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                '$nombre · $esp',
-                style:
-                    TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.textPrimary),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
         _construirIndicadorPasos(tema),
         const SizedBox(height: 16),
         if (_pasoActual == 0)
@@ -1236,10 +1409,12 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Paso 1: Elige los servicios, combos o financiados',
-                      style: TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                    Expanded(
+                      child: Text(
+                        'Paso 1: Elige los servicios, combos o financiados',
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                      ),
                     ),
                     FilterChip(
                       label: const Text('Solo financiados', style: TextStyle(fontSize: 12)),
@@ -1300,7 +1475,11 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                         children: [
                           CheckboxListTile(
                             value: marcado,
-                            title: Text(esCombo ? '[Combo] $titulo' : titulo),
+                            activeColor: tema.primary,
+                            title: Text(
+                              esCombo ? '[Combo] $titulo' : titulo,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
                             subtitle: partesSub.isNotEmpty
                                 ? Text(
                                     partesSub.join(' · '),
@@ -1314,6 +1493,13 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                                     ),
                                   )
                                 : null,
+                            secondary: Text(
+                              '\$${precio.toStringAsFixed(2)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: tema.primary,
+                              ),
+                            ),
                             onChanged: (val) async {
                               setState(() {
                                 if (val == true) {
@@ -1473,6 +1659,15 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                   style:
                       TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: tema.textPrimary),
                 ),
+                const SizedBox(height: 6),
+                Text(
+                  'Sede de atención: $_sedeActivaNombre${_horarioAtencionDia.isNotEmpty ? ' · Turno: $_horarioAtencionDia' : ''}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: tema.primary,
+                  ),
+                ),
                 const SizedBox(height: 12),
                 if (_cargandoDisponibilidad)
                   const Padding(
@@ -1487,7 +1682,7 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      'Este día se atiende por orden de llegada (quedan ($_cuposDisponiblesDia) cupos disponibles).',
+                      'Este día se atiende por orden de llegada en $_sedeActivaNombre (quedan ($_cuposDisponiblesDia) cupos disponibles).',
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -1502,17 +1697,22 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                     children: _bloquesHorarios.map((rawB) {
                       final mapB = rawB as Map;
                       final hora = (mapB['hora'] ?? '').toString();
+                      final label = (mapB['hora_label'] ?? hora).toString();
                       final bloqueado = mapB['bloqueado'] == true;
                       final elegida = _bloqueSeleccionado == hora;
 
                       return ChoiceChip(
-                        label: Text(bloqueado ? '$hora (Ocupado)' : hora),
+                        label: Text(bloqueado ? '$label (Ocupado)' : label),
                         selected: elegida,
                         onSelected: bloqueado
                             ? null
                             : (sel) {
                                 setState(() {
                                   _bloqueSeleccionado = sel ? hora : null;
+                                  final sedeBloque = (mapB['sede'] ?? '').toString().trim();
+                                  if (sedeBloque.isNotEmpty) {
+                                    _sedeActivaNombre = sedeBloque;
+                                  }
                                 });
                               },
                       );
@@ -1569,7 +1769,7 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                       border: Border.all(color: const Color(0xFF10B981)),
                     ),
                     child: Text(
-                      'Modalidad de atención: Por orden de llegada (quedan ($_cuposDisponiblesDia) cupos disponibles).',
+                      'Modalidad de atención: Por orden de llegada en $_sedeActivaNombre (quedan ($_cuposDisponiblesDia) cupos disponibles).',
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -1580,6 +1780,8 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                 ],
                 const SizedBox(height: 12),
                 Text('Especialista: $nombre ($esp)', style: const TextStyle(fontSize: 13.5)),
+                const SizedBox(height: 6),
+                Text('Sede: $_sedeActivaNombre', style: const TextStyle(fontSize: 13.5)),
                 const SizedBox(height: 6),
                 Text(
                   'Servicios: ${nombresElegidos.isEmpty ? 'Consulta médica' : nombresElegidos.join(' + ')}',
@@ -1592,7 +1794,7 @@ class _AgendarCitaPacienteFormState extends State<AgendarCitaPacienteForm> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Horario: ${_bloqueSeleccionado ?? 'Por orden de llegada'}',
+                  'Horario: ${_bloqueSeleccionado ?? (_horarioAtencionDia.isNotEmpty ? 'Por orden de llegada ($_horarioAtencionDia)' : 'Por orden de llegada')}',
                   style: const TextStyle(fontSize: 13.5),
                 ),
                 const Divider(height: 20),
