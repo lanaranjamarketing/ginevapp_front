@@ -42,7 +42,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
 
   // Médico seleccionado para ver servicios y agendar
   Map? _medicoSeleccionado;
-  List _serviciosSeleccionadosIds = [];
 
   // Coordenadas y zoom de referencia para regiones y ciudades permitidas
   static const Map<String, List<double>> _centrosRegiones = {
@@ -747,7 +746,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                       Navigator.pop(ctx);
                       setState(() {
                         _medicoSeleccionado = med;
-                        _serviciosSeleccionadosIds = [];
                       });
                     },
                     icon: const Icon(Icons.calendar_month_outlined),
@@ -1350,7 +1348,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                 onPressed: () {
                   setState(() {
                     _medicoSeleccionado = med;
-                    _serviciosSeleccionadosIds = [];
                   });
                 },
                 icon: const Icon(Icons.calendar_today_outlined, size: 16),
@@ -1581,7 +1578,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
                   onPressed: () {
                     setState(() {
                       _medicoSeleccionado = med;
-                      _serviciosSeleccionadosIds = [];
                     });
                   },
                   icon: const Icon(Icons.calendar_month_outlined, size: 17),
@@ -1603,16 +1599,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
     final nombre = _nombreCompletoMedico(med);
     final especialidad = (med['especialidad'] ?? 'Especialista Médico').toString();
     final avatarUrl = _normalizarUrlAvatar((med['avatar_url'] ?? '').toString());
-    final servicios = _serviciosDeMedico(med);
-
-    double totalUsd = 0;
-    for (final srv in servicios) {
-      if (srv is! Map) continue;
-      final sid = int.tryParse((srv['id'] ?? '0').toString()) ?? 0;
-      if (_serviciosSeleccionadosIds.contains(sid)) {
-        totalUsd += double.tryParse((srv['precio_usd'] ?? srv['precio'] ?? '0').toString()) ?? 0;
-      }
-    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1623,7 +1609,6 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
               onPressed: () {
                 setState(() {
                   _medicoSeleccionado = null;
-                  _serviciosSeleccionadosIds = [];
                 });
               },
               icon: const Icon(Icons.arrow_back, size: 18),
@@ -1700,100 +1685,17 @@ class _ServiciosPacienteTabState extends State<ServiciosPacienteTab> {
         ),
         const SizedBox(height: 14),
 
-        if (servicios.isNotEmpty) ...[
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: tema.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: tema.borderSoft),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '1. Selecciona los servicios o combos deseados',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: tema.textPrimary,
-                      ),
-                    ),
-                    if (totalUsd > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: tema.primary.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          'Total: \$${totalUsd.toStringAsFixed(2)} USD',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: tema.primary,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ...servicios.map((srv) {
-                  if (srv is! Map) return const SizedBox.shrink();
-                  final sid = int.tryParse((srv['id'] ?? '0').toString()) ?? 0;
-                  final nomSrv = (srv['nombre_servicio'] ?? 'Consulta').toString();
-                  final desc = (srv['descripcion'] ?? '').toString();
-                  final precio = (srv['precio_usd'] ?? srv['precio'] ?? '0').toString();
-                  final seleccionado = _serviciosSeleccionadosIds.contains(sid);
-
-                  return CheckboxListTile(
-                    value: seleccionado,
-                    activeColor: tema.primary,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      nomSrv,
-                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                    ),
-                    subtitle: desc.isNotEmpty ? Text(desc, style: const TextStyle(fontSize: 12)) : null,
-                    secondary: Text(
-                      '\$$precio USD',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: tema.primary),
-                    ),
-                    onChanged: (val) {
-                      setState(() {
-                        if (val == true) {
-                          if (!_serviciosSeleccionadosIds.contains(sid)) {
-                            _serviciosSeleccionadosIds.add(sid);
-                          }
-                        } else {
-                          _serviciosSeleccionadosIds.remove(sid);
-                        }
-                      });
-                    },
-                  );
-                }),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-
         AgendarCitaPacienteForm(
           usuario: Map.from(widget.usuario),
           medico: Map.from(med),
           onVolver: () {
             setState(() {
               _medicoSeleccionado = null;
-              _serviciosSeleccionadosIds = [];
             });
           },
           onCitaAgendada: () {
             setState(() {
               _medicoSeleccionado = null;
-              _serviciosSeleccionadosIds = [];
             });
             widget.onCitaAgendada?.call();
           },

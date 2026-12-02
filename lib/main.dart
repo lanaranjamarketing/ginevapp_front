@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'core/api_service.dart';
 import 'core/theme_service.dart';
+import 'core/splash_screen.dart';
 import 'core/role_router.dart';
 import 'auth/login_screen.dart';
 import 'publico/medico_biolink_screen.dart';
@@ -94,13 +96,17 @@ class GinevApp extends StatelessWidget {
     final esRegistroMedico = _esRutaRegistroMedico(uriActual);
     final slugPublico = _detectarSlugBiolinkInicial(uriActual);
 
+    final Widget pantallaBase = usuarioInicial != null
+        ? RoleRouter(usuario: usuarioInicial!)
+        : const LoginScreen();
+
     final Widget pantallaInicial = esRegistroMedico
         ? const RegistroMedicoScreen()
         : (slugPublico != null
             ? MedicoBiolinkScreen(slugOId: slugPublico)
-            : (usuarioInicial != null
-                ? RoleRouter(usuario: usuarioInicial!)
-                : const LoginScreen()));
+            : (kIsWeb
+                ? pantallaBase
+                : GinevSplashScreen(usuarioInicial: usuarioInicial)));
 
     return AnimatedBuilder(
       animation: AppThemeController.instance,
