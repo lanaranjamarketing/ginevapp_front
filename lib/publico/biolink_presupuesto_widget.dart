@@ -66,6 +66,7 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
   final _apellidoCtrl = TextEditingController();
   final _segundoApellidoCtrl = TextEditingController();
   final _fnacCtrl = TextEditingController();
+  int? _edadExistente;
   String _sexoSel = 'Femenino';
   final _correoCtrl = TextEditingController();
   String _paisDireccionSel = 'Venezuela';
@@ -102,6 +103,19 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
 
   void _notificar(String mensaje, {bool esError = false}) {
     widget.onMostrarSnack(mensaje, esError: esError);
+  }
+
+  int? _calcularEdadDesdeFecha(String fechaIso) {
+    final texto = fechaIso.trim();
+    if (texto.length < 10) return null;
+    final nac = DateTime.tryParse(texto.substring(0, 10));
+    if (nac == null) return null;
+    final hoy = DateTime.now();
+    int edad = hoy.year - nac.year;
+    if (hoy.month < nac.month || (hoy.month == nac.month && hoy.day < nac.day)) {
+      edad--;
+    }
+    return edad >= 0 ? edad : null;
   }
 
   List get _serviciosDeContado {
@@ -191,7 +205,10 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
         _segundoNombreCtrl.text = (pac['segundo_nombre'] ?? '').toString();
         _apellidoCtrl.text = (pac['apellido'] ?? '').toString();
         _segundoApellidoCtrl.text = (pac['segundo_apellido'] ?? '').toString();
-        _fnacCtrl.text = (pac['fecha_nacimiento'] ?? '').toString();
+        final fnacRaw = (pac['fecha_nacimiento'] ?? '').toString().trim();
+        _fnacCtrl.text = fnacRaw.length >= 10 ? fnacRaw.substring(0, 10) : fnacRaw;
+        _edadExistente = _calcularEdadDesdeFecha(_fnacCtrl.text) ??
+            int.tryParse((pac['edad'] ?? '').toString());
         final sx = (pac['sexo'] ?? 'Femenino').toString();
         if (sx == 'Femenino' || sx == 'Masculino' || sx == 'Otro') _sexoSel = sx;
         _correoCtrl.text = (pac['email'] ?? pac['correo'] ?? '').toString();
@@ -210,6 +227,7 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
         _apellidoCtrl.clear();
         _segundoApellidoCtrl.clear();
         _fnacCtrl.clear();
+        _edadExistente = null;
         _correoCtrl.clear();
         _paisDireccionSel = 'Venezuela';
         _estadoCtrl.clear();
@@ -221,16 +239,25 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
 
   Future _seleccionarFechaNacimiento() async {
     final ahora = DateTime.now();
+    DateTime inicial = DateTime(ahora.year - 28, ahora.month, ahora.day);
+    if (_fnacCtrl.text.trim().length >= 10) {
+      final parsed = DateTime.tryParse(_fnacCtrl.text.trim().substring(0, 10));
+      if (parsed != null) inicial = parsed;
+    }
+
     final elegida = await showDatePicker(
       context: context,
-      initialDate: DateTime(ahora.year - 28, ahora.month, ahora.day),
+      initialDate: inicial,
       firstDate: DateTime(1920),
       lastDate: ahora,
     );
     if (elegida != null && mounted) {
       final iso =
           '${elegida.year.toString().padLeft(4, '0')}-${elegida.month.toString().padLeft(2, '0')}-${elegida.day.toString().padLeft(2, '0')}';
-      setState(() => _fnacCtrl.text = iso);
+      setState(() {
+        _fnacCtrl.text = iso;
+        _edadExistente = _calcularEdadDesdeFecha(iso);
+      });
     }
   }
 
@@ -247,6 +274,13 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
       _notificar('Por favor, llene su fecha de nacimiento.', esError: true);
       return false;
     }
+    final edadCalc = _calcularEdadDesdeFecha(_fnacCtrl.text.trim());
+    if (edadCalc == null || edadCalc < 0 || edadCalc > 120) {
+      _notificar('Por favor, selecciona una fecha de nacimiento válida.', esError: true);
+      return false;
+    }
+    _edadExistente = edadCalc;
+
     final correo = _correoCtrl.text.trim();
     final correoValido = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(correo);
     if (correo.isEmpty || !correoValido) {
@@ -274,6 +308,9 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
       return;
     }
 
+    final fnacLimpia = _fnacCtrl.text.trim();
+    final edadCalculadaFinal = _calcularEdadDesdeFecha(fnacLimpia) ?? _edadExistente;
+
     setState(() => _enviandoPresupuesto = true);
     final res = await ApiService.solicitarPresupuestoBiolink({
       'medico_id': widget.medicoId,
@@ -285,7 +322,9 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
       'segundo_nombre': _segundoNombreCtrl.text.trim(),
       'apellido': _apellidoCtrl.text.trim(),
       'segundo_apellido': _segundoApellidoCtrl.text.trim(),
-      'fecha_nacimiento': _fnacCtrl.text.trim(),
+      'fecha_nacimiento': fnacLimpia,
+      'edad': edadCalculadaFinal,
+      'edad_paciente': edadCalculadaFinal,
       'sexo': _sexoSel,
       'email': _correoCtrl.text.trim(),
       'pais': _paisDireccionSel,
@@ -326,6 +365,7 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
     final tema = AppThemeController.instance;
     final serviciosContado = _serviciosDeContado;
     final waFormateado = _normalizarWhatsapp(_whatsappCtrl.text);
+    final edadCalculadaActual = _calcularEdadDesdeFecha(_fnacCtrl.text);
 
     double totalSeleccionadoUsd = 0.0;
     for (final srv in serviciosContado) {
@@ -550,6 +590,7 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
             ),
             const SizedBox(height: 10),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: TextField(
@@ -559,6 +600,9 @@ class _BiolinkPresupuestoWidgetState extends State<BiolinkPresupuestoWidget> {
                     decoration: InputDecoration(
                       labelText: 'Fecha de Nacimiento *',
                       hintText: 'Toca para seleccionar',
+                      helperText: edadCalculadaActual != null && edadCalculadaActual >= 0
+                          ? 'Edad calculada: $edadCalculadaActual años'
+                          : null,
                       suffixIcon: Icon(Icons.calendar_today, size: 18, color: tema.primary),
                       filled: true,
                       fillColor: tema.surface,

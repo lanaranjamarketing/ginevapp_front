@@ -51,7 +51,8 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
   final _segundoNombreCtrl = TextEditingController();
   final _primerApellidoCtrl = TextEditingController();
   final _segundoApellidoCtrl = TextEditingController();
-  final _edadCtrl = TextEditingController();
+  final _fnacCtrl = TextEditingController();
+  int? _edadExistente;
   String _sexo = 'Femenino';
   final _emailCtrl = TextEditingController();
 
@@ -97,9 +98,46 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
     _segundoNombreCtrl.dispose();
     _primerApellidoCtrl.dispose();
     _segundoApellidoCtrl.dispose();
-    _edadCtrl.dispose();
+    _fnacCtrl.dispose();
     _emailCtrl.dispose();
     super.dispose();
+  }
+
+  int? _calcularEdadDesdeFecha(String fechaIso) {
+    final texto = fechaIso.trim();
+    if (texto.length < 10) return null;
+    final nac = DateTime.tryParse(texto.substring(0, 10));
+    if (nac == null) return null;
+    final hoy = DateTime.now();
+    int edad = hoy.year - nac.year;
+    if (hoy.month < nac.month || (hoy.month == nac.month && hoy.day < nac.day)) {
+      edad--;
+    }
+    return edad >= 0 ? edad : null;
+  }
+
+  Future _seleccionarFechaNacimiento() async {
+    final ahora = DateTime.now();
+    DateTime inicial = DateTime(ahora.year - 28, ahora.month, ahora.day);
+    if (_fnacCtrl.text.trim().length >= 10) {
+      final parsed = DateTime.tryParse(_fnacCtrl.text.trim().substring(0, 10));
+      if (parsed != null) inicial = parsed;
+    }
+
+    final elegida = await showDatePicker(
+      context: context,
+      initialDate: inicial,
+      firstDate: DateTime(1920),
+      lastDate: ahora,
+    );
+    if (elegida != null && mounted) {
+      final iso =
+          '${elegida.year.toString().padLeft(4, '0')}-${elegida.month.toString().padLeft(2, '0')}-${elegida.day.toString().padLeft(2, '0')}';
+      setState(() {
+        _fnacCtrl.text = iso;
+        _edadExistente = _calcularEdadDesdeFecha(iso);
+      });
+    }
   }
 
   void _inicializarSedeDefault() {
@@ -161,10 +199,6 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
     return maxC;
   }
 
-  /// Regla del sistema:
-  /// Cuota #1 = Hoy (día de agendamiento)
-  /// Cuotas intermedias = Cada 7 días
-  /// Cuota #N (última) = Día de la consulta -> Mínimo Hoy + (N - 1) * 7 días
   DateTime _fechaMinimaAgendamiento() {
     final hoy = DateTime.now();
     final soloHoy = DateTime(hoy.year, hoy.month, hoy.day);
@@ -258,13 +292,24 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
         _primerApellidoCtrl.text = (pac['apellido'] ?? '').toString();
         _segundoApellidoCtrl.text = (pac['segundo_apellido'] ?? '').toString();
         _emailCtrl.text = (pac['email'] ?? pac['correo'] ?? '').toString();
-        final edadRaw = (pac['edad'] ?? '').toString();
-        if (edadRaw.isNotEmpty) _edadCtrl.text = edadRaw;
+        final fnacRaw = (pac['fecha_nacimiento'] ?? '').toString().trim();
+        _fnacCtrl.text = fnacRaw.length >= 10 ? fnacRaw.substring(0, 10) : fnacRaw;
+        _edadExistente = _calcularEdadDesdeFecha(_fnacCtrl.text) ??
+            int.tryParse((pac['edad'] ?? '').toString());
+        final sx = (pac['sexo'] ?? 'Femenino').toString();
+        if (sx == 'Femenino' || sx == 'Masculino') _sexo = sx;
 
         _pasoActual = 3;
       } else {
         _pacienteExistente = false;
         _pacienteId = null;
+        _primerNombreCtrl.clear();
+        _segundoNombreCtrl.clear();
+        _primerApellidoCtrl.clear();
+        _segundoApellidoCtrl.clear();
+        _fnacCtrl.clear();
+        _edadExistente = null;
+        _emailCtrl.clear();
         _pasoActual = 2;
       }
     });
@@ -283,11 +328,16 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
       widget.onMostrarSnack('Ingresa tu primer apellido.', esError: true);
       return;
     }
-    final edadNum = int.tryParse(_edadCtrl.text.trim());
-    if (edadNum == null || edadNum <= 0 || edadNum > 120) {
-      widget.onMostrarSnack('Ingresa una edad válida.', esError: true);
+    if (_fnacCtrl.text.trim().isEmpty) {
+      widget.onMostrarSnack('Selecciona tu fecha de nacimiento.', esError: true);
       return;
     }
+    final edadCalc = _calcularEdadDesdeFecha(_fnacCtrl.text.trim());
+    if (edadCalc == null || edadCalc < 0 || edadCalc > 120) {
+      widget.onMostrarSnack('Selecciona una fecha de nacimiento válida.', esError: true);
+      return;
+    }
+    _edadExistente = edadCalc;
     setState(() => _pasoActual = 3);
   }
 
@@ -757,6 +807,9 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
     final tieneFinanciamiento = totalFinanciado > 0;
     final maxCuotas = _maximoCuotasSeleccionadas();
 
+    final fnacLimpia = _fnacCtrl.text.trim();
+    final edadCalculadaFinal = _calcularEdadDesdeFecha(fnacLimpia) ?? _edadExistente;
+
     final payload = {
       'medico_id': widget.medicoId,
       'calendario_id': cfgDia['calendario_id'],
@@ -785,7 +838,8 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
       'segundo_nombre': _segundoNombreCtrl.text.trim(),
       'apellido': _primerApellidoCtrl.text.trim(),
       'segundo_apellido': _segundoApellidoCtrl.text.trim(),
-      'edad': int.tryParse(_edadCtrl.text.trim()),
+      'fecha_nacimiento': fnacLimpia,
+      'edad': edadCalculadaFinal,
       'sexo': _sexo,
       'email': _emailCtrl.text.trim(),
       'fecha_cita': iso,
@@ -873,7 +927,9 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
               segundoNombreCtrl: _segundoNombreCtrl,
               primerApellidoCtrl: _primerApellidoCtrl,
               segundoApellidoCtrl: _segundoApellidoCtrl,
-              edadCtrl: _edadCtrl,
+              fnacCtrl: _fnacCtrl,
+              onSeleccionarFechaNacimiento: _seleccionarFechaNacimiento,
+              edadCalculada: _calcularEdadDesdeFecha(_fnacCtrl.text),
               sexo: _sexo,
               onSexoChanged: (v) => setState(() => _sexo = v),
               emailCtrl: _emailCtrl,

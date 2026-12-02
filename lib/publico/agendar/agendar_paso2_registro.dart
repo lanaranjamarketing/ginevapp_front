@@ -7,7 +7,9 @@ class AgendarPaso2Registro extends StatelessWidget {
   final TextEditingController segundoNombreCtrl;
   final TextEditingController primerApellidoCtrl;
   final TextEditingController segundoApellidoCtrl;
-  final TextEditingController edadCtrl;
+  final TextEditingController fnacCtrl;
+  final VoidCallback onSeleccionarFechaNacimiento;
+  final int? edadCalculada;
   final String sexo;
   final ValueChanged<String> onSexoChanged;
   final TextEditingController emailCtrl;
@@ -21,7 +23,9 @@ class AgendarPaso2Registro extends StatelessWidget {
     required this.segundoNombreCtrl,
     required this.primerApellidoCtrl,
     required this.segundoApellidoCtrl,
-    required this.edadCtrl,
+    required this.fnacCtrl,
+    required this.onSeleccionarFechaNacimiento,
+    this.edadCalculada,
     required this.sexo,
     required this.onSexoChanged,
     required this.emailCtrl,
@@ -105,13 +109,20 @@ class AgendarPaso2Registro extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: TextField(
-                controller: edadCtrl,
-                keyboardType: TextInputType.number,
+                controller: fnacCtrl,
+                readOnly: true,
+                onTap: onSeleccionarFechaNacimiento,
                 decoration: InputDecoration(
-                  labelText: 'Edad *',
+                  labelText: 'Fecha de Nacimiento *',
+                  hintText: 'Toca para seleccionar',
+                  helperText: edadCalculada != null && edadCalculada! >= 0
+                      ? 'Edad calculada: $edadCalculada años'
+                      : null,
+                  suffixIcon: Icon(Icons.calendar_today, size: 18, color: tema.primary),
                   filled: true,
                   fillColor: tema.surface,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
