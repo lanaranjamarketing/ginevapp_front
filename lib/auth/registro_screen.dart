@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../core/api_service.dart';
+import '../core/theme_service.dart';
 import '../core/role_router.dart';
 
 class RegistroScreen extends StatefulWidget {
@@ -16,7 +18,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
   // Paso 1: Identificación y WhatsApp
   String _tipoId = 'V';
   final _cedulaCtrl = TextEditingController();
-  String _prefijoPais = '58';
+  String _paisSeleccionadoId = 'VE';
   final _telefonoCtrl = TextEditingController();
 
   // Paso 2: Datos Personales
@@ -31,28 +33,78 @@ class _RegistroScreenState extends State<RegistroScreen> {
   // Paso 3: Código OTP
   final _codigoOtpCtrl = TextEditingController();
 
-  final List _paises = [
-    {'bandera': '🇻🇪', 'nombre': 'Venezuela (+58)', 'codigo': '58'},
-    {'bandera': '🇨🇴', 'nombre': 'Colombia (+57)', 'codigo': '57'},
-    {'bandera': '🇺🇸', 'nombre': 'EE.UU. / Canadá (+1)', 'codigo': '1'},
-    {'bandera': '🇪🇸', 'nombre': 'España (+34)', 'codigo': '34'},
-    {'bandera': '🇦🇷', 'nombre': 'Argentina (+54)', 'codigo': '54'},
-    {'bandera': '🇨🇱', 'nombre': 'Chile (+56)', 'codigo': '56'},
-    {'bandera': '🇵🇪', 'nombre': 'Perú (+51)', 'codigo': '51'},
-    {'bandera': '🇪🇨', 'nombre': 'Ecuador (+593)', 'codigo': '593'},
-    {'bandera': '🇵🇦', 'nombre': 'Panamá (+507)', 'codigo': '507'},
-    {'bandera': '🇲🇽', 'nombre': 'México (+52)', 'codigo': '52'},
+  static const List _paises = [
+    {'id': 'VE', 'nombre': 'Venezuela', 'codigo': '58'},
+    {'id': 'US', 'nombre': 'Estados Unidos', 'codigo': '1'},
+    {'id': 'CA', 'nombre': 'Canadá', 'codigo': '1'},
+    {'id': 'CO', 'nombre': 'Colombia', 'codigo': '57'},
+    {'id': 'ES', 'nombre': 'España', 'codigo': '34'},
+    {'id': 'AR', 'nombre': 'Argentina', 'codigo': '54'},
+    {'id': 'CL', 'nombre': 'Chile', 'codigo': '56'},
+    {'id': 'PE', 'nombre': 'Perú', 'codigo': '51'},
+    {'id': 'EC', 'nombre': 'Ecuador', 'codigo': '593'},
+    {'id': 'PA', 'nombre': 'Panamá', 'codigo': '507'},
+    {'id': 'MX', 'nombre': 'México', 'codigo': '52'},
+    {'id': 'DO', 'nombre': 'República Dominicana', 'codigo': '1809'},
+    {'id': 'CR', 'nombre': 'Costa Rica', 'codigo': '506'},
+    {'id': 'BR', 'nombre': 'Brasil', 'codigo': '55'},
+    {'id': 'UY', 'nombre': 'Uruguay', 'codigo': '598'},
+    {'id': 'PY', 'nombre': 'Paraguay', 'codigo': '595'},
+    {'id': 'BO', 'nombre': 'Bolivia', 'codigo': '591'},
+    {'id': 'GT', 'nombre': 'Guatemala', 'codigo': '502'},
+    {'id': 'HN', 'nombre': 'Honduras', 'codigo': '504'},
+    {'id': 'SV', 'nombre': 'El Salvador', 'codigo': '503'},
+    {'id': 'NI', 'nombre': 'Nicaragua', 'codigo': '505'},
+    {'id': 'PR', 'nombre': 'Puerto Rico', 'codigo': '1787'},
+    {'id': 'IT', 'nombre': 'Italia', 'codigo': '39'},
+    {'id': 'PT', 'nombre': 'Portugal', 'codigo': '351'},
+    {'id': 'FR', 'nombre': 'Francia', 'codigo': '33'},
+    {'id': 'DE', 'nombre': 'Alemania', 'codigo': '49'},
+    {'id': 'GB', 'nombre': 'Reino Unido', 'codigo': '44'},
   ];
 
+  String get _prefijoPaisActual {
+    for (final p in _paises) {
+      if (p['id'] == _paisSeleccionadoId) {
+        return (p['codigo'] ?? '58').toString();
+      }
+    }
+    return '58';
+  }
+
+  /// Devuelve el número limpio sin '+', sin espacios y sin '0' inicial.
+  /// - Venezuela (+58) + "04161236544" -> "584161236544"
+  /// - Estados Unidos (+1) + "3477976885" -> "13477976885"
   String get _whatsappCompleto {
-    final limpio = _telefonoCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
-    final sinCeroInicial = limpio.startsWith('0') ? limpio.substring(1) : limpio;
-    return '$_prefijoPais$sinCeroInicial';
+    final prefijo = _prefijoPaisActual;
+    var limpio = _telefonoCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+    limpio = limpio.replaceFirst(RegExp(r'^0+'), '');
+    return '$prefijo$limpio';
+  }
+
+  @override
+  void dispose() {
+    _cedulaCtrl.dispose();
+    _telefonoCtrl.dispose();
+    _nombreCtrl.dispose();
+    _segundoNombreCtrl.dispose();
+    _apellidoCtrl.dispose();
+    _segundoApellidoCtrl.dispose();
+    _emailCtrl.dispose();
+    _codigoOtpCtrl.dispose();
+    super.dispose();
   }
 
   void _avanzarAPaso2() {
-    if (_cedulaCtrl.text.trim().isEmpty || _telefonoCtrl.text.trim().isEmpty) {
-      _mostrarAlerta('Complete su número de identificación y WhatsApp', esError: true);
+    final telSoloDigitos = _telefonoCtrl.text
+        .replaceAll(RegExp(r'[^0-9]'), '')
+        .replaceFirst(RegExp(r'^0+'), '');
+
+    if (_cedulaCtrl.text.trim().isEmpty || telSoloDigitos.length < 7) {
+      _mostrarAlerta(
+        'Ingrese un número de identificación y un WhatsApp válido',
+        esError: true,
+      );
       return;
     }
     setState(() => _pasoActual = 2);
@@ -68,14 +120,21 @@ class _RegistroScreenState extends State<RegistroScreen> {
     }
 
     setState(() => _cargando = true);
-    final res = await ApiService.registroEnviarOtp(_cedulaCtrl.text, _whatsappCompleto);
+    final res = await ApiService.registroEnviarOtp(
+      _cedulaCtrl.text.trim(),
+      _whatsappCompleto,
+    );
+    if (!mounted) return;
     setState(() => _cargando = false);
 
     if (res['status'] == 'success') {
       setState(() => _pasoActual = 3);
       _mostrarAlerta(res['mensaje'] ?? 'Revise su WhatsApp para ver el código');
     } else {
-      _mostrarAlerta(res['mensaje'] ?? 'No se pudo procesar el registro', esError: true);
+      _mostrarAlerta(
+        res['mensaje'] ?? 'No se pudo procesar el registro',
+        esError: true,
+      );
     }
   }
 
@@ -102,6 +161,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
       'email': _emailCtrl.text.trim(),
       'codigo': _codigoOtpCtrl.text.trim(),
     });
+    if (!mounted) return;
     setState(() => _cargando = false);
 
     if (res['status'] == 'success' && mounted) {
@@ -116,11 +176,24 @@ class _RegistroScreenState extends State<RegistroScreen> {
   }
 
   Future _seleccionarFechaNacimiento() async {
+    final tema = AppThemeController.instance;
     final seleccionada = await showDatePicker(
       context: context,
       initialDate: DateTime(1995, 1, 1),
       firstDate: DateTime(1920),
       lastDate: DateTime.now(),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: ColorScheme.light(
+              primary: tema.primary,
+              onPrimary: Colors.white,
+              onSurface: tema.textPrimary,
+            ),
+          ),
+          child: child!,
+        );
+      },
     );
     if (seleccionada != null) {
       setState(() => _fechaNacimiento = seleccionada);
@@ -132,50 +205,112 @@ class _RegistroScreenState extends State<RegistroScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: esError ? Colors.red.shade700 : const Color(0xFF008080),
+        backgroundColor:
+            esError ? Colors.red.shade700 : AppThemeController.instance.primary,
+      ),
+    );
+  }
+
+  InputDecoration _decoracionCampo(
+    AppThemeController tema, {
+    required String label,
+    String? hint,
+    String? prefixText,
+    Widget? prefixIcon,
+    Widget? suffixIcon,
+    String? counterText,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      prefixText: prefixText,
+      prefixIcon: prefixIcon,
+      suffixIcon: suffixIcon,
+      counterText: counterText,
+      filled: true,
+      fillColor: tema.surface,
+      labelStyle: TextStyle(color: tema.textSecondary),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: tema.borderSoft),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: tema.primary, width: 1.8),
+      ),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    const turquesa = Color(0xFF008080);
+    final tema = AppThemeController.instance;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F7F8),
+      backgroundColor: tema.background,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        foregroundColor: const Color(0xFF1E293B),
-        title: const Text('Registro de Paciente', style: TextStyle(fontWeight: FontWeight.bold)),
+        foregroundColor: tema.textPrimary,
+        title: Text(
+          'Registro de Paciente',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: tema.textPrimary,
+          ),
+        ),
       ),
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 450),
-            child: Card(
-              elevation: 4,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              child: Padding(
-                padding: const EdgeInsets.all(24),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Container(
+                padding: const EdgeInsets.all(26),
+                decoration: BoxDecoration(
+                  color: tema.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: tema.borderSoft),
+                  boxShadow: [
+                    BoxShadow(
+                      color: tema.primaryDark.withValues(alpha: 0.08),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    CircleAvatar(
+                      radius: 28,
+                      backgroundColor: tema.primary,
+                      child: Padding(
+                        padding: const EdgeInsets.all(11),
+                        child: Image.asset(
+                          'assets/icon/Gdegineavppwhite.png',
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        _indicadorPaso(1, 'Identidad'),
-                        _lineaPaso(_pasoActual >= 2),
-                        _indicadorPaso(2, 'Datos'),
-                        _lineaPaso(_pasoActual >= 3),
-                        _indicadorPaso(3, 'WhatsApp'),
+                        _indicadorPaso(tema, 1, 'Identidad'),
+                        _lineaPaso(tema, _pasoActual >= 2),
+                        _indicadorPaso(tema, 2, 'Datos'),
+                        _lineaPaso(tema, _pasoActual >= 3),
+                        _indicadorPaso(tema, 3, 'WhatsApp'),
                       ],
                     ),
                     const SizedBox(height: 24),
-                    if (_pasoActual == 1) _construirPaso1(turquesa),
-                    if (_pasoActual == 2) _construirPaso2(turquesa),
-                    if (_pasoActual == 3) _construirPaso3(turquesa),
+                    if (_pasoActual == 1) _construirPaso1(tema),
+                    if (_pasoActual == 2) _construirPaso2(tema),
+                    if (_pasoActual == 3) _construirPaso3(tema),
                   ],
                 ),
               ),
@@ -186,42 +321,64 @@ class _RegistroScreenState extends State<RegistroScreen> {
     );
   }
 
-  Widget _indicadorPaso(int numero, String titulo) {
-    const turquesa = Color(0xFF008080);
+  Widget _indicadorPaso(AppThemeController tema, int numero, String titulo) {
     final activo = _pasoActual >= numero;
     return Column(
       children: [
         CircleAvatar(
           radius: 16,
-          backgroundColor: activo ? turquesa : Colors.grey.shade300,
-          child: Text('$numero', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+          backgroundColor: activo ? tema.primary : tema.borderSoft,
+          child: Text(
+            '$numero',
+            style: TextStyle(
+              color: activo ? Colors.white : tema.textSecondary,
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+            ),
+          ),
         ),
         const SizedBox(height: 4),
-        Text(titulo, style: TextStyle(fontSize: 11, color: activo ? turquesa : Colors.grey)),
+        Text(
+          titulo,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: activo ? FontWeight.w600 : FontWeight.normal,
+            color: activo ? tema.primary : tema.textSecondary,
+          ),
+        ),
       ],
     );
   }
 
-  Widget _lineaPaso(bool activo) {
+  Widget _lineaPaso(AppThemeController tema, bool activo) {
     return Container(
       width: 36,
       height: 2,
       margin: const EdgeInsets.only(bottom: 16, left: 6, right: 6),
-      color: activo ? const Color(0xFF008080) : Colors.grey.shade300,
+      color: activo ? tema.primary : tema.borderSoft,
     );
   }
 
-  Widget _construirPaso1(Color turquesa) {
+  Widget _construirPaso1(AppThemeController tema) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Paso 1: Identificación Única', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        Text(
+          'Paso 1: Identificación Única',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: tema.textPrimary,
+          ),
+        ),
         const SizedBox(height: 16),
         DropdownButtonFormField<String>(
           initialValue: _tipoId,
-          decoration: InputDecoration(
-            labelText: 'Tipo de Identificación',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          isExpanded: true,
+          decoration: _decoracionCampo(
+            tema,
+            label: 'Tipo de Identificación',
+            prefixIcon: Icon(Icons.badge_outlined, color: tema.primary),
           ),
           items: const [
             DropdownMenuItem(value: 'V', child: Text('Venezolano (V)')),
@@ -234,56 +391,81 @@ class _RegistroScreenState extends State<RegistroScreen> {
         const SizedBox(height: 14),
         TextField(
           controller: _cedulaCtrl,
-          decoration: InputDecoration(
-            labelText: 'Número de Identificación',
-            hintText: 'Cédula, Pasaporte o Licencia',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          decoration: _decoracionCampo(
+            tema,
+            label: 'Número de Identificación',
+            hint: 'Cédula, Pasaporte o Licencia',
+            prefixIcon: Icon(Icons.numbers_rounded, color: tema.primary),
           ),
         ),
         const SizedBox(height: 14),
         DropdownButtonFormField<String>(
-          initialValue: _prefijoPais,
-          decoration: InputDecoration(
-            labelText: 'País / Código de Área',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          initialValue: _paisSeleccionadoId,
+          isExpanded: true,
+          decoration: _decoracionCampo(
+            tema,
+            label: 'País / Código de Área',
+            prefixIcon: Icon(Icons.public_rounded, color: tema.primary),
           ),
           items: _paises
               .map((p) => DropdownMenuItem<String>(
-                    value: p['codigo'],
-                    child: Text('${p['bandera']} ${p['nombre']}'),
+                    value: p['id'].toString(),
+                    child: Text(
+                      '${p['nombre']} (+${p['codigo']})',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ))
               .toList(),
-          onChanged: (v) => setState(() => _prefijoPais = v ?? '58'),
+          onChanged: (v) => setState(() => _paisSeleccionadoId = v ?? 'VE'),
         ),
         const SizedBox(height: 14),
         TextField(
           controller: _telefonoCtrl,
           keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: 'Número de WhatsApp',
-            hintText: 'Ej: 4121234567',
-            prefixText: '+$_prefijoPais ',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          onChanged: (_) => setState(() {}),
+          decoration: _decoracionCampo(
+            tema,
+            label: 'Número de WhatsApp',
+            hint: _paisSeleccionadoId == 'VE' ? 'Ej: 4161236544' : 'Ej: 3477976885',
+            prefixText: '+$_prefijoPaisActual ',
+            prefixIcon: Icon(Icons.phone_android_rounded, color: tema.primary),
           ),
         ),
+        if (_telefonoCtrl.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Formato de registro: $_whatsappCompleto',
+            style: TextStyle(
+              fontSize: 12,
+              color: tema.textSecondary,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
         const SizedBox(height: 22),
         SizedBox(
           height: 48,
           child: ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: turquesa,
+              backgroundColor: tema.primary,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: _avanzarAPaso2,
-            child: const Text('Siguiente', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            child: const Text(
+              'Siguiente',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
           ),
         ),
       ],
     );
   }
 
-  Widget _construirPaso2(Color turquesa) {
+  Widget _construirPaso2(AppThemeController tema) {
     final textoFecha = _fechaNacimiento == null
         ? 'Seleccionar fecha de nacimiento'
         : '${_fechaNacimiento!.day.toString().padLeft(2, '0')}/${_fechaNacimiento!.month.toString().padLeft(2, '0')}/${_fechaNacimiento!.year}';
@@ -291,27 +473,28 @@ class _RegistroScreenState extends State<RegistroScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Paso 2: Datos Personales', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        Text(
+          'Paso 2: Datos Personales',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: tema.textPrimary,
+          ),
+        ),
         const SizedBox(height: 14),
         Row(
           children: [
             Expanded(
               child: TextField(
                 controller: _nombreCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Primer Nombre *',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                ),
+                decoration: _decoracionCampo(tema, label: 'Primer Nombre *'),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: TextField(
                 controller: _segundoNombreCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Segundo Nombre',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                ),
+                decoration: _decoracionCampo(tema, label: 'Segundo Nombre'),
               ),
             ),
           ],
@@ -322,20 +505,14 @@ class _RegistroScreenState extends State<RegistroScreen> {
             Expanded(
               child: TextField(
                 controller: _apellidoCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Primer Apellido *',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                ),
+                decoration: _decoracionCampo(tema, label: 'Primer Apellido *'),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: TextField(
                 controller: _segundoApellidoCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Segundo Apellido',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                ),
+                decoration: _decoracionCampo(tema, label: 'Segundo Apellido'),
               ),
             ),
           ],
@@ -343,10 +520,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           initialValue: _sexo,
-          decoration: InputDecoration(
-            labelText: 'Sexo *',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          ),
+          decoration: _decoracionCampo(tema, label: 'Sexo *'),
           items: const [
             DropdownMenuItem(value: 'Femenino', child: Text('Femenino')),
             DropdownMenuItem(value: 'Masculino', child: Text('Masculino')),
@@ -357,22 +531,29 @@ class _RegistroScreenState extends State<RegistroScreen> {
         const SizedBox(height: 12),
         InkWell(
           onTap: _seleccionarFechaNacimiento,
+          borderRadius: BorderRadius.circular(12),
           child: InputDecorator(
-            decoration: InputDecoration(
-              labelText: 'Fecha de Nacimiento *',
-              suffixIcon: const Icon(Icons.calendar_today, size: 20),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            decoration: _decoracionCampo(
+              tema,
+              label: 'Fecha de Nacimiento *',
+              suffixIcon: Icon(Icons.calendar_today, size: 20, color: tema.primary),
             ),
-            child: Text(textoFecha),
+            child: Text(
+              textoFecha,
+              style: TextStyle(
+                color: _fechaNacimiento == null ? tema.textSecondary : tema.textPrimary,
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 12),
         TextField(
           controller: _emailCtrl,
           keyboardType: TextInputType.emailAddress,
-          decoration: InputDecoration(
-            labelText: 'Correo Electrónico *',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          decoration: _decoracionCampo(
+            tema,
+            label: 'Correo Electrónico *',
+            prefixIcon: Icon(Icons.email_outlined, color: tema.primary),
           ),
         ),
         const SizedBox(height: 20),
@@ -381,11 +562,18 @@ class _RegistroScreenState extends State<RegistroScreen> {
             Expanded(
               child: OutlinedButton(
                 style: OutlinedButton.styleFrom(
+                  foregroundColor: tema.primary,
+                  side: BorderSide(color: tema.primary),
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
                 onPressed: _cargando ? null : () => setState(() => _pasoActual = 1),
-                child: const Text('Anterior'),
+                child: const Text(
+                  'Anterior',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -393,19 +581,27 @@ class _RegistroScreenState extends State<RegistroScreen> {
               flex: 2,
               child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: turquesa,
+                  backgroundColor: tema.primary,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
                 onPressed: _cargando ? null : _enviarCodigoRegistro,
                 child: _cargando
                     ? const SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
                       )
-                    : const Text('Registrarse', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                    : const Text(
+                        'Registrarse',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
               ),
             ),
           ],
@@ -414,19 +610,23 @@ class _RegistroScreenState extends State<RegistroScreen> {
     );
   }
 
-  Widget _construirPaso3(Color turquesa) {
+  Widget _construirPaso3(AppThemeController tema) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: turquesa.withValues(alpha: 0.1),
+            color: tema.primary.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(
-            'Por favor, revise su WhatsApp (+$_whatsappCompleto). Le hemos enviado un código de confirmación de 6 dígitos.',
-            style: TextStyle(color: turquesa, fontWeight: FontWeight.w600, fontSize: 13),
+            'Por favor, revise su WhatsApp ($_whatsappCompleto). Le hemos enviado un código de confirmación de 6 dígitos.',
+            style: TextStyle(
+              color: tema.primary,
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+            ),
             textAlign: TextAlign.center,
           ),
         ),
@@ -434,13 +634,19 @@ class _RegistroScreenState extends State<RegistroScreen> {
         TextField(
           controller: _codigoOtpCtrl,
           keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           maxLength: 6,
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 24, letterSpacing: 8, fontWeight: FontWeight.bold),
-          decoration: InputDecoration(
-            labelText: 'Código de Confirmación',
+          style: TextStyle(
+            fontSize: 24,
+            letterSpacing: 8,
+            fontWeight: FontWeight.bold,
+            color: tema.textPrimary,
+          ),
+          decoration: _decoracionCampo(
+            tema,
+            label: 'Código de Confirmación',
             counterText: '',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
         const SizedBox(height: 20),
@@ -448,18 +654,26 @@ class _RegistroScreenState extends State<RegistroScreen> {
           height: 48,
           child: ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: turquesa,
+              backgroundColor: tema.primary,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: _cargando ? null : _completarRegistro,
             child: _cargando
                 ? const SizedBox(
                     width: 22,
                     height: 22,
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2,
+                    ),
                   )
-                : const Text('Ingresar al Sistema', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                : const Text(
+                    'Ingresar al Sistema',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
           ),
         ),
       ],

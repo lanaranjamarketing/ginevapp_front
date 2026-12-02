@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../core/api_service.dart';
 import '../core/theme_service.dart';
 import '../core/role_router.dart';
+import '../publico/registro_medico_screen.dart';
 import 'registro_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -20,6 +21,13 @@ class _LoginScreenState extends State<LoginScreen> {
   String _whatsappDestino = '';
   String _whatsappOculto = '';
 
+  @override
+  void dispose() {
+    _identificadorCtrl.dispose();
+    _codigoCtrl.dispose();
+    super.dispose();
+  }
+
   Future _solicitarCodigo() async {
     if (_identificadorCtrl.text.trim().isEmpty) {
       _mostrarAlerta('Ingrese su número de WhatsApp o identificación', esError: true);
@@ -28,6 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() => _cargando = true);
     final res = await ApiService.enviarOtp(_identificadorCtrl.text);
+    if (!mounted) return;
     setState(() => _cargando = false);
 
     if (res['status'] == 'success') {
@@ -50,6 +59,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() => _cargando = true);
     final res = await ApiService.verificarOtp(_whatsappDestino, _codigoCtrl.text);
+    if (!mounted) return;
     setState(() => _cargando = false);
 
     if (res['status'] == 'success' && res['usuario'] != null) {
@@ -103,9 +113,15 @@ class _LoginScreenState extends State<LoginScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     CircleAvatar(
-                      radius: 34,
-                      backgroundColor: tema.primary.withValues(alpha: 0.12),
-                      child: Icon(Icons.local_florist_rounded, size: 38, color: tema.primary),
+                      radius: 36,
+                      backgroundColor: tema.primary,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Image.asset(
+                          'assets/icon/Gdegineavppwhite.png',
+                          fit: BoxFit.contain,
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -127,6 +143,14 @@ class _LoginScreenState extends State<LoginScreen> {
                         decoration: InputDecoration(
                           labelText: 'WhatsApp o Cédula / Pasaporte',
                           prefixIcon: Icon(Icons.person_outline, color: tema.primary),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: tema.borderSoft),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: tema.primary, width: 1.8),
+                          ),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                       ),
@@ -142,7 +166,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           onPressed: _cargando ? null : _solicitarCodigo,
                           child: _cargando
-                              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                )
                               : const Text('Enviar Código por WhatsApp', style: TextStyle(fontWeight: FontWeight.bold)),
                         ),
                       ),
@@ -156,6 +184,14 @@ class _LoginScreenState extends State<LoginScreen> {
                         decoration: InputDecoration(
                           labelText: 'Código OTP (6 dígitos)',
                           counterText: '',
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: tema.borderSoft),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: tema.primary, width: 1.8),
+                          ),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                       ),
@@ -171,7 +207,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           onPressed: _cargando ? null : _verificarCodigo,
                           child: _cargando
-                              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                )
                               : const Text('Verificar e Ingresar', style: TextStyle(fontWeight: FontWeight.bold)),
                         ),
                       ),
@@ -181,7 +221,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: Text('Cambiar número o reenviar código', style: TextStyle(color: tema.textSecondary)),
                       ),
                     ],
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     TextButton(
                       onPressed: () {
                         Navigator.push(
@@ -192,6 +232,25 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: Text(
                         '¿No tienes cuenta? Regístrate como Paciente',
                         style: TextStyle(color: tema.primary, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Divider(height: 16, color: tema.borderSoft),
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const RegistroMedicoScreen()),
+                        );
+                      },
+                      icon: Icon(Icons.medical_services_outlined, size: 17, color: tema.primaryDark),
+                      label: Text(
+                        '¿Eres médico y deseas registrarte con nosotros?',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: tema.primaryDark,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
                   ],
