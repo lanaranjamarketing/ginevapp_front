@@ -94,6 +94,25 @@ class LibroDiarioMedicoView extends StatelessWidget {
     return 0.0;
   }
 
+  double _obtenerSaldoPendienteSiAplica(Map r) {
+    final concepto = (r['concepto'] ?? '').toString();
+    final debe = double.tryParse((r['debe'] ?? '0').toString()) ?? 0.0;
+    final haber = double.tryParse((r['haber'] ?? '0').toString()) ?? 0.0;
+    final esEgreso = concepto.contains('[EGRESO]') || haber > 0;
+    final estaFacturado = (int.tryParse((r['facturado'] ?? '0').toString()) ?? 0) == 1;
+
+    if (esEgreso || debe <= 0 || estaFacturado) return 0.0;
+
+    final cuentaCobrarId = int.tryParse(
+          (r['cuenta_cobrar_id'] ?? r['cuenta_por_cobrar_id'] ?? r['cuenta_id'] ?? '0').toString(),
+        ) ??
+        0;
+    if (cuentaCobrarId <= 0) return 0.0;
+
+    final saldo = _resolverSaldoPendienteCxc(r, cuentaCobrarId);
+    return saldo > 0.009 ? saldo : 0.0;
+  }
+
   @override
   Widget build(BuildContext context) {
     final asientos = _registrosContables;
@@ -322,30 +341,9 @@ class LibroDiarioMedicoView extends StatelessWidget {
           return Tooltip(
             message:
                 'Pendiente por completar cuotas (Saldo restante: \$${saldoPendiente.toStringAsFixed(2)} USD)',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Checkbox(
-                  value: false,
-                  onChanged: null, // Deshabilitado hasta liquidar el plan
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFEF3C7),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.4)),
-                  ),
-                  child: Text(
-                    'Pendiente \$${saldoPendiente.toStringAsFixed(2)}',
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF92400E),
-                    ),
-                  ),
-                ),
-              ],
+            child: const Checkbox(
+              value: false,
+              onChanged: null, // Deshabilitado hasta liquidar el plan
             ),
           );
         }
@@ -386,6 +384,42 @@ class LibroDiarioMedicoView extends StatelessWidget {
     return const Text('-', style: TextStyle(color: Colors.grey));
   }
 
+  Widget _construirDescripcionCelda(String concepto, bool esEgreso, double saldoPendiente) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          concepto,
+          style: TextStyle(
+            color: esEgreso ? const Color(0xFFEF4444) : tema.textPrimary,
+            fontWeight: esEgreso ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
+        if (saldoPendiente > 0) ...[
+          const SizedBox(height: 3),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.schedule, size: 12, color: Color(0xFFB45309)),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  'Saldo pendiente por cobrar: \$${saldoPendiente.toStringAsFixed(2)} USD',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _construirTablaContableDesktop(List asientos) {
     return Container(
       width: double.infinity,
@@ -401,6 +435,8 @@ class LibroDiarioMedicoView extends StatelessWidget {
             child: ConstrainedBox(
               constraints: BoxConstraints(minWidth: constraints.maxWidth),
               child: DataTable(
+                dataRowMinHeight: 52,
+                dataRowMaxHeight: 74,
                 headingRowColor: WidgetStateProperty.all(tema.background),
                 columns: const [
                   DataColumn(label: Text('Acción', style: TextStyle(fontWeight: FontWeight.bold))),
@@ -444,6 +480,7 @@ class LibroDiarioMedicoView extends StatelessWidget {
                             (r['saldo_bs'] ?? (debeBs - haberBs).toString()).toString()) ??
                         (debeBs - haberBs);
                     final esEgreso = concepto.contains('[EGRESO]') || haber > 0;
+                    final saldoPendiente = _obtenerSaldoPendienteSiAplica(r);
 
                     return DataRow(
                       cells: [
@@ -452,13 +489,11 @@ class LibroDiarioMedicoView extends StatelessWidget {
                             Text(FinanzasHelpers.fmtFechaDdMmYyyy((r['fecha'] ?? '').toString()))),
                         DataCell(
                           ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 260),
-                            child: Text(
+                            constraints: const BoxConstraints(maxWidth: 270),
+                            child: _construirDescripcionCelda(
                               concepto,
-                              style: TextStyle(
-                                color: esEgreso ? const Color(0xFFEF4444) : tema.textPrimary,
-                                fontWeight: esEgreso ? FontWeight.bold : FontWeight.normal,
-                              ),
+                              esEgreso,
+                              saldoPendiente,
                             ),
                           ),
                         ),
@@ -519,6 +554,7 @@ class LibroDiarioMedicoView extends StatelessWidget {
         final haberBs = double.tryParse((r['haber_bs'] ?? '0').toString()) ?? (haber * tasaBcv);
         final saldoBs = debeBs - haberBs;
         final esEgreso = concepto.contains('[EGRESO]') || haber > 0;
+        final saldoPendiente = _obtenerSaldoPendienteSiAplica(r);
 
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -551,6 +587,23 @@ class LibroDiarioMedicoView extends StatelessWidget {
                   color: esEgreso ? const Color(0xFFEF4444) : tema.textPrimary,
                 ),
               ),
+              if (saldoPendiente > 0) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    const Icon(Icons.schedule, size: 13, color: Color(0xFFB45309)),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Saldo pendiente por cobrar: \$${saldoPendiente.toStringAsFixed(2)} USD',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFB45309),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const Divider(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
