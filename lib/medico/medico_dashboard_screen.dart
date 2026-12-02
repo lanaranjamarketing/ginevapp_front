@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../core/api_service.dart';
 import '../core/theme_service.dart';
 import '../auth/login_screen.dart';
@@ -90,6 +92,11 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
   }
 
   bool get _firmaListo {
+    if (_usuarioActual['tiene_firma'] == true ||
+        _usuarioActual['tiene_firma'] == 1 ||
+        _usuarioActual['firma_configurada'] == true) {
+      return true;
+    }
     final candidatos = [
       _usuarioActual['firma_url'],
       _usuarioActual['firma'],
@@ -99,7 +106,8 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
       _usuarioActual['signature_url'],
     ];
     for (final c in candidatos) {
-      if (c != null && c.toString().trim().isNotEmpty && c.toString().trim() != 'null') {
+      final val = c?.toString().trim() ?? '';
+      if (val.isNotEmpty && val != 'null' && val != 'false' && val != '0') {
         return true;
       }
     }
@@ -278,6 +286,27 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
       }
     }
 
+    if (!_firmaListo) {
+      try {
+        final uriFirma = Uri.parse('${ApiService.baseUrl}/medico/firma')
+            .replace(queryParameters: {'medico_id': _medicoId.toString()});
+        final resFirma = await http.get(uriFirma);
+        final dataFirma = jsonDecode(resFirma.body);
+        if (dataFirma is Map && dataFirma['status'] == 'success') {
+          final urlFirma = (dataFirma['firma_url'] ??
+                  dataFirma['firma'] ??
+                  dataFirma['firma_digital'] ??
+                  '')
+              .toString()
+              .trim();
+          if (urlFirma.isNotEmpty && urlFirma != 'null') {
+            _usuarioActual['firma_url'] = urlFirma;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
     setState(() {
       _verificandoConfiguracion = false;
     });

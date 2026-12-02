@@ -328,6 +328,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     if (mostrarSpinner && mounted) {
       setState(() => _cargando = true);
     }
+    final firmaPrevia = (_perfil['firma_url'] ?? _usuarioActual['firma_url'] ?? '').toString().trim();
     final res = await ApiService.obtenerAjustesMedico(_medicoId);
     if (!mounted) return;
 
@@ -335,6 +336,10 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       final data = Map<String, dynamic>.from(res['data'] as Map);
       final perfilRaw = data['perfil'] is Map ? (data['perfil'] as Map) : _usuarioActual;
       _perfil = Map<String, dynamic>.from(perfilRaw);
+      final firmaEnPerfil = (_perfil['firma_url'] ?? '').toString().trim();
+      if (firmaEnPerfil.isEmpty && firmaPrevia.isNotEmpty && firmaPrevia != 'null') {
+        _perfil['firma_url'] = firmaPrevia;
+      }
       _especialidadesCatalogo = List.from(data['especialidades'] ?? []);
       _ubicacionesPermitidas = List.from(data['ubicaciones_permitidas'] ?? []);
       _calendarios = List.from(data['calendarios'] ?? []);
@@ -1144,8 +1149,10 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
           medicoId: _medicoId,
           perfil: Map<String, dynamic>.from(_perfil),
           onFirmaActualizada: (url) {
+            final nuevaUrl = (url ?? '').toString().trim();
+            if ((_perfil['firma_url'] ?? '').toString().trim() == nuevaUrl) return;
             setState(() {
-              _perfil['firma_url'] = url;
+              _perfil['firma_url'] = nuevaUrl;
             });
             _emitirPerfilActualizado();
           },

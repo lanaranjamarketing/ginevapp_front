@@ -61,7 +61,12 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
   @override
   void initState() {
     super.initState();
-    _firmaUrlGuardada = (widget.perfil['firma_url'] ?? '').toString().trim();
+    _firmaUrlGuardada = (
+      widget.perfil['firma_url'] ??
+      widget.perfil['firma'] ??
+      widget.perfil['firma_digital'] ??
+      ''
+    ).toString().trim();
     _cargarFirmaDesdeServidor();
   }
 
@@ -76,11 +81,20 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
       final res = await http.get(uri);
       final data = jsonDecode(res.body);
       if (mounted && data is Map && data['status'] == 'success') {
+        final urlServidor = (
+          data['firma_url'] ??
+          data['firma'] ??
+          data['firma_digital'] ??
+          ''
+        ).toString().trim();
         setState(() {
-          _firmaUrlGuardada = (data['firma_url'] ?? '').toString().trim();
+          _firmaUrlGuardada = urlServidor;
           _firmaTipoGuardado = (data['firma_tipo'] ?? '').toString().trim();
           _cargando = false;
         });
+        if (urlServidor.isNotEmpty && urlServidor != 'null') {
+          widget.onFirmaActualizada?.call(urlServidor);
+        }
         return;
       }
     } catch (_) {}
@@ -211,7 +225,7 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
     }
   }
 
-Future _seleccionarMuestrasImagen() async {
+  Future _seleccionarMuestrasImagen() async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
@@ -242,7 +256,7 @@ Future _seleccionarMuestrasImagen() async {
       });
     }
   }
-   
+
   Future _procesarYGuardarMuestras() async {
     if (_muestrasSeleccionadas.isEmpty) {
       _notificar('Selecciona de 1 a 3 imágenes de tu firma sobre fondo blanco.', esError: true);
