@@ -87,35 +87,68 @@ class LibroDiarioMedicoView extends StatelessWidget {
   }
 
   double _resolverSaldoPendienteCxc(Map r, int cuentaCobrarId) {
-    // 1. Si el backend ya adjuntó el saldo pendiente en el movimiento
-    final rawSaldo = r['saldo_pendiente_cxc'] ?? r['saldo_pendiente_usd'] ?? r['saldo_cuenta'];
+    // 1. Campos devueltos directamente por FinanzaServicioController::listarFinanzas
+    final rawSaldo = r['cxc_saldo_usd'] ??
+        r['saldo_pendiente_cxc'] ??
+        r['saldo_pendiente_usd'] ??
+        r['saldo_cuenta'];
     if (rawSaldo != null && rawSaldo.toString().trim().isNotEmpty) {
       return double.tryParse(rawSaldo.toString()) ?? 0.0;
     }
-    // 2. Si existe en el mapa de Cuentas por Cobrar cargado en FinanzasMedicoTab
+    // 2. Mapa de Cuentas por Cobrar cargado en FinanzasMedicoTab
     if (saldosCuentasPorCobrar.containsKey(cuentaCobrarId)) {
       return saldosCuentasPorCobrar[cuentaCobrarId] ?? 0.0;
     }
     return 0.0;
   }
 
-  double _obtenerSaldoPendienteSiAplica(Map r) {
+  ({
+    bool esFinanciado,
+    int cuentaCobrarId,
+    double saldoPendiente,
+    int cuotasPagadas,
+    int cantidadCuotas,
+    bool puedeFacturar,
+  }) _obtenerInfoFinanciamiento(Map r) {
     final concepto = (r['concepto'] ?? '').toString();
     final debe = double.tryParse((r['debe'] ?? '0').toString()) ?? 0.0;
     final haber = double.tryParse((r['haber'] ?? '0').toString()) ?? 0.0;
     final esEgreso = concepto.contains('[EGRESO]') || haber > 0;
     final estaFacturado = (int.tryParse((r['facturado'] ?? '0').toString()) ?? 0) == 1;
 
-    if (esEgreso || debe <= 0 || estaFacturado) return 0.0;
-
     final cuentaCobrarId = int.tryParse(
           (r['cuenta_cobrar_id'] ?? r['cuenta_por_cobrar_id'] ?? r['cuenta_id'] ?? '0').toString(),
         ) ??
         0;
-    if (cuentaCobrarId <= 0) return 0.0;
+
+    if (esEgreso || debe <= 0 || cuentaCobrarId <= 0) {
+      return (
+        esFinanciado: false,
+        cuentaCobrarId: 0,
+        saldoPendiente: 0.0,
+        cuotasPagadas: 1,
+        cantidadCuotas: 1,
+        puedeFacturar: !esEgreso && debe > 0 && !estaFacturado,
+      );
+    }
 
     final saldo = _resolverSaldoPendienteCxc(r, cuentaCobrarId);
-    return saldo > 0.009 ? saldo : 0.0;
+    final cuotasTot = int.tryParse((r['cxc_cantidad_cuotas'] ?? '1').toString()) ?? 1;
+    final cuotasPag = int.tryParse((r['cxc_cuotas_pagadas'] ?? '0').toString()) ?? 0;
+
+    final flagBackend = r['puede_facturar'];
+    final habilitado = flagBackend != null
+        ? (int.tryParse(flagBackend.toString()) ?? 0) == 1
+        : (saldo <= 0.009 && cuotasPag >= cuotasTot);
+
+    return (
+      esFinanciado: true,
+      cuentaCobrarId: cuentaCobrarId,
+      saldoPendiente: saldo > 0.009 ? saldo : 0.0,
+      cuotasPagadas: cuotasPag,
+      cantidadCuotas: cuotasTot > 0 ? cuotasTot : 1,
+      puedeFacturar: !estaFacturado && habilitado,
+    );
   }
 
   @override
@@ -306,11 +339,6 @@ class LibroDiarioMedicoView extends StatelessWidget {
     final esEgreso = concepto.contains('[EGRESO]') || haber > 0;
     final estaFacturado = (int.tryParse((r['facturado'] ?? '0').toString()) ?? 0) == 1;
 
-    final cuentaCobrarId = int.tryParse(
-          (r['cuenta_cobrar_id'] ?? r['cuenta_por_cobrar_id'] ?? r['cuenta_id'] ?? '0').toString(),
-        ) ??
-        0;
-
     if (!esEgreso && debe > 0) {
       if (estaFacturado) {
         final pdfUrl = (r['url_factura_pdf'] ?? '').toString();
@@ -338,14 +366,14 @@ class LibroDiarioMedicoView extends StatelessWidget {
         );
       }
 
-      // Bloqueo para ingresos asociados a un financiamiento (cuenta_cobrar_id > 0)
-      if (cuentaCobrarId > 0) {
-        final saldoPendiente = _resolverSaldoPendienteCxc(r, cuentaCobrarId);
+      final infoFin = _obtenerInfoFinanciamiento(r);
 
-        if (saldoPendiente > 0.009) {
+      // Bloqueo para ingresos asociados a un financiamiento (cuenta_cobrar_id > 0)
+      if (infoFin.esFinanciado) {
+        if (!infoFin.puedeFacturar) {
           return Tooltip(
             message:
-                'Pendiente por completar cuotas (Saldo restante: \$${saldoPendiente.toStringAsFixed(2)} USD)',
+                'Cuotas pagadas: ${infoFin.cuotasPagadas}/${infoFin.cantidadCuotas} · Saldo restante: \$${infoFin.saldoPendiente.toStringAsFixed(2)} USD. Se facturará consolidado al liquidar la última cuota.',
             child: const Checkbox(
               value: false,
               onChanged: null, // Deshabilitado hasta liquidar el plan
@@ -353,9 +381,10 @@ class LibroDiarioMedicoView extends StatelessWidget {
           );
         }
 
-        // Saldo == $0.00: Plan liquidado -> Habilitado para facturar consolidado
+        // Saldo == $0.00 y cuotas completas -> Habilitado para facturar consolidado
         return Tooltip(
-          message: 'Plan liquidado (\$0.00) · Facturar monto total del servicio financiado',
+          message:
+              'Plan liquidado (${infoFin.cuotasPagadas}/${infoFin.cantidadCuotas} cuotas) · Emitir Factura Serie A consolidada por el monto total',
           child: Checkbox(
             value: false,
             activeColor: tema.primary,
@@ -389,7 +418,10 @@ class LibroDiarioMedicoView extends StatelessWidget {
     return const Text('-', style: TextStyle(color: Colors.grey));
   }
 
-  Widget _construirDescripcionCelda(String concepto, bool esEgreso, double saldoPendiente) {
+  Widget _construirDescripcionCelda(Map r, String concepto, bool esEgreso) {
+    final estaFacturado = (int.tryParse((r['facturado'] ?? '0').toString()) ?? 0) == 1;
+    final infoFin = _obtenerInfoFinanciamiento(r);
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -401,7 +433,7 @@ class LibroDiarioMedicoView extends StatelessWidget {
             fontWeight: esEgreso ? FontWeight.bold : FontWeight.normal,
           ),
         ),
-        if (saldoPendiente > 0) ...[
+        if (!estaFacturado && infoFin.esFinanciado && !infoFin.puedeFacturar) ...[
           const SizedBox(height: 3),
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -410,11 +442,30 @@ class LibroDiarioMedicoView extends StatelessWidget {
               const SizedBox(width: 4),
               Flexible(
                 child: Text(
-                  'Saldo pendiente por cobrar: \$${saldoPendiente.toStringAsFixed(2)} USD',
+                  'Cuotas ${infoFin.cuotasPagadas}/${infoFin.cantidadCuotas} · Saldo pendiente: \$${infoFin.saldoPendiente.toStringAsFixed(2)} USD',
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
                     color: Color(0xFFB45309),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ] else if (!estaFacturado && infoFin.esFinanciado && infoFin.puedeFacturar) ...[
+          const SizedBox(height: 3),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.check_circle_outline, size: 12, color: Color(0xFF0D9488)),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  'Plan liquidado (${infoFin.cuotasPagadas}/${infoFin.cantidadCuotas}) · Listo para factura consolidada',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0D9488),
                   ),
                 ),
               ),
@@ -440,8 +491,8 @@ class LibroDiarioMedicoView extends StatelessWidget {
             child: ConstrainedBox(
               constraints: BoxConstraints(minWidth: constraints.maxWidth),
               child: DataTable(
-                dataRowMinHeight: 52,
-                dataRowMaxHeight: 74,
+                dataRowMinHeight: 54,
+                dataRowMaxHeight: 78,
                 headingRowColor: WidgetStateProperty.all(tema.background),
                 columns: const [
                   DataColumn(label: Text('Acción', style: TextStyle(fontWeight: FontWeight.bold))),
@@ -485,7 +536,6 @@ class LibroDiarioMedicoView extends StatelessWidget {
                             (r['saldo_bs'] ?? (debeBs - haberBs).toString()).toString()) ??
                         (debeBs - haberBs);
                     final esEgreso = concepto.contains('[EGRESO]') || haber > 0;
-                    final saldoPendiente = _obtenerSaldoPendienteSiAplica(r);
 
                     return DataRow(
                       cells: [
@@ -494,12 +544,8 @@ class LibroDiarioMedicoView extends StatelessWidget {
                             Text(FinanzasHelpers.fmtFechaDdMmYyyy((r['fecha'] ?? '').toString()))),
                         DataCell(
                           ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 270),
-                            child: _construirDescripcionCelda(
-                              concepto,
-                              esEgreso,
-                              saldoPendiente,
-                            ),
+                            constraints: const BoxConstraints(maxWidth: 280),
+                            child: _construirDescripcionCelda(r, concepto, esEgreso),
                           ),
                         ),
                         DataCell(Text('\$${debe.toStringAsFixed(2)}',
@@ -559,7 +605,8 @@ class LibroDiarioMedicoView extends StatelessWidget {
         final haberBs = double.tryParse((r['haber_bs'] ?? '0').toString()) ?? (haber * tasaBcv);
         final saldoBs = debeBs - haberBs;
         final esEgreso = concepto.contains('[EGRESO]') || haber > 0;
-        final saldoPendiente = _obtenerSaldoPendienteSiAplica(r);
+        final estaFacturado = (int.tryParse((r['facturado'] ?? '0').toString()) ?? 0) == 1;
+        final infoFin = _obtenerInfoFinanciamiento(r);
 
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -592,18 +639,38 @@ class LibroDiarioMedicoView extends StatelessWidget {
                   color: esEgreso ? const Color(0xFFEF4444) : tema.textPrimary,
                 ),
               ),
-              if (saldoPendiente > 0) ...[
+              if (!estaFacturado && infoFin.esFinanciado && !infoFin.puedeFacturar) ...[
                 const SizedBox(height: 4),
                 Row(
                   children: [
                     const Icon(Icons.schedule, size: 13, color: Color(0xFFB45309)),
                     const SizedBox(width: 4),
-                    Text(
-                      'Saldo pendiente por cobrar: \$${saldoPendiente.toStringAsFixed(2)} USD',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFFB45309),
+                    Expanded(
+                      child: Text(
+                        'Cuotas ${infoFin.cuotasPagadas}/${infoFin.cantidadCuotas} · Saldo pendiente: \$${infoFin.saldoPendiente.toStringAsFixed(2)} USD',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFB45309),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else if (!estaFacturado && infoFin.esFinanciado && infoFin.puedeFacturar) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    const Icon(Icons.check_circle_outline, size: 13, color: Color(0xFF0D9488)),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        'Plan liquidado (${infoFin.cuotasPagadas}/${infoFin.cantidadCuotas}) · Listo para factura consolidada',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0D9488),
+                        ),
                       ),
                     ),
                   ],
