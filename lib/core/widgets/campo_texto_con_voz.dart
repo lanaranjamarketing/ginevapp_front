@@ -44,7 +44,9 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
   void initState() {
     super.initState();
     _offlineAudioPath = widget.initialOfflineAudioPath;
-    _manager.addListener(_onManagerChanged);
+    try {
+      _manager.addListener(_onManagerChanged);
+    } catch (_) {}
     _connectivity.addListener(_onConnectivityChanged);
   }
 
@@ -59,7 +61,9 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
 
   @override
   void dispose() {
-    _manager.removeListener(_onManagerChanged);
+    try {
+      _manager.removeListener(_onManagerChanged);
+    } catch (_) {}
     _connectivity.removeListener(_onConnectivityChanged);
     super.dispose();
   }
@@ -72,68 +76,108 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
     if (mounted) setState(() {});
   }
 
-  bool get _estaActivoEsteCampo =>
-      _manager.activeFieldKey == widget.fieldKey &&
-      (_manager.isListeningOnline == true || _manager.isRecordingOffline == true);
-
-  bool get _estaReproduciendoEsteCampo =>
-      _manager.isPlayingPreview == true &&
-      _manager.playingAudioPath == _offlineAudioPath;
-
-  Future _onMicPressed() async {
-    if (!widget.enabled) return;
-
-    final resultado = await _manager.toggleMicForField(
-      fieldKey: widget.fieldKey,
-      controller: widget.controller,
-      isOnline: _connectivity.isOnline,
-      existingOfflineAudioPath: _offlineAudioPath,
-      onOfflineAudioSaved: (String nuevoPath) {
-        if (!mounted) return;
-        setState(() {
-          _offlineAudioPath = nuevoPath;
-        });
-        widget.onOfflineAudioChanged?.call(nuevoPath);
-      },
-      onError: (String mensaje) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(mensaje),
-            backgroundColor: Colors.red.shade700,
-          ),
-        );
-      },
-    );
-
-    if (resultado != null && resultado.toString().isNotEmpty && mounted) {
-      setState(() {
-        _offlineAudioPath = resultado.toString();
-      });
-      widget.onOfflineAudioChanged?.call(resultado.toString());
+  String? _safeActiveFieldKey() {
+    try {
+      return _manager.activeFieldKey?.toString();
+    } catch (_) {
+      return null;
     }
   }
 
-  Future _onPlayPreview() async {
-    if (_offlineAudioPath == null || _offlineAudioPath!.isEmpty) return;
-    await _manager.togglePlayPreview(
-      _offlineAudioPath!,
-      onError: (String mensaje) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(mensaje),
-            backgroundColor: Colors.red.shade700,
-          ),
-        );
-      },
-    );
+  bool _safeBool(bool Function() reader) {
+    try {
+      return reader() == true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  Future _onDescartarAudio() async {
+  String _safeString(String Function() reader) {
+    try {
+      return reader();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  bool get _estaActivoEsteCampo =>
+      _safeActiveFieldKey() == widget.fieldKey &&
+      (_safeBool(() => _manager.isListeningOnline) ||
+          _safeBool(() => _manager.isRecordingOffline));
+
+  bool get _estaReproduciendoEsteCampo =>
+      _safeBool(() => _manager.isPlayingPreview) &&
+      _safeString(() => _manager.playingAudioPath?.toString() ?? '') ==
+          (_offlineAudioPath ?? '');
+
+  Future<void> _onMicPressed() async {
+    if (!widget.enabled) return;
+
+    try {
+      final resultado = await _manager.toggleMicForField(
+        fieldKey: widget.fieldKey,
+        controller: widget.controller,
+        isOnline: _connectivity.isOnline,
+        existingOfflineAudioPath: _offlineAudioPath,
+        onOfflineAudioSaved: (String nuevoPath) {
+          if (!mounted) return;
+          setState(() {
+            _offlineAudioPath = nuevoPath;
+          });
+          widget.onOfflineAudioChanged?.call(nuevoPath);
+        },
+        onError: (String mensaje) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(mensaje),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        },
+      );
+
+      if (resultado != null && resultado.toString().isNotEmpty && mounted) {
+        setState(() {
+          _offlineAudioPath = resultado.toString();
+        });
+        widget.onOfflineAudioChanged?.call(resultado.toString());
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error al iniciar dictado/grabación: $e'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onPlayPreview() async {
+    if (_offlineAudioPath == null || _offlineAudioPath!.isEmpty) return;
+    try {
+      await _manager.togglePlayPreview(
+        _offlineAudioPath!,
+        onError: (String mensaje) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(mensaje),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _onDescartarAudio() async {
     final ruta = _offlineAudioPath;
     if (ruta == null) return;
-    await _manager.eliminarArchivoAudio(ruta);
+    try {
+      await _manager.eliminarArchivoAudio(ruta);
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _offlineAudioPath = null;
@@ -157,61 +201,63 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
 
     final bool sinConexion = _connectivity.isOffline;
     final bool activo = _estaActivoEsteCampo;
-    final bool escuchandoOnline = activo && (_manager.isListeningOnline == true);
-    final bool grabandoOffline = activo && (_manager.isRecordingOffline == true);
+    final bool escuchandoOnline =
+        activo && _safeBool(() => _manager.isListeningOnline);
+    final bool grabandoOffline =
+        activo && _safeBool(() => _manager.isRecordingOffline);
     final bool tieneAudioGrabado =
         _offlineAudioPath != null && _offlineAudioPath!.isNotEmpty;
 
+    final String partial =
+        _safeString(() => (_manager.partialText ?? '').toString());
+    final String segs =
+        _safeString(() => (_manager.recordingSeconds ?? 0).toString());
+
     final baseDeco = widget.decoration ?? const InputDecoration();
     final decoConMic = baseDeco.copyWith(
-      suffixIcon: Padding(
-        padding: const EdgeInsets.only(right: 4),
-        child: Tooltip(
-          message: activo
-              ? 'Detener grabación / dictado'
-              : (sinConexion
-                  ? 'Grabar nota de voz offline (se transcribirá al conectar)'
-                  : 'Dictar por voz en tiempo real'),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(24),
-            onTap: _onMicPressed,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              margin: const EdgeInsets.all(6),
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: activo
-                    ? Colors.red.shade600
-                    : (sinConexion
-                        ? Colors.orange.shade100
-                        : Theme.of(context).colorScheme.primary.withValues(alpha: 0.12)),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                activo ? Icons.stop_rounded : Icons.mic_rounded,
-                size: 20,
-                color: activo
-                    ? Colors.white
-                    : (sinConexion
-                        ? Colors.orange.shade900
-                        : Theme.of(context).colorScheme.primary),
-              ),
-            ),
+      suffixIconConstraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      suffixIcon: IconButton(
+        tooltip: activo
+            ? 'Detener grabación / dictado'
+            : (sinConexion
+                ? 'Grabar nota de voz offline'
+                : 'Dictar por voz en tiempo real'),
+        onPressed: _onMicPressed,
+        icon: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: activo
+                ? Colors.red.shade600
+                : (sinConexion
+                    ? Colors.orange.shade100
+                    : Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.12)),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            activo ? Icons.stop_rounded : Icons.mic_rounded,
+            size: 20,
+            color: activo
+                ? Colors.white
+                : (sinConexion
+                    ? Colors.orange.shade900
+                    : Theme.of(context).colorScheme.primary),
           ),
         ),
       ),
     );
 
-    final partial = (_manager.partialText ?? '').toString();
-
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextField(
           controller: widget.controller,
           decoration: decoConMic,
           maxLines: widget.maxLines,
-          minLines: widget.minLines,
+          minLines: widget.minLines ?? 2,
           keyboardType: widget.keyboardType,
           enabled: widget.enabled,
           onChanged: widget.onChanged,
@@ -221,7 +267,8 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
             padding: const EdgeInsets.only(top: 6, left: 4),
             child: Row(
               children: [
-                Icon(Icons.graphic_eq_rounded, size: 16, color: Colors.red.shade600),
+                Icon(Icons.graphic_eq_rounded,
+                    size: 16, color: Colors.red.shade600),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -252,11 +299,12 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
             ),
             child: Row(
               children: [
-                Icon(Icons.fiber_manual_record, size: 14, color: Colors.red.shade700),
+                Icon(Icons.fiber_manual_record,
+                    size: 14, color: Colors.red.shade700),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Grabando audio offline (${_manager.recordingSeconds}s)... Toca el botón rojo para finalizar.',
+                    'Grabando audio offline (${segs}s)... Toca el botón rojo para finalizar.',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -289,7 +337,8 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
                   ),
                 ),
                 IconButton(
-                  tooltip: _estaReproduciendoEsteCampo ? 'Detener' : 'Escuchar nota',
+                  tooltip:
+                      _estaReproduciendoEsteCampo ? 'Detener' : 'Escuchar nota',
                   visualDensity: VisualDensity.compact,
                   onPressed: _onPlayPreview,
                   icon: Icon(
