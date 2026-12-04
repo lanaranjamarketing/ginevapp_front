@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -671,6 +672,35 @@ class ApiService {
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future transcribirAudioOffline(File audioFile) async {
+    try {
+      if (!await audioFile.exists()) {
+        return {
+          'status': 'error',
+          'mensaje': 'El archivo de audio local no existe.',
+        };
+      }
+
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('$baseUrl/transcribir-audio'),
+      );
+      request.headers['Accept'] = 'application/json';
+      request.files.add(
+        await http.MultipartFile.fromPath(
+          'audio',
+          audioFile.path,
+        ),
+      );
+
+      final streamed = await request.send().timeout(const Duration(seconds: 60));
+      final response = await http.Response.fromStream(streamed);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al transcribir audio: $e'};
     }
   }
 

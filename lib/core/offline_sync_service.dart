@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'api_service.dart';
 import 'connectivity_service.dart';
@@ -21,7 +23,7 @@ class OfflineSyncService extends ChangeNotifier {
   String? _ultimoMensajeError;
   Timer? _timerPeriodico;
 
-  final Map<int, int> _mapaPacientesReconciliados = {};
+  final Map _mapaPacientesReconciliados = {};
 
   bool get sincronizando => _sincronizando;
   int get pendientesCount => _pendientesCount;
@@ -32,9 +34,9 @@ class OfflineSyncService extends ChangeNotifier {
   bool get tienePendientes =>
       _pendientesCount > 0 || _erroresCount > 0 || _conflictosCount > 0;
 
-  Future<void> inicializar() => init();
+  Future inicializar() => init();
 
-  Future<void> init() async {
+  Future init() async {
     if (_inicializado || kIsWeb) return;
     _inicializado = true;
 
@@ -62,7 +64,7 @@ class OfflineSyncService extends ChangeNotifier {
     }
   }
 
-  Future<void> actualizarContadorPendientes() async {
+  Future actualizarContadorPendientes() async {
     if (kIsWeb) return;
     final db = await OfflineDatabaseService.instance.database as Database?;
     if (db == null) return;
@@ -97,9 +99,9 @@ class OfflineSyncService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<String?> encolarOperacion({
+  Future encolarOperacion({
     required String tipoAccion,
-    required Map<String, dynamic> payload,
+    required Map payload,
     String endpoint = '',
     String metodo = 'POST',
   }) async {
@@ -128,24 +130,88 @@ class OfflineSyncService extends ChangeNotifier {
     return uuidLocal;
   }
 
-  Future<String?> encolarHistoriaClinicaOffline({
+  Future encolarHistoriaClinicaOffline({
     required int medicoId,
     required int pacienteId,
     String? pacienteNombre,
     int? citaId,
-    required Map<String, dynamic> payload,
-    List<dynamic>? archivosLocales,
-    List<dynamic>? audiosLocales,
+    Map? datos,
+    Map? payload,
+    List? archivosExamenes,
+    List? archivosLocales,
+    dynamic audiosLocales,
   }) async {
     if (kIsWeb) return null;
     final db = await OfflineDatabaseService.instance.database as Database?;
     if (db == null) return null;
 
+    final baseDatos = Map<String, dynamic>.from(
+      datos ?? payload ?? {},
+    );
+
     final uuidLocal =
         'hist_${medicoId}_${pacienteId}_${DateTime.now().microsecondsSinceEpoch}';
-    final payloadConUuid = Map<String, dynamic>.from(payload);
-    payloadConUuid['client_uuid'] = uuidLocal;
-    payloadConUuid['uuid_offline'] = uuidLocal;
+    baseDatos['client_uuid'] = uuidLocal;
+    baseDatos['uuid_offline'] = uuidLocal;
+
+    final archivosGuardados = [];
+    final fuenteArchivos = archivosExamenes ?? archivosLocales ?? const [];
+    if (fuenteArchivos.isNotEmpty) {
+      final baseDir = await getApplicationDocumentsDirectory();
+      final adjuntosDir = Directory(
+        p.join(baseDir.path, 'ginevapp_offline', 'cola_historias', uuidLocal),
+      );
+      if (!await adjuntosDir.exists()) {
+        await adjuntosDir.create(recursive: true);
+      }
+
+      for (final item in fuenteArchivos) {
+        if (item is Map) {
+          final int index = int.tryParse((item['index'] ?? '0').toString()) ?? 0;
+          final String filename =
+              (item['filename'] ?? 'examen_$index.pdf').toString();
+          final existingPath =
+              (item['local_path'] ?? item['path'] ?? '').toString();
+
+          if (existingPath.isNotEmpty && await File(existingPath).exists()) {
+            archivosGuardados.add({
+              'index': index,
+              'filename': filename,
+              'local_path': existingPath,
+            });
+            continue;
+          }
+
+          Uint8List? bytes;
+          final rawBytes = item['bytes'];
+          if (rawBytes is Uint8List) {
+            bytes = rawBytes;
+          } else if (rawBytes is List) {
+            bytes = Uint8List.fromList(rawBytes.cast<int>());
+          } else if (item['base64'] is String &&
+              (item['base64'] as String).isNotEmpty) {
+            try {
+              bytes = base64Decode(item['base64'] as String);
+            } catch (_) {}
+          }
+
+          if (bytes != null && bytes.isNotEmpty) {
+            final archivoFisico =
+                File(p.join(adjuntosDir.path, '${index}_$filename'));
+            await archivoFisico.writeAsBytes(bytes, flush: true);
+            archivosGuardados.add({
+              'index': index,
+              'filename': filename,
+              'local_path': archivoFisico.path,
+            });
+          }
+        }
+      }
+    }
+
+    final dynamic audiosNormalizados = audiosLocales is Map
+        ? Map<String, dynamic>.from(audiosLocales)
+        : (audiosLocales is List ? List.from(audiosLocales) : {});
 
     await db.insert(
       'cola_historias_dia',
@@ -153,11 +219,12 @@ class OfflineSyncService extends ChangeNotifier {
         'uuid_local': uuidLocal,
         'medico_id': medicoId,
         'paciente_id': pacienteId,
-        'paciente_nombre': pacienteNombre ?? payload['paciente_nombre'] ?? '',
+        'paciente_nombre':
+            pacienteNombre ?? baseDatos['paciente_nombre'] ?? '',
         'cita_id': citaId,
-        'payload_json': jsonEncode(payloadConUuid),
-        'archivos_locales_json': jsonEncode(archivosLocales ?? []),
-        'audios_locales_json': jsonEncode(audiosLocales ?? []),
+        'payload_json': jsonEncode(baseDatos),
+        'archivos_locales_json': jsonEncode(archivosGuardados),
+        'audios_locales_json': jsonEncode(audiosNormalizados),
         'estatus': 'pendiente_sync',
         'fecha_creacion': DateTime.now().toIso8601String(),
       },
@@ -170,7 +237,7 @@ class OfflineSyncService extends ChangeNotifier {
   int _reconciliarPacienteId(dynamic rawId) {
     final id = int.tryParse((rawId ?? '0').toString()) ?? 0;
     if (id < 0 && _mapaPacientesReconciliados.containsKey(id)) {
-      return _mapaPacientesReconciliados[id]!;
+      return int.tryParse(_mapaPacientesReconciliados[id].toString()) ?? id;
     }
     return id;
   }
@@ -187,7 +254,153 @@ class OfflineSyncService extends ChangeNotifier {
         msg.contains('duplicad');
   }
 
-  Future<Map<String, dynamic>> sincronizarTodoPendiente({
+  Map _parsearMapaAudiosLocales(String rawJson) {
+    final salida = {};
+    if (rawJson.trim().isEmpty) return salida;
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is Map) {
+        decoded.forEach((key, value) {
+          final k = key.toString().trim();
+          final v = value is Map
+              ? (value['local_path'] ?? value['path'] ?? '').toString().trim()
+              : (value ?? '').toString().trim();
+          if (k.isNotEmpty && v.isNotEmpty) {
+            salida[k] = v;
+          }
+        });
+      } else if (decoded is List) {
+        for (final item in decoded) {
+          if (item is Map) {
+            final k = (item['field_key'] ?? item['campo'] ?? item['key'] ?? '')
+                .toString()
+                .trim();
+            final v = (item['local_path'] ?? item['path'] ?? '')
+                .toString()
+                .trim();
+            if (k.isNotEmpty && v.isNotEmpty) {
+              salida[k] = v;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return salida;
+  }
+
+  void _inyectarTextoTranscritoEnPayload(
+    Map payload,
+    String fieldKey,
+    String textoTranscrito,
+  ) {
+    final limpio = textoTranscrito.trim();
+    if (limpio.isEmpty) return;
+
+    final matchExamen =
+        RegExp(r'^examenes\.(\d+)\.observaciones$').firstMatch(fieldKey);
+    if (matchExamen != null) {
+      final idx = int.tryParse(matchExamen.group(1) ?? '-1') ?? -1;
+      if (idx >= 0 &&
+          payload['examenes'] is List &&
+          idx < (payload['examenes'] as List).length) {
+        final listaEx = payload['examenes'] as List;
+        if (listaEx[idx] is Map) {
+          final exMap = Map<String, dynamic>.from(listaEx[idx] as Map);
+          final actual = (exMap['observaciones'] ?? '').toString().trim();
+          exMap['observaciones'] =
+              actual.isEmpty ? limpio : '$actual\n$limpio';
+          listaEx[idx] = exMap;
+        }
+      }
+      return;
+    }
+
+    final actual = (payload[fieldKey] ?? '').toString().trim();
+    payload[fieldKey] = actual.isEmpty ? limpio : '$actual\n$limpio';
+  }
+
+  Future _procesarAudiosDeHistoria({
+    required Database db,
+    required int idLocal,
+    required String rawAudiosJson,
+    required Map payload,
+  }) async {
+    final mapaAudios = _parsearMapaAudiosLocales(rawAudiosJson);
+    if (mapaAudios.isEmpty) {
+      return {'ok': true, 'error': null, 'audiosPurgar': []};
+    }
+
+    final audiosPendientes = Map<String, dynamic>.from(mapaAudios);
+    final audiosPurgar = [];
+
+    for (final entry in mapaAudios.entries) {
+      final fieldKey = entry.key.toString();
+      final audioPath = entry.value.toString();
+      final audioFile = File(audioPath);
+
+      if (!await audioFile.exists()) {
+        audiosPendientes.remove(fieldKey);
+        continue;
+      }
+
+      final resAudio = await ApiService.transcribirAudioOffline(audioFile);
+      if (resAudio is Map && resAudio['status'] == 'success') {
+        final texto = (resAudio['texto'] ?? resAudio['text'] ?? '')
+            .toString()
+            .trim();
+        if (texto.isNotEmpty) {
+          _inyectarTextoTranscritoEnPayload(payload, fieldKey, texto);
+        }
+        audiosPendientes.remove(fieldKey);
+        audiosPurgar.add(audioPath);
+
+        await db.update(
+          'cola_historias_dia',
+          {
+            'payload_json': jsonEncode(payload),
+            'audios_locales_json': jsonEncode(audiosPendientes),
+          },
+          where: 'id = ?',
+          whereArgs: [idLocal],
+        );
+      } else {
+        final msg = (resAudio is Map ? resAudio['mensaje'] : null)?.toString() ??
+            'No se pudo transcribir el audio del campo $fieldKey';
+        return {'ok': false, 'error': msg, 'audiosPurgar': audiosPurgar};
+      }
+    }
+
+    return {'ok': true, 'error': null, 'audiosPurgar': audiosPurgar};
+  }
+
+  Future _cargarArchivosExamenesLocales(String rawArchivosJson) async {
+    final archivosExamenes = [];
+    if (rawArchivosJson.trim().isEmpty) return archivosExamenes;
+
+    try {
+      final decoded = jsonDecode(rawArchivosJson);
+      if (decoded is List) {
+        for (final item in decoded) {
+          if (item is Map) {
+            final path =
+                (item['local_path'] ?? item['path'] ?? '').toString().trim();
+            if (path.isNotEmpty && await File(path).exists()) {
+              final bytes = await File(path).readAsBytes();
+              archivosExamenes.add({
+                'index': int.tryParse((item['index'] ?? '0').toString()) ?? 0,
+                'bytes': bytes,
+                'filename': (item['filename'] ?? p.basename(path)).toString(),
+              });
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    return archivosExamenes;
+  }
+
+  Future sincronizarTodoPendiente({
     bool incluirErroresPrevios = false,
   }) async {
     if (kIsWeb) {
@@ -234,7 +447,7 @@ class OfflineSyncService extends ChangeNotifier {
 
     int sincronizados = 0;
     int fallidos = 0;
-    final Set<int> medicosConPerfilSincronizado = {};
+    final Set medicosConPerfilSincronizado = {};
 
     try {
       final filtroEstatus = incluirErroresPrevios
@@ -258,7 +471,7 @@ class OfflineSyncService extends ChangeNotifier {
         final payloadRaw = (accion['payload_json'] ?? '{}').toString();
 
         try {
-          final Map<String, dynamic> payload =
+          final payload =
               Map<String, dynamic>.from(jsonDecode(payloadRaw) as Map);
           payload['client_uuid'] = payload['client_uuid'] ?? uuidLocal;
 
@@ -356,23 +569,61 @@ class OfflineSyncService extends ChangeNotifier {
         final idLocal = fila['id'] as int;
         final uuidLocal = (fila['uuid_local'] ?? '').toString();
         final payloadRaw = (fila['payload_json'] ?? '{}').toString();
+        final audiosRaw = (fila['audios_locales_json'] ?? '{}').toString();
+        final archivosRaw = (fila['archivos_locales_json'] ?? '[]').toString();
 
         try {
-          final Map<String, dynamic> payload =
+          final decodedPayload =
               Map<String, dynamic>.from(jsonDecode(payloadRaw) as Map);
-          payload['uuid_offline'] = uuidLocal;
-          payload['client_uuid'] = payload['client_uuid'] ?? uuidLocal;
+
+          final datosHistoria = decodedPayload['datos'] is Map
+              ? Map<String, dynamic>.from(decodedPayload['datos'] as Map)
+              : decodedPayload;
+
+          datosHistoria['uuid_offline'] = uuidLocal;
+          datosHistoria['client_uuid'] = datosHistoria['client_uuid'] ?? uuidLocal;
 
           final pacFila = int.tryParse((fila['paciente_id'] ?? '0').toString()) ?? 0;
           final pacPayload =
-              int.tryParse((payload['paciente_id'] ?? '0').toString()) ?? 0;
+              int.tryParse((datosHistoria['paciente_id'] ?? '0').toString()) ?? 0;
           final pacReconciliado =
               _reconciliarPacienteId(pacPayload != 0 ? pacPayload : pacFila);
           if (pacReconciliado > 0) {
-            payload['paciente_id'] = pacReconciliado;
+            datosHistoria['paciente_id'] = pacReconciliado;
           }
 
-          final res = await _enviarHistoriaServidor(payload);
+          // PASO A: Transcribir audios locales vía API e inyectarlos en datosHistoria
+          final resAudios = await _procesarAudiosDeHistoria(
+            db: db,
+            idLocal: idLocal,
+            rawAudiosJson: audiosRaw,
+            payload: datosHistoria,
+          ) as Map;
+
+          if (resAudios['ok'] != true) {
+            final errAudio = (resAudios['error'] ?? 'Error transcribiendo audio offline').toString();
+            await db.update(
+              'cola_historias_dia',
+              {
+                'estatus': 'error',
+                'mensaje_error': errAudio,
+              },
+              where: 'id = ?',
+              whereArgs: [idLocal],
+            );
+            _ultimoMensajeError = errAudio;
+            fallidos++;
+            continue;
+          }
+
+          // PASO B: Cargar adjuntos locales de exámenes y enviar historia completa
+          final archivosExamenes =
+              await _cargarArchivosExamenesLocales(archivosRaw) as List;
+
+          final res = await ApiService.guardarHistoriaCompletaMedico(
+            datos: datosHistoria,
+            archivosExamenes: archivosExamenes,
+          );
 
           if (res is Map && res['status'] == 'success') {
             final historiaIdServidor = int.tryParse(
@@ -384,12 +635,36 @@ class OfflineSyncService extends ChangeNotifier {
               'cola_historias_dia',
               {
                 'estatus': 'sincronizado',
+                'audios_locales_json': jsonEncode({}),
                 'mensaje_error': null,
                 'fecha_sincronizacion': DateTime.now().toIso8601String(),
               },
               where: 'id = ?',
               whereArgs: [idLocal],
             );
+
+            // PASO C: Eliminar archivos .m4a temporales tras sincronizar exitosamente
+            final listaPurgar = resAudios['audiosPurgar'] is List
+                ? resAudios['audiosPurgar'] as List
+                : const [];
+            for (final rutaAudio in listaPurgar) {
+              try {
+                final fAudio = File(rutaAudio.toString());
+                if (await fAudio.exists()) {
+                  await fAudio.delete();
+                }
+              } catch (_) {}
+            }
+
+            try {
+              final baseDir = await getApplicationDocumentsDirectory();
+              final adjuntosDir = Directory(
+                p.join(baseDir.path, 'ginevapp_offline', 'cola_historias', uuidLocal),
+              );
+              if (await adjuntosDir.exists()) {
+                await adjuntosDir.delete(recursive: true);
+              }
+            } catch (_) {}
 
             await _subirAdjuntosPendientesDeHistoria(
               db: db,
@@ -469,12 +744,12 @@ class OfflineSyncService extends ChangeNotifier {
     };
   }
 
-  Future<List<Map<String, dynamic>>> obtenerDetalleColaPendiente() async {
+  Future obtenerDetalleColaPendiente() async {
     if (kIsWeb) return [];
     final db = await OfflineDatabaseService.instance.database as Database?;
     if (db == null) return [];
 
-    final List<Map<String, dynamic>> salida = [];
+    final salida = [];
     final acciones = await db.query(
       'cola_acciones_offline',
       where: "estatus IN ('pendiente_sync', 'error', 'conflicto')",
@@ -511,7 +786,7 @@ class OfflineSyncService extends ChangeNotifier {
     return salida;
   }
 
-  Future<void> descartarItemCola({
+  Future descartarItemCola({
     required String tabla,
     required int id,
   }) async {
@@ -522,32 +797,9 @@ class OfflineSyncService extends ChangeNotifier {
     await actualizarContadorPendientes();
   }
 
-  Future<dynamic> _enviarHistoriaServidor(Map<String, dynamic> payload) async {
-    try {
-      final uri = Uri.parse('${ApiService.baseUrl}/historias');
-      final resp = await http
-          .post(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-            body: jsonEncode(payload),
-          )
-          .timeout(const Duration(seconds: 20));
-      final decoded = jsonDecode(resp.body);
-      if (decoded is Map) {
-        decoded['status_code'] = resp.statusCode;
-      }
-      return decoded;
-    } catch (e) {
-      return {'status': 'error', 'mensaje': e.toString()};
-    }
-  }
-
-  Future<dynamic> _ejecutarAccionOffline({
+  Future _ejecutarAccionOffline({
     required String tipoAccion,
-    required Map<String, dynamic> payload,
+    required Map payload,
     required Database db,
   }) async {
     final cleanPayload = Map<String, dynamic>.from(payload)..remove('uuid_offline');
@@ -760,8 +1012,8 @@ class OfflineSyncService extends ChangeNotifier {
 
       case 'subir_examen_archivo':
         final rutas = cleanPayload['rutas_locales'] is List
-            ? List<dynamic>.from(cleanPayload['rutas_locales'] as List)
-            : <dynamic>[];
+            ? List.from(cleanPayload['rutas_locales'] as List)
+            : [];
         if (rutas.isEmpty) {
           return {'status': 'error', 'mensaje': 'Sin archivos locales para subir'};
         }
@@ -829,9 +1081,9 @@ class OfflineSyncService extends ChangeNotifier {
     }
   }
 
-  Future<void> _subirAdjuntosPendientesDeHistoria({
+  Future _subirAdjuntosPendientesDeHistoria({
     required Database db,
-    required Map<String, Object?> filaHistoria,
+    required Map filaHistoria,
     required String uuidHistoriaLocal,
     required int historiaIdServidor,
     required int pacienteId,
@@ -839,8 +1091,8 @@ class OfflineSyncService extends ChangeNotifier {
   }) async {
     if (historiaIdServidor <= 0) return;
 
-    final List<Map<String, dynamic>> archivosParaSubir = [];
-    final Set<String> rutasAgregadas = {};
+    final archivosParaSubir = [];
+    final Set rutasAgregadas = {};
 
     try {
       final adjuntosTabla = await db.query(
@@ -861,31 +1113,6 @@ class OfflineSyncService extends ChangeNotifier {
       }
     } catch (_) {}
 
-    for (final col in ['archivos_locales_json', 'audios_locales_json']) {
-      try {
-        final rawJson = (filaHistoria[col] ?? '[]').toString();
-        final decoded = jsonDecode(rawJson);
-        if (decoded is List) {
-          for (final item in decoded) {
-            final ruta = item is Map
-                ? (item['ruta_local'] ?? item['path'] ?? '').toString()
-                : item.toString();
-            if (ruta.isEmpty || rutasAgregadas.contains(ruta)) continue;
-            final file = File(ruta);
-            if (!await file.exists()) continue;
-            rutasAgregadas.add(ruta);
-            final nombre = item is Map && item['nombre'] != null
-                ? item['nombre'].toString()
-                : file.uri.pathSegments.last;
-            archivosParaSubir.add({
-              'name': nombre,
-              'bytes': await file.readAsBytes(),
-            });
-          }
-        }
-      } catch (_) {}
-    }
-
     if (archivosParaSubir.isEmpty) return;
 
     final req = http.MultipartRequest(
@@ -900,11 +1127,11 @@ class OfflineSyncService extends ChangeNotifier {
     req.fields['observaciones'] = 'Sincronizado automáticamente desde modo offline';
 
     for (final item in archivosParaSubir) {
-      if (item['bytes'] is List<int>) {
+      if (item['bytes'] is List) {
         req.files.add(
           http.MultipartFile.fromBytes(
             'archivos[]',
-            item['bytes'] as List<int>,
+            (item['bytes'] as List).cast<int>(),
             filename: (item['name'] ?? 'adjunto.jpg').toString(),
           ),
         );

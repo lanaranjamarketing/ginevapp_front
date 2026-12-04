@@ -9,14 +9,19 @@ import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
 import '../../core/connectivity_service.dart';
 import '../../core/offline_sync_service.dart';
+import '../../core/voice_dictation_manager.dart';
+import '../../core/widgets/campo_texto_con_voz.dart';
 
 class _ExamenItemForm {
+  final String localId =
+      '${DateTime.now().microsecondsSinceEpoch}_${Object().hashCode}';
   String tipo = 'Citología';
   DateTime fecha = DateTime.now();
   String estatus = 'Pendiente';
   final TextEditingController observacionesCtrl = TextEditingController();
   Uint8List? archivoBytes;
   String? archivoNombre;
+  String? audioObservacionesPath;
 
   void dispose() {
     observacionesCtrl.dispose();
@@ -82,6 +87,8 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
   final _planCtrl = TextEditingController();
   final _tratamientoCtrl = TextEditingController();
   late final TextEditingController _montoCtrl;
+
+  final Map _audiosOfflinePorCampo = {};
 
   String _resumenServiciosCita = '';
   bool _montoEditadoManualmente = false;
@@ -190,6 +197,9 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
 
   @override
   void dispose() {
+    if (!kIsWeb) {
+      unawaited(VoiceDictationManager.instance.stopCurrentSession(notify: false));
+    }
     _pesoCtrl.dispose();
     _estaturaCtrl.dispose();
     _antPersCtrl.dispose();
@@ -222,6 +232,22 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     _tratamientoCtrl.dispose();
     _montoCtrl.dispose();
     super.dispose();
+  }
+
+  void _actualizarAudioCampo(String fieldKey, String? path) {
+    setState(() {
+      if (path == null || path.isEmpty) {
+        _audiosOfflinePorCampo.remove(fieldKey);
+      } else {
+        _audiosOfflinePorCampo[fieldKey] = path;
+      }
+    });
+  }
+
+  bool _campoTieneContenidoOAudio(TextEditingController ctrl, String fieldKey) {
+    if (ctrl.text.trim().isNotEmpty) return true;
+    final audioPath = _audiosOfflinePorCampo[fieldKey]?.toString();
+    return audioPath != null && audioPath.isNotEmpty;
   }
 
   dynamic _precargarMontoServiciosCita() async {
@@ -337,13 +363,33 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     }
   }
 
-  void _mostrarModalConfirmacionFinal() {
-    if (_motivoCtrl.text.trim().isEmpty ||
-        _diagnosticoCtrl.text.trim().isEmpty ||
-        _tratamientoCtrl.text.trim().isEmpty) {
+  Map _construirMapaAudiosOffline() {
+    final resultado = Map<String, dynamic>.from(_audiosOfflinePorCampo);
+    for (int i = 0; i < _examenes.length; i++) {
+      final ex = _examenes[i] as _ExamenItemForm;
+      if (ex.audioObservacionesPath != null && ex.audioObservacionesPath!.isNotEmpty) {
+        resultado['examenes.$i.observaciones'] = ex.audioObservacionesPath!;
+      }
+    }
+    return resultado;
+  }
+
+  Future _mostrarModalConfirmacionFinal() async {
+    if (!kIsWeb) {
+      await VoiceDictationManager.instance.stopCurrentSession();
+    }
+    if (!mounted) return;
+
+    final tieneMotivo = _campoTieneContenidoOAudio(_motivoCtrl, 'motivo_consulta');
+    final tieneDiagnostico = _campoTieneContenidoOAudio(_diagnosticoCtrl, 'diagnostico');
+    final tieneTratamiento = _campoTieneContenidoOAudio(_tratamientoCtrl, 'tratamiento');
+
+    if (!tieneMotivo || !tieneDiagnostico || !tieneTratamiento) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Completa los campos obligatorios: Motivo, Diagnóstico y Tratamiento.'),
+          content: const Text(
+            'Completa (por texto o nota de voz) los campos obligatorios: Motivo, Diagnóstico y Tratamiento.',
+          ),
           backgroundColor: Colors.red.shade700,
         ),
       );
@@ -354,6 +400,19 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     final montoUsd = double.tryParse(_montoCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
     final montoBs = (montoUsd * widget.tasaBcv).toStringAsFixed(2);
     final sinConexion = !kIsWeb && ConnectivityService.instance.isOffline;
+    final mapaAudios = _construirMapaAudiosOffline();
+
+    String resumenCampo(TextEditingController ctrl, String key) {
+      final txt = ctrl.text.trim();
+      final tieneAudio = mapaAudios.containsKey(key);
+      if (txt.isNotEmpty && tieneAudio) {
+        return '$txt + [🎙️ Nota de voz pendiente de transcribir]';
+      }
+      if (tieneAudio) {
+        return '🎙️ Nota de voz grabada (se transcribirá con IA al sincronizar)';
+      }
+      return txt;
+    }
 
     showDialog(
       context: context,
@@ -373,7 +432,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                 children: [
                   Text(
                     sinConexion
-                        ? 'Estás sin conexión a internet. La historia clínica se almacenará en el teléfono y se sincronizará automáticamente al recuperar señal.'
+                        ? 'Estás sin conexión a internet. La historia clínica y sus notas de voz se almacenarán en el teléfono y se transcribirán y sincronizarán automáticamente al recuperar señal.'
                         : 'Por favor, revise el resumen clínico y financiero antes de finalizar y cerrar la consulta médica.',
                     style: TextStyle(fontSize: 13, color: tema.textSecondary),
                   ),
@@ -389,14 +448,21 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('📋 Motivo: ${_motivoCtrl.text.trim()}', style: const TextStyle(fontSize: 13)),
+                        Text('📋 Motivo: ${resumenCampo(_motivoCtrl, 'motivo_consulta')}', style: const TextStyle(fontSize: 13)),
                         const SizedBox(height: 8),
                         Text(
-                          '📝 Diagnóstico: ${_diagnosticoCtrl.text.trim()}',
+                          '📝 Diagnóstico: ${resumenCampo(_diagnosticoCtrl, 'diagnostico')}',
                           style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: tema.primary),
                         ),
                         const SizedBox(height: 8),
-                        Text('💊 Tratamiento: ${_tratamientoCtrl.text.trim()}', style: const TextStyle(fontSize: 13)),
+                        Text('💊 Tratamiento: ${resumenCampo(_tratamientoCtrl, 'tratamiento')}', style: const TextStyle(fontSize: 13)),
+                        if (mapaAudios.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            '🎙️ Notas de voz adjuntas: ${mapaAudios.length} grabación(es) lista(s) para transcripción IA',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.amber.shade900),
+                          ),
+                        ],
                         if (_resumenServiciosCita.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Text(
@@ -442,39 +508,6 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
         );
       },
     );
-  }
-
-  Map<String, dynamic> _construirPayloadOffline({
-    required Map<String, dynamic> datosHistoria,
-    required List archivosPayload,
-    required String nombrePaciente,
-  }) {
-    final archivosSerializables = [];
-    for (final a in archivosPayload) {
-      if (a is Map) {
-        final rawBytes = a['bytes'];
-        String base64Str = '';
-        if (rawBytes is Uint8List) {
-          base64Str = base64Encode(rawBytes);
-        } else if (rawBytes is List) {
-          base64Str = base64Encode(Uint8List.fromList(rawBytes.cast<int>()));
-        }
-        archivosSerializables.add({
-          'index': a['index'],
-          'filename': a['filename'] ?? 'examen.pdf',
-          'base64': base64Str,
-        });
-      }
-    }
-
-    return {
-      'medico_id': widget.medicoId,
-      'paciente_id': _pacienteId,
-      'paciente_nombre': nombrePaciente,
-      'cita_id': widget.citaId,
-      'datos': datosHistoria,
-      'archivosExamenes': archivosSerializables,
-    };
   }
 
   dynamic _guardarHistoriaDefinitiva() async {
@@ -542,27 +575,34 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     };
 
     final nombrePaciente = '${widget.paciente['nombre'] ?? ''} ${widget.paciente['apellido'] ?? ''}'.trim();
-    final payloadOffline = _construirPayloadOffline(
-      datosHistoria: datosHistoria,
-      archivosPayload: archivosPayload,
-      nombrePaciente: nombrePaciente,
-    );
+    final audiosLocalesMapa = _construirMapaAudiosOffline();
 
-    // Si estamos en móvil y sin conexión, encolar directamente offline
-    if (!kIsWeb && !await ConnectivityService.instance.verificarConexionReal()) {
-      await OfflineSyncService.instance.encolarOperacion(
-        tipoAccion: 'historia_clinica',
-        endpoint: '/historias-clinicas',
-        metodo: 'POST',
-        payload: payloadOffline,
+    final sinConexionReal = !kIsWeb && !await ConnectivityService.instance.verificarConexionReal();
+    if (!kIsWeb && (sinConexionReal || audiosLocalesMapa.isNotEmpty)) {
+      await OfflineSyncService.instance.encolarHistoriaClinicaOffline(
+        medicoId: widget.medicoId,
+        pacienteId: _pacienteId,
+        pacienteNombre: nombrePaciente,
+        citaId: widget.citaId,
+        datos: datosHistoria,
+        archivosExamenes: archivosPayload,
+        audiosLocales: audiosLocalesMapa,
       );
+
+      if (!sinConexionReal && audiosLocalesMapa.isNotEmpty) {
+        unawaited(OfflineSyncService.instance.sincronizarTodoPendiente());
+      }
 
       if (!mounted) return;
       setState(() => _guardando = false);
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Historia guardada localmente y en cola para sincronizar.'),
+          content: Text(
+            sinConexionReal
+                ? 'Historia y notas de voz guardadas localmente en cola para transcribir y sincronizar.'
+                : 'Procesando transcripción de notas de voz y sincronizando historia clínica...',
+          ),
           backgroundColor: Colors.orange.shade800,
         ),
       );
@@ -577,18 +617,20 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
 
     if (!mounted) return;
 
-    // Respaldo automático offline si falló la red durante el envío en móvil
     if (!kIsWeb && (res is! Map || res['status'] != 'success')) {
       final msgError = (res is Map ? res['mensaje'] : '').toString().toLowerCase();
       if (msgError.contains('conexi') ||
           msgError.contains('socket') ||
           msgError.contains('timeout') ||
           msgError.contains('failed host')) {
-        await OfflineSyncService.instance.encolarOperacion(
-          tipoAccion: 'historia_clinica',
-          endpoint: '/historias-clinicas',
-          metodo: 'POST',
-          payload: payloadOffline,
+        await OfflineSyncService.instance.encolarHistoriaClinicaOffline(
+          medicoId: widget.medicoId,
+          pacienteId: _pacienteId,
+          pacienteNombre: nombrePaciente,
+          citaId: widget.citaId,
+          datos: datosHistoria,
+          archivosExamenes: archivosPayload,
+          audiosLocales: audiosLocalesMapa,
         );
         if (!mounted) return;
         setState(() => _guardando = false);
@@ -635,6 +677,15 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     }
   }
 
+  Future _cambiarPaso(int nuevoPaso) async {
+    if (!kIsWeb) {
+      await VoiceDictationManager.instance.stopCurrentSession();
+    }
+    if (mounted) {
+      setState(() => _pasoActual = nuevoPaso);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
@@ -674,7 +725,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Modo sin conexión activo: puedes llenar y finalizar esta historia clínica; se almacenará en el teléfono y se sincronizará al volver el internet.',
+                          'Modo sin conexión activo: puedes escribir o grabar notas de voz; se almacenarán en el teléfono y se transcribirán/sincronizarán al volver el internet.',
                           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.orange.shade900),
                         ),
                       ),
@@ -719,7 +770,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
-                      onPressed: () => setState(() => _pasoActual--),
+                      onPressed: () => _cambiarPaso(_pasoActual - 1),
                       icon: const Icon(Icons.arrow_back, size: 17),
                       label: const Text('Anterior'),
                     ),
@@ -732,7 +783,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
-                      onPressed: () => setState(() => _pasoActual++),
+                      onPressed: () => _cambiarPaso(_pasoActual + 1),
                       icon: const Icon(Icons.arrow_forward, size: 17),
                       label: const Text('Siguiente', style: TextStyle(fontWeight: FontWeight.bold)),
                     )
@@ -778,7 +829,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
             final stepNum = idx + 1;
             final activo = stepNum == _pasoActual;
             return GestureDetector(
-              onTap: () => setState(() => _pasoActual = stepNum),
+              onTap: () => _cambiarPaso(stepNum),
               child: Container(
                 margin: const EdgeInsets.symmetric(horizontal: 4),
                 width: activo ? 14 : 10,
@@ -807,7 +858,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
           return Expanded(
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: () => setState(() => _pasoActual = stepNum),
+              onTap: () => _cambiarPaso(stepNum),
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
                 decoration: BoxDecoration(
@@ -838,10 +889,34 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       case 2:
         return Column(
           children: [
-            _subcardTextoSimple(tema, '📋 Antecedentes Personales', 'Antecedentes Personales', _antPersCtrl),
-            _subcardTextoSimple(tema, '📋 Hábitos Psicobiológicos', 'Hábitos Psicobiológicos', _habitosCtrl),
-            _subcardTextoSimple(tema, '📋 Antecedentes Familiares', 'Antecedentes Familiares', _antFamCtrl),
-            _subcardTextoSimple(tema, '📋 Antecedentes Quirúrgicos', 'Antecedentes Quirúrgicos', _antQuirCtrl),
+            _subcardTextoConVoz(
+              tema,
+              '📋 Antecedentes Personales',
+              'Antecedentes Personales',
+              'antecedentes_personales',
+              _antPersCtrl,
+            ),
+            _subcardTextoConVoz(
+              tema,
+              '📋 Hábitos Psicobiológicos',
+              'Hábitos Psicobiológicos',
+              'habitos_psicobiologicos',
+              _habitosCtrl,
+            ),
+            _subcardTextoConVoz(
+              tema,
+              '📋 Antecedentes Familiares',
+              'Antecedentes Familiares',
+              'antecedentes_familiares',
+              _antFamCtrl,
+            ),
+            _subcardTextoConVoz(
+              tema,
+              '📋 Antecedentes Quirúrgicos',
+              'Antecedentes Quirúrgicos',
+              'antecedentes_quirurgicos',
+              _antQuirCtrl,
+            ),
           ],
         );
       case 3:
@@ -850,8 +925,20 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
         return Column(
           children: [
             _subcardMotivoYSignos(tema),
-            _subcardTextoSimple(tema, '🔍 Examen Físico Mamario', 'Examen Físico Mamario', _exMamarioCtrl),
-            _subcardTextoSimple(tema, '🔍 Examen Físico Pélvico', 'Examen Físico Pélvico', _exPelvicoCtrl),
+            _subcardTextoConVoz(
+              tema,
+              '🔍 Examen Físico Mamario',
+              'Examen Físico Mamario',
+              'examen_mamario',
+              _exMamarioCtrl,
+            ),
+            _subcardTextoConVoz(
+              tema,
+              '🔍 Examen Físico Pélvico',
+              'Examen Físico Pélvico',
+              'examen_pelvico',
+              _exPelvicoCtrl,
+            ),
           ],
         );
       case 5:
@@ -860,10 +947,22 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       default:
         return Column(
           children: [
-            _subcardTextoSimple(tema, '📝 Diagnóstico Definitivo', 'Diagnóstico Definitivo *', _diagnosticoCtrl,
-                hint: 'Ingrese los diagnósticos...'),
-            _subcardTextoSimple(tema, '📝 Plan de Trabajo / Indicaciones', 'Plan de Trabajo / Indicaciones Generales', _planCtrl,
-                hint: 'Indicaciones o plan general...'),
+            _subcardTextoConVoz(
+              tema,
+              '📝 Diagnóstico Definitivo',
+              'Diagnóstico Definitivo *',
+              'diagnostico',
+              _diagnosticoCtrl,
+              hint: 'Ingrese los diagnósticos...',
+            ),
+            _subcardTextoConVoz(
+              tema,
+              '📝 Plan de Trabajo / Indicaciones',
+              'Plan de Trabajo / Indicaciones Generales',
+              'plan_medico',
+              _planCtrl,
+              hint: 'Indicaciones o plan general...',
+            ),
             _subcardTratamientoYFinanzas(tema),
           ],
         );
@@ -875,29 +974,77 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       case 1:
         return _subcardDatosYAntropometria(tema);
       case 2:
-        return _subcardTextoSimple(tema, '📋 Antecedentes Personales', 'Antecedentes Personales', _antPersCtrl);
+        return _subcardTextoConVoz(
+          tema,
+          '📋 Antecedentes Personales',
+          'Antecedentes Personales',
+          'antecedentes_personales',
+          _antPersCtrl,
+        );
       case 3:
-        return _subcardTextoSimple(tema, '📋 Hábitos Psicobiológicos', 'Hábitos Psicobiológicos', _habitosCtrl);
+        return _subcardTextoConVoz(
+          tema,
+          '📋 Hábitos Psicobiológicos',
+          'Hábitos Psicobiológicos',
+          'habitos_psicobiologicos',
+          _habitosCtrl,
+        );
       case 4:
-        return _subcardTextoSimple(tema, '📋 Antecedentes Familiares', 'Antecedentes Familiares', _antFamCtrl);
+        return _subcardTextoConVoz(
+          tema,
+          '📋 Antecedentes Familiares',
+          'Antecedentes Familiares',
+          'antecedentes_familiares',
+          _antFamCtrl,
+        );
       case 5:
-        return _subcardTextoSimple(tema, '📋 Antecedentes Quirúrgicos', 'Antecedentes Quirúrgicos', _antQuirCtrl);
+        return _subcardTextoConVoz(
+          tema,
+          '📋 Antecedentes Quirúrgicos',
+          'Antecedentes Quirúrgicos',
+          'antecedentes_quirurgicos',
+          _antQuirCtrl,
+        );
       case 6:
         return _subcardGinecoYObstetricia(tema);
       case 7:
         return _subcardMotivoYSignos(tema);
       case 8:
-        return _subcardTextoSimple(tema, '🔍 Examen Físico Mamario', 'Examen Físico Mamario', _exMamarioCtrl);
+        return _subcardTextoConVoz(
+          tema,
+          '🔍 Examen Físico Mamario',
+          'Examen Físico Mamario',
+          'examen_mamario',
+          _exMamarioCtrl,
+        );
       case 9:
-        return _subcardTextoSimple(tema, '🔍 Examen Físico Pélvico', 'Examen Físico Pélvico', _exPelvicoCtrl);
+        return _subcardTextoConVoz(
+          tema,
+          '🔍 Examen Físico Pélvico',
+          'Examen Físico Pélvico',
+          'examen_pelvico',
+          _exPelvicoCtrl,
+        );
       case 10:
         return _subcardExamenesComplementarios(tema);
       case 11:
-        return _subcardTextoSimple(tema, '📝 Diagnóstico Definitivo', 'Diagnóstico Definitivo *', _diagnosticoCtrl,
-            hint: 'Ingrese los diagnósticos...');
+        return _subcardTextoConVoz(
+          tema,
+          '📝 Diagnóstico Definitivo',
+          'Diagnóstico Definitivo *',
+          'diagnostico',
+          _diagnosticoCtrl,
+          hint: 'Ingrese los diagnósticos...',
+        );
       case 12:
-        return _subcardTextoSimple(tema, '📝 Plan de Trabajo / Indicaciones', 'Plan de Trabajo / Indicaciones Generales', _planCtrl,
-            hint: 'Indicaciones o plan general...');
+        return _subcardTextoConVoz(
+          tema,
+          '📝 Plan de Trabajo / Indicaciones',
+          'Plan de Trabajo / Indicaciones Generales',
+          'plan_medico',
+          _planCtrl,
+          hint: 'Indicaciones o plan general...',
+        );
       case 13:
       default:
         return _subcardTratamientoYFinanzas(tema);
@@ -1003,19 +1150,23 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     );
   }
 
-  Widget _subcardTextoSimple(
+  Widget _subcardTextoConVoz(
     AppThemeController tema,
     String tituloCard,
     String labelCampo,
+    String fieldKey,
     TextEditingController ctrl, {
     String? hint,
   }) {
     return _subcardWrapper(
       tema,
       tituloCard,
-      TextField(
+      CampoTextoConVoz(
+        fieldKey: fieldKey,
         controller: ctrl,
         maxLines: 3,
+        initialOfflineAudioPath: _audiosOfflinePorCampo[fieldKey]?.toString(),
+        onOfflineAudioChanged: (path) => _actualizarAudioCampo(fieldKey, path),
         decoration: InputDecoration(
           labelText: labelCampo,
           hintText: hint,
@@ -1129,9 +1280,12 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextField(
+          CampoTextoConVoz(
+            fieldKey: 'motivo_consulta',
             controller: _motivoCtrl,
             maxLines: 3,
+            initialOfflineAudioPath: _audiosOfflinePorCampo['motivo_consulta']?.toString(),
+            onOfflineAudioChanged: (path) => _actualizarAudioCampo('motivo_consulta', path),
             decoration: InputDecoration(
               labelText: 'Motivo de la Consulta *',
               hintText: 'Describa el motivo principal...',
@@ -1164,8 +1318,10 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
           ...List.generate(_examenes.length, (i) {
             final ex = _examenes[i] as _ExamenItemForm;
             final fechaTxt = '${ex.fecha.year}-${ex.fecha.month.toString().padLeft(2, '0')}-${ex.fecha.day.toString().padLeft(2, '0')}';
+            final examFieldKey = 'examen_${ex.localId}_observaciones';
 
             return Container(
+              key: ValueKey(ex.localId),
               margin: const EdgeInsets.only(bottom: 14),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -1232,9 +1388,16 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  TextField(
+                  CampoTextoConVoz(
+                    fieldKey: examFieldKey,
                     controller: ex.observacionesCtrl,
                     maxLines: 2,
+                    initialOfflineAudioPath: ex.audioObservacionesPath,
+                    onOfflineAudioChanged: (path) {
+                      setState(() {
+                        ex.audioObservacionesPath = path;
+                      });
+                    },
                     decoration: InputDecoration(
                       labelText: 'Descripción / Observaciones',
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -1269,7 +1432,12 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                       if (_examenes.length > 1)
                         TextButton.icon(
                           style: TextButton.styleFrom(foregroundColor: Colors.red.shade700),
-                          onPressed: () {
+                          onPressed: () async {
+                            if (ex.audioObservacionesPath != null) {
+                              await VoiceDictationManager.instance
+                                  .eliminarArchivoAudio(ex.audioObservacionesPath);
+                            }
+                            if (!mounted) return;
                             setState(() {
                               final removido = _examenes.removeAt(i);
                               if (removido is _ExamenItemForm) {
@@ -1306,9 +1474,12 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextField(
+          CampoTextoConVoz(
+            fieldKey: 'tratamiento',
             controller: _tratamientoCtrl,
             maxLines: 3,
+            initialOfflineAudioPath: _audiosOfflinePorCampo['tratamiento']?.toString(),
+            onOfflineAudioChanged: (path) => _actualizarAudioCampo('tratamiento', path),
             decoration: InputDecoration(
               labelText: 'Tratamiento / Récipes Prescritos *',
               hintText: 'Medicamentos, dosis...',

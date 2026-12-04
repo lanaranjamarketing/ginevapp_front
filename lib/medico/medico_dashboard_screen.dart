@@ -320,7 +320,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             return FutureBuilder<List>(
-              future: OfflineSyncService.instance.obtenerDetalleColaPendiente(),
+              future: OfflineSyncService.instance.obtenerDetalleColaPendiente().then((v) => List.from(v as List)),
               builder: (ctx, snapshot) {
                 final items = snapshot.data ?? [];
                 final sync = OfflineSyncService.instance;
