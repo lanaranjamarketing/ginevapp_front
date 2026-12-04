@@ -94,8 +94,8 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
   final _descripcionCtrl = TextEditingController();
   final _observacionesMedicoCtrl = TextEditingController();
 
-  final List<_ArchivoEstudioSeleccionado> _archivosAdjuntos = [];
-  final List<String> _archivosExistentes = [];
+  final List _archivosAdjuntos = [];
+  final List _archivosExistentes = [];
   bool _guardando = false;
 
   bool get _esEdicion => widget.examenEditar != null;
@@ -219,21 +219,23 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
     }).toList();
   }
 
-  Future<void> _seleccionarArchivos() async {
+  Future _seleccionarArchivos() async {
     try {
-      final files = await FilePicker.pickFiles(
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
         type: FileType.custom,
         allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'doc', 'docx'],
+        withData: true,
       );
 
-      if (files.isEmpty) return;
+      if (result == null || result.files.isEmpty) return;
 
-      for (final file in files) {
-        final bytes = await file.readAsBytes();
-        if (bytes.isEmpty) continue;
+      for (final file in result.files) {
+        final bytes = file.bytes;
+        if (bytes == null || bytes.isEmpty) continue;
 
         final yaExiste = _archivosAdjuntos.any(
-          (f) => f.name == file.name && f.size == bytes.length,
+          (f) => f is _ArchivoEstudioSeleccionado && f.name == file.name && f.size == bytes.length,
         );
 
         if (!yaExiste && mounted) {
@@ -281,7 +283,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
     request.fields['observaciones_medico'] = _observacionesMedicoCtrl.text.trim();
 
     for (int i = 0; i < _archivosAdjuntos.length; i++) {
-      final item = _archivosAdjuntos[i];
+      final item = _archivosAdjuntos[i] as _ArchivoEstudioSeleccionado;
       request.files.add(
         http.MultipartFile.fromBytes(
           'archivos[]',
@@ -368,7 +370,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
     return {'status': 'error', 'mensaje': 'No se pudo conectar con /api/archivo/examenes'};
   }
 
-  Future<void> _guardar() async {
+  Future _guardar() async {
     if (_pacienteIdSel == null || _pacienteIdSel! <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -397,7 +399,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
     if (!mounted) return;
     setState(() => _guardando = false);
 
-    if (res['status'] == 'success') {
+    if (res is Map && res['status'] == 'success') {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -408,7 +410,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
       );
       widget.onGuardadoExitoso?.call();
     } else {
-      final msg = res['mensaje'];
+      final msg = res is Map ? res['mensaje'] : null;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: Colors.red.shade700,
@@ -719,7 +721,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: tema.textPrimary),
               ),
               const SizedBox(height: 6),
-              DropdownButtonFormField<String>(
+              DropdownButtonFormField(
                 initialValue: _responsableCargaSel,
                 isExpanded: true,
                 decoration: InputDecoration(
@@ -746,7 +748,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
                 onChanged: (val) {
                   if (val == null) return;
                   setState(() {
-                    _responsableCargaSel = val;
+                    _responsableCargaSel = val.toString();
                     if (_subeElPaciente && !_esEdicion) {
                       _archivosAdjuntos.clear();
                       _estatusSel = 'Pendiente';
@@ -802,7 +804,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
                   spacing: 8,
                   runSpacing: 8,
                   children: List.generate(_archivosExistentes.length, (idx) {
-                    final url = _archivosExistentes[idx];
+                    final url = _archivosExistentes[idx].toString();
                     final nombre = Uri.decodeFull(url.split('/').last.split('?').first);
                     final esPdf = nombre.toLowerCase().endsWith('.pdf');
                     return Chip(
@@ -891,7 +893,7 @@ class _ExamenEstudioFormDialogState extends State<ExamenEstudioFormDialog> {
                     spacing: 8,
                     runSpacing: 8,
                     children: List.generate(_archivosAdjuntos.length, (idx) {
-                      final f = _archivosAdjuntos[idx];
+                      final f = _archivosAdjuntos[idx] as _ArchivoEstudioSeleccionado;
                       final esPdf = f.extension == 'pdf';
                       return Chip(
                         backgroundColor: tema.primary.withValues(alpha: 0.1),

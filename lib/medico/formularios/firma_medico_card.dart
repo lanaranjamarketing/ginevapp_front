@@ -14,12 +14,11 @@ import '../../core/theme_service.dart';
 class _TrazoFirma {
   final List puntos;
   final Color color;
-  final double grosor;
+  final double grosor = 2.8;
 
   _TrazoFirma({
     required this.puntos,
     required this.color,
-    this.grosor = 2.8,
   });
 }
 
@@ -393,12 +392,14 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
   }
 
   dynamic _seleccionarMuestrasImagen() async {
-    final files = await FilePicker.pickFiles(
+    final result = await FilePicker.platform.pickFiles(
+      allowMultiple: true,
       type: FileType.custom,
       allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
+      withData: true,
     );
 
-    if (files.isEmpty) return;
+    if (result == null || result.files.isEmpty) return;
 
     final disponibles = 3 - _muestrasSeleccionadas.length;
     if (disponibles <= 0) {
@@ -407,9 +408,9 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
     }
 
     final nuevas = [];
-    for (final file in files.take(disponibles)) {
-      final bytes = await file.xFile.readAsBytes();
-      if (bytes.isNotEmpty) {
+    for (final file in result.files.take(disponibles)) {
+      final bytes = file.bytes;
+      if (bytes != null && bytes.isNotEmpty) {
         nuevas.add({
           'nombre': file.name,
           'bytes': bytes,

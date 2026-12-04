@@ -345,15 +345,16 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
   }
 
   dynamic _adjuntarArchivoExamen(int index) async {
-    final files = await FilePicker.pickFiles(
+    final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
+      withData: true,
     );
 
-    if (files.isNotEmpty) {
-      final file = files.first;
-      final bytes = await file.readAsBytes();
-      if (bytes.isNotEmpty && mounted) {
+    if (result != null && result.files.isNotEmpty) {
+      final file = result.files.first;
+      final bytes = file.bytes;
+      if (bytes != null && bytes.isNotEmpty && mounted) {
         setState(() {
           final ex = _examenes[index] as _ExamenItemForm;
           ex.archivoBytes = bytes;
@@ -500,7 +501,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
               child: Text(
                 sinConexion
                     ? '💾 Guardar Offline en Teléfono'
-                    : '✅ Terminar Consulta y Generar PDF',
+                    : '✅ Terminar Consulta',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
@@ -767,14 +768,18 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                   if (_pasoActual > 1)
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: esMovil ? 12 : 18,
+                          vertical: 12,
+                        ),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                       onPressed: () => _cambiarPaso(_pasoActual - 1),
                       icon: const Icon(Icons.arrow_back, size: 17),
                       label: const Text('Anterior'),
                     ),
-                  const Spacer(),
+                  if (_pasoActual > 1) const SizedBox(width: 10),
+                  if (_pasoActual == 1) const Spacer(),
                   if (_pasoActual < totalPasos)
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
@@ -788,22 +793,43 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                       label: const Text('Siguiente', style: TextStyle(fontWeight: FontWeight.bold)),
                     )
                   else
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: sinRed ? Colors.orange.shade800 : tema.primary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      onPressed: _guardando ? null : _mostrarModalConfirmacionFinal,
-                      icon: _guardando
-                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                          : Icon(sinRed ? Icons.save_alt_rounded : Icons.picture_as_pdf_outlined, size: 18),
-                      label: Text(
-                        _guardando
-                            ? 'Guardando...'
-                            : (sinRed ? 'Guardar Historia Offline' : 'Terminar Consulta y Generar Informe'),
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: sinRed ? Colors.orange.shade800 : tema.primary,
+                            foregroundColor: Colors.white,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: esMovil ? 14 : 22,
+                              vertical: 13,
+                            ),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: _guardando ? null : _mostrarModalConfirmacionFinal,
+                          icon: _guardando
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                )
+                              : Icon(
+                                  sinRed ? Icons.save_alt_rounded : Icons.check_circle_outline_rounded,
+                                  size: 18,
+                                ),
+                          label: Text(
+                            _guardando
+                                ? 'Guardando...'
+                                : (esMovil
+                                    ? 'Terminar Consulta'
+                                    : (sinRed
+                                        ? 'Guardar Historia Offline'
+                                        : 'Terminar Consulta y Generar Informe')),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
                       ),
                     ),
                 ],

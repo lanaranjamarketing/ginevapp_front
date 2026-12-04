@@ -1,0 +1,3 @@
+-keep class com.llfbandit.record.** { *; }
+-dontwarn com.llfbandit.record.**
+-keep class android.content.Context { *; }

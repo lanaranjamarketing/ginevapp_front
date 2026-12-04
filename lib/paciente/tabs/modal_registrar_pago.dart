@@ -536,15 +536,16 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
   }
 
   Future<void> _seleccionarComprobante() async {
-    final files = await FilePicker.pickFiles(
+    final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
+      withData: true,
     );
-    if (files.isEmpty || !mounted) return;
+    if (result == null || result.files.isEmpty || !mounted) return;
 
-    final archivo = files.first;
-    final bytes = await archivo.xFile.readAsBytes();
-    if (bytes.isEmpty || !mounted) return;
+    final archivo = result.files.first;
+    final bytes = archivo.bytes;
+    if (bytes == null || bytes.isEmpty || !mounted) return;
 
     final ext = (archivo.extension ?? 'jpg').toLowerCase();
     final mime = ext == 'pdf'

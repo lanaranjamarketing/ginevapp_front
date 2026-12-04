@@ -1,273 +1,306 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
-import 'package:speech_to_text/speech_recognition_error.dart';
-import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-
-enum VoiceSessionMode {
-  none,
-  onlineSpeech,
-  offlineRecord,
-}
 
 class VoiceDictationManager extends ChangeNotifier {
   VoiceDictationManager._();
   static final VoiceDictationManager instance = VoiceDictationManager._();
 
-  final SpeechToText _speechToText = SpeechToText();
-  final AudioRecorder _audioRecorder = AudioRecorder();
+  final SpeechToText _speech = SpeechToText();
+  final AudioRecorder _recorder = AudioRecorder();
 
   bool _speechInitialized = false;
   String? _activeFieldKey;
-  VoiceSessionMode _activeMode = VoiceSessionMode.none;
-  String? _currentOfflinePath;
-  Timer? _recordingTicker;
+  bool _isListeningOnline = false;
+  bool _isRecordingOffline = false;
+  bool _isPlayingPreview = false;
+  String? _playingAudioPath;
+  String _partialText = '';
   int _recordingSeconds = 0;
 
-  // Callbacks asociados al campo actualmente activo
-  void Function(String text, bool isFinal)? _onSpeechResult;
-  void Function(String? savedFilePath)? _onOfflineFinished;
-  void Function(String message)? _onError;
+  Timer? _recordTimer;
+  String? _currentRecordingPath;
+  TextEditingController? _activeController;
+  String _baseTextBeforeDictation = '';
+  ValueChanged<String>? _activeOnOfflineAudioSaved;
 
   String? get activeFieldKey => _activeFieldKey;
-  VoiceSessionMode get activeMode => _activeMode;
+  bool get isListeningOnline => _isListeningOnline;
+  bool get isRecordingOffline => _isRecordingOffline;
+  bool get isPlayingPreview => _isPlayingPreview;
+  String? get playingAudioPath => _playingAudioPath;
+  String get partialText => _partialText;
   int get recordingSeconds => _recordingSeconds;
 
-  bool get isSupportedMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-
-  bool isFieldListening(String fieldKey) =>
-      _activeFieldKey == fieldKey && _activeMode == VoiceSessionMode.onlineSpeech;
-
-  bool isFieldRecording(String fieldKey) =>
-      _activeFieldKey == fieldKey && _activeMode == VoiceSessionMode.offlineRecord;
-
-  /// Solicita permiso de micrófono de forma limpia
-  Future<bool> _asegurarPermisoMicrofono() async {
-    if (!isSupportedMobile) return false;
-    final status = await Permission.microphone.status;
-    if (status.isGranted) return true;
-    final result = await Permission.microphone.request();
-    return result.isGranted;
+  Future<bool> _solicitarPermisoMicrofono() async {
+    if (kIsWeb) return true;
+    final status = await Permission.microphone.request();
+    return status.isGranted;
   }
 
-  /// Detiene cualquier sesión activa (online u offline) antes de iniciar otra
-  Future<void> stopCurrentSession({bool notify = true}) async {
-    final prevMode = _activeMode;
-    final prevPath = _currentOfflinePath;
-    final offlineCallback = _onOfflineFinished;
-
-    _recordingTicker?.cancel();
-    _recordingTicker = null;
-    _recordingSeconds = 0;
-
-    _activeFieldKey = null;
-    _activeMode = VoiceSessionMode.none;
-    _currentOfflinePath = null;
-    _onSpeechResult = null;
-    _onOfflineFinished = null;
-    _onError = null;
-
-    if (prevMode == VoiceSessionMode.onlineSpeech) {
-      try {
-        if (_speechToText.isListening) {
-          await _speechToText.stop();
-        }
-      } catch (_) {}
-    } else if (prevMode == VoiceSessionMode.offlineRecord) {
-      String? finalPath;
-      try {
-        final stoppedPath = await _audioRecorder.stop();
-        finalPath = stoppedPath ?? prevPath;
-      } catch (_) {
-        finalPath = prevPath;
-      }
-
-      if (finalPath != null && finalPath.isNotEmpty) {
-        final file = File(finalPath);
-        if (await file.exists() && await file.length() > 512) {
-          offlineCallback?.call(finalPath);
-        } else {
-          if (await file.exists()) {
-            try {
-              await file.delete();
-            } catch (_) {}
-          }
-          offlineCallback?.call(null);
-        }
-      } else {
-        offlineCallback?.call(null);
-      }
-    }
-
-    if (notify) {
-      notifyListeners();
-    }
-  }
-
-  /// Inicia dictado en tiempo real (Modo Online) para un campo específico
-  Future<bool> startOnlineDictation({
+  Future<String?> toggleMicForField({
     required String fieldKey,
-    required void Function(String text, bool isFinal) onResult,
-    void Function(String message)? onError,
+    required TextEditingController controller,
+    required bool isOnline,
+    String? existingOfflineAudioPath,
+    ValueChanged<String>? onOfflineAudioSaved,
+    ValueChanged<String>? onError,
   }) async {
-    if (!isSupportedMobile) return false;
+    if (kIsWeb) {
+      onError?.call('El dictado nativo solo está disponible en la app móvil.');
+      return null;
+    }
 
-    // Si ya estaba dictando en este mismo campo, lo detenemos (toggle)
-    if (isFieldListening(fieldKey)) {
+    final bool estabaActivoEsteCampo =
+        _activeFieldKey == fieldKey && (_isListeningOnline || _isRecordingOffline);
+
+    if (estabaActivoEsteCampo) {
+      return await stopCurrentSession();
+    }
+
+    if (_isListeningOnline || _isRecordingOffline) {
       await stopCurrentSession();
-      return false;
     }
 
-    // Cerrar limpiamente cualquier otro campo activo antes de abrir este
-    await stopCurrentSession(notify: false);
-
-    final tienePermiso = await _asegurarPermisoMicrofono();
-    if (!tienePermiso) {
+    final permisoOk = await _solicitarPermisoMicrofono();
+    if (!permisoOk) {
       onError?.call('Permiso de micrófono denegado. Habilítalo en los ajustes del teléfono.');
-      notifyListeners();
-      return false;
-    }
-
-    if (!_speechInitialized) {
-      try {
-        _speechInitialized = await _speechToText.initialize(
-          onError: _handleSpeechError,
-          onStatus: _handleSpeechStatus,
-        );
-      } catch (e) {
-        _speechInitialized = false;
-      }
-    }
-
-    if (!_speechInitialized) {
-      onError?.call('El reconocimiento de voz no está disponible en este dispositivo.');
-      notifyListeners();
-      return false;
+      return null;
     }
 
     _activeFieldKey = fieldKey;
-    _activeMode = VoiceSessionMode.onlineSpeech;
-    _onSpeechResult = onResult;
-    _onError = onError;
-    notifyListeners();
+    _activeController = controller;
+    _activeOnOfflineAudioSaved = onOfflineAudioSaved;
+    _partialText = '';
 
+    if (isOnline) {
+      final inicioOnlineOk = await _iniciarDictadoOnline(
+        controller: controller,
+        onError: onError,
+      );
+      if (!inicioOnlineOk) {
+        await _iniciarGrabacionOffline(
+          fieldKey: fieldKey,
+          existingOfflineAudioPath: existingOfflineAudioPath,
+          onError: onError,
+        );
+      }
+    } else {
+      await _iniciarGrabacionOffline(
+        fieldKey: fieldKey,
+        existingOfflineAudioPath: existingOfflineAudioPath,
+        onError: onError,
+      );
+    }
+
+    notifyListeners();
+    return null;
+  }
+
+  Future<bool> _iniciarDictadoOnline({
+    required TextEditingController controller,
+    ValueChanged<String>? onError,
+  }) async {
     try {
-      await _speechToText.listen(
-        onResult: _handleSpeechResult,
+      if (!_speechInitialized) {
+        _speechInitialized = await _speech.initialize(
+          onStatus: (status) {
+            if ((status == 'done' || status == 'notListening') && _isListeningOnline) {
+              _isListeningOnline = false;
+              _activeFieldKey = null;
+              _partialText = '';
+              notifyListeners();
+            }
+          },
+          onError: (err) {
+            _isListeningOnline = false;
+            _activeFieldKey = null;
+            _partialText = '';
+            notifyListeners();
+          },
+        );
+      }
+
+      if (!_speechInitialized) {
+        return false;
+      }
+
+      _baseTextBeforeDictation = controller.text.trim();
+      _isListeningOnline = true;
+      _partialText = '';
+      notifyListeners();
+
+      await _speech.listen(
         localeId: 'es_ES',
-        listenFor: const Duration(minutes: 5),
-        pauseFor: const Duration(seconds: 6),
         listenOptions: SpeechListenOptions(
           partialResults: true,
           cancelOnError: false,
           listenMode: ListenMode.dictation,
         ),
+        onResult: (result) {
+          final palabras = result.recognizedWords.trim();
+          _partialText = palabras;
+
+          if (_activeController != null && palabras.isNotEmpty) {
+            final combinado = _baseTextBeforeDictation.isEmpty
+                ? palabras
+                : '$_baseTextBeforeDictation $palabras';
+            _activeController!.text = combinado;
+            _activeController!.selection = TextSelection.fromPosition(
+              TextPosition(offset: _activeController!.text.length),
+            );
+          }
+
+          if (result.finalResult) {
+            _baseTextBeforeDictation = _activeController?.text.trim() ?? '';
+            _partialText = '';
+          }
+          notifyListeners();
+        },
       );
+
       return true;
-    } catch (e) {
-      await stopCurrentSession();
-      onError?.call('No se pudo iniciar el dictado por voz.');
+    } catch (_) {
+      _isListeningOnline = false;
       return false;
     }
   }
 
-  /// Inicia grabación local .m4a (Modo Offline) para un campo específico
-  Future<bool> startOfflineRecording({
+  Future<void> _iniciarGrabacionOffline({
     required String fieldKey,
-    required void Function(String? savedFilePath) onFinished,
-    void Function(String message)? onError,
+    String? existingOfflineAudioPath,
+    ValueChanged<String>? onError,
   }) async {
-    if (!isSupportedMobile) return false;
-
-    // Si ya estaba grabando en este mismo campo, detenemos y guardamos el archivo
-    if (isFieldRecording(fieldKey)) {
-      await stopCurrentSession();
-      return false;
-    }
-
-    // Detener y guardar cualquier sesión previa en otro campo
-    await stopCurrentSession(notify: false);
-
-    final tienePermiso = await _asegurarPermisoMicrofono();
-    if (!tienePermiso) {
-      onError?.call('Permiso de micrófono denegado. Habilítalo en los ajustes del teléfono.');
-      notifyListeners();
-      return false;
-    }
-
     try {
-      final baseDir = await getApplicationDocumentsDirectory();
-      final audioDir = Directory(p.join(baseDir.path, 'ginevapp_offline', 'audios'));
-      if (!await audioDir.exists()) {
-        await audioDir.create(recursive: true);
+      final puedeGrabar = await _recorder.hasPermission();
+      if (!puedeGrabar) {
+        _activeFieldKey = null;
+        onError?.call('No se otorgó permiso para grabar audio.');
+        notifyListeners();
+        return;
       }
 
-      final safeKey = fieldKey.replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '_');
-      final fileName = 'voz_${safeKey}_${DateTime.now().millisecondsSinceEpoch}.m4a';
-      final fullPath = p.join(audioDir.path, fileName);
+      if (existingOfflineAudioPath != null && existingOfflineAudioPath.isNotEmpty) {
+        await eliminarArchivoAudio(existingOfflineAudioPath);
+      }
 
-      const config = RecordConfig(
-        encoder: AudioEncoder.aacLc,
-        bitRate: 64000,
-        sampleRate: 16000,
-        numChannels: 1,
+      final baseDir = await getApplicationDocumentsDirectory();
+      final audiosDir = Directory(p.join(baseDir.path, 'ginevapp_offline', 'audios_voz'));
+      if (!await audiosDir.exists()) {
+        await audiosDir.create(recursive: true);
+      }
+
+      final safeKey = fieldKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final filePath = p.join(
+        audiosDir.path,
+        'voz_${safeKey}_${DateTime.now().millisecondsSinceEpoch}.m4a',
       );
 
-      await _audioRecorder.start(config, path: fullPath);
+      await _recorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          bitRate: 128000,
+          sampleRate: 44100,
+        ),
+        path: filePath,
+      );
 
-      _activeFieldKey = fieldKey;
-      _activeMode = VoiceSessionMode.offlineRecord;
-      _currentOfflinePath = fullPath;
-      _onOfflineFinished = onFinished;
-      _onError = onError;
+      _currentRecordingPath = filePath;
+      _isRecordingOffline = true;
       _recordingSeconds = 0;
 
-      _recordingTicker?.cancel();
-      _recordingTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      _recordTimer?.cancel();
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         _recordingSeconds++;
         notifyListeners();
       });
 
       notifyListeners();
-      return true;
     } catch (e) {
-      await stopCurrentSession();
-      onError?.call('No se pudo iniciar la grabación de audio offline.');
-      return false;
+      _isRecordingOffline = false;
+      _activeFieldKey = null;
+      _currentRecordingPath = null;
+      onError?.call('No se pudo iniciar la grabación offline: $e');
+      notifyListeners();
     }
   }
 
-  void _handleSpeechResult(SpeechRecognitionResult result) {
-    if (_activeMode != VoiceSessionMode.onlineSpeech) return;
-    _onSpeechResult?.call(result.recognizedWords, result.finalResult);
-  }
+  Future<String?> stopCurrentSession({bool notify = true}) async {
+    String? audioGuardado;
 
-  void _handleSpeechError(SpeechRecognitionError error) {
-    if (_activeMode != VoiceSessionMode.onlineSpeech) return;
-    final errCallback = _onError;
-    if (error.permanent) {
-      stopCurrentSession();
-      errCallback?.call('Dictado detenido (${error.errorMsg}).');
+    if (_isListeningOnline) {
+      try {
+        await _speech.stop();
+      } catch (_) {}
+      _isListeningOnline = false;
     }
-  }
 
-  void _handleSpeechStatus(String status) {
-    if (_activeMode != VoiceSessionMode.onlineSpeech) return;
-    if (status == 'done' || status == 'notListening') {
-      stopCurrentSession();
+    if (_isRecordingOffline) {
+      _recordTimer?.cancel();
+      _recordTimer = null;
+      try {
+        final stoppedPath = await _recorder.stop();
+        final finalPath = (stoppedPath != null && stoppedPath.isNotEmpty)
+            ? stoppedPath
+            : _currentRecordingPath;
+        if (finalPath != null && finalPath.isNotEmpty && await File(finalPath).exists()) {
+          audioGuardado = finalPath;
+          _activeOnOfflineAudioSaved?.call(finalPath);
+        }
+      } catch (_) {}
+      _isRecordingOffline = false;
+      _currentRecordingPath = null;
+      _recordingSeconds = 0;
     }
+
+    _activeFieldKey = null;
+    _activeController = null;
+    _activeOnOfflineAudioSaved = null;
+    _partialText = '';
+
+    if (notify) {
+      notifyListeners();
+    }
+    return audioGuardado;
   }
 
-  /// Elimina un archivo de audio local descartado por el médico
-  Future<void> eliminarArchivoAudio(String? path) async {
-    if (path == null || path.isEmpty) return;
+  Future<void> togglePlayPreview(
+    String audioPath, {
+    ValueChanged<String>? onError,
+  }) async {
+    if (audioPath.isEmpty) return;
+    final archivo = File(audioPath);
+    if (!await archivo.exists()) {
+      onError?.call('El archivo de audio grabado ya no existe.');
+      return;
+    }
+
     try {
-      final f = File(path);
+      _isPlayingPreview = true;
+      _playingAudioPath = audioPath;
+      notifyListeners();
+
+      await OpenFilex.open(audioPath);
+    } catch (e) {
+      onError?.call('No se pudo reproducir la nota de voz: $e');
+    } finally {
+      _isPlayingPreview = false;
+      _playingAudioPath = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> eliminarArchivoAudio(String? audioPath) async {
+    if (audioPath == null || audioPath.isEmpty) return;
+    try {
+      final f = File(audioPath);
       if (await f.exists()) {
         await f.delete();
       }
@@ -276,8 +309,8 @@ class VoiceDictationManager extends ChangeNotifier {
 
   @override
   void dispose() {
-    _recordingTicker?.cancel();
-    _audioRecorder.dispose();
+    _recordTimer?.cancel();
+    _recorder.dispose();
     super.dispose();
   }
 }
