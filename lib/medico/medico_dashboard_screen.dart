@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../core/api_service.dart';
+import '../core/connectivity_service.dart';
+import '../core/offline_database_service.dart';
+import '../core/offline_sync_service.dart';
 import '../core/theme_service.dart';
 import '../auth/login_screen.dart';
 import 'tabs/ajustes_medico_tab.dart';
@@ -18,7 +22,7 @@ class MedicoDashboardScreen extends StatefulWidget {
   const MedicoDashboardScreen({super.key, required this.usuario});
 
   @override
-  State<MedicoDashboardScreen> createState() => _MedicoDashboardScreenState();
+  State createState() => _MedicoDashboardScreenState();
 }
 
 class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
@@ -34,14 +38,13 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
   late DateTime _ahora;
   Timer? _relojTimer;
   late Map _usuarioActual;
+  int _ultimoPendientesSync = 0;
 
-  // Control de configuración obligatoria para médicos nuevos
   bool _verificandoConfiguracion = true;
   bool _configuracionObligatoriaCompleta = true;
   bool _estabaBloqueadoPreviamente = false;
   List _calendariosMedico = [];
 
-  // Datos operativos dinámicos del Home
   bool _cargandoHome = true;
   double _ingresosHoy = 0.0;
   int _pagosHoyCount = 0;
@@ -68,6 +71,8 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     if (uid > 0) return uid;
     return int.tryParse((_usuarioActual['id'] ?? '0').toString()) ?? 0;
   }
+
+  bool get _estaOnline => kIsWeb || ConnectivityService.instance.isOnline;
 
   bool get _profesionalesListo {
     final esp = (_usuarioActual['especialidad'] ?? '').toString().trim();
@@ -114,12 +119,10 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     return false;
   }
 
-  bool get _calendarioListo {
-    return _calendariosMedico.isNotEmpty;
-  }
+  bool get _calendarioListo => _calendariosMedico.isNotEmpty;
 
-  List<String> get _requisitosFaltantes {
-    final faltantes = <String>[];
+  List get _requisitosFaltantes {
+    final faltantes = [];
     if (!_profesionalesListo) faltantes.add('Datos Profesionales (Especialidad y MPPS/CMM)');
     if (!_fiscalesListo) faltantes.add('Datos Fiscales y Correlativos (RIF)');
     if (!_bancariosListo) faltantes.add('Datos Bancarios / Métodos de Cobro');
@@ -131,11 +134,30 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
 
   bool get _panelBloqueado => !_verificandoConfiguracion && !_configuracionObligatoriaCompleta;
 
+  void _onEstadoRedOSyncCambiado() {
+    if (!mounted) return;
+    if (!kIsWeb) {
+      final sync = OfflineSyncService.instance;
+      if (!sync.sincronizando && sync.pendientesCount < _ultimoPendientesSync) {
+        _ultimoPendientesSync = sync.pendientesCount;
+        unawaited(_cargarDatosOperativosHome());
+      } else {
+        _ultimoPendientesSync = sync.pendientesCount;
+      }
+    }
+    setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     _usuarioActual = Map.from(widget.usuario);
     _ahora = DateTime.now();
+    if (!kIsWeb) {
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      ConnectivityService.instance.addListener(_onEstadoRedOSyncCambiado);
+      OfflineSyncService.instance.addListener(_onEstadoRedOSyncCambiado);
+    }
     _relojTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && _indiceTab == 0) {
         setState(() => _ahora = DateTime.now());
@@ -143,15 +165,408 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
         _ahora = DateTime.now();
       }
     });
-    _cargarPerfilMedicoInicial();
-    _cargarTasaBcv();
-    _cargarDatosOperativosHome();
+    unawaited(_cargarPerfilMedicoInicial());
+    unawaited(_cargarTasaBcv());
+    unawaited(_cargarDatosOperativosHome());
   }
 
   @override
   void dispose() {
+    if (!kIsWeb) {
+      ConnectivityService.instance.removeListener(_onEstadoRedOSyncCambiado);
+      OfflineSyncService.instance.removeListener(_onEstadoRedOSyncCambiado);
+    }
     _relojTimer?.cancel();
     super.dispose();
+  }
+
+  Future _guardarCacheHomeLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_home_medico',
+        registro: {
+          'medico_id': _medicoId,
+          'tasa_bcv_texto': _tasaBcvTexto,
+          'kpis_json': jsonEncode({
+            'ingresos_hoy': _ingresosHoy,
+            'pagos_hoy_count': _pagosHoyCount,
+            'ingresos_semana': _ingresosSemana,
+            'ingresos_mes': _ingresosMes,
+            'citas_semana_count': _citasSemanaCount,
+            'total_pacientes_count': _totalPacientesCount,
+          }),
+          'agendadas_hoy_json': jsonEncode(_citasAgendadasHoy),
+          'atendidas_hoy_json': jsonEncode(_citasAtendidasHoy),
+          'pacientes_mapa_json': jsonEncode(
+            _pacientesPorId.map((k, v) => MapEntry(k.toString(), v)),
+          ),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future _leerCacheHomeLocal() async {
+    if (kIsWeb || _medicoId <= 0) return false;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_home_medico',
+        columnaClave: 'medico_id',
+        valorClave: _medicoId,
+      );
+      if (snap is! Map) return false;
+
+      final kpis = jsonDecode((snap['kpis_json'] ?? '{}').toString());
+      final agendadas = jsonDecode((snap['agendadas_hoy_json'] ?? '[]').toString());
+      final atendidas = jsonDecode((snap['atendidas_hoy_json'] ?? '[]').toString());
+      final pacMapaRaw = jsonDecode((snap['pacientes_mapa_json'] ?? '{}').toString());
+
+      final Map mapaPacientes = {};
+      if (pacMapaRaw is Map) {
+        pacMapaRaw.forEach((k, v) {
+          final idInt = int.tryParse(k.toString());
+          if (idInt != null && v is Map) {
+            mapaPacientes[idInt] = Map.from(v);
+          }
+        });
+      }
+
+      if (!mounted) return false;
+      setState(() {
+        final tasaGuardada = (snap['tasa_bcv_texto'] ?? '').toString().trim();
+        if (tasaGuardada.isNotEmpty) {
+          _tasaBcvTexto = tasaGuardada;
+        }
+        if (kpis is Map) {
+          _ingresosHoy = double.tryParse((kpis['ingresos_hoy'] ?? '0').toString()) ?? 0.0;
+          _pagosHoyCount = int.tryParse((kpis['pagos_hoy_count'] ?? '0').toString()) ?? 0;
+          _ingresosSemana = double.tryParse((kpis['ingresos_semana'] ?? '0').toString()) ?? 0.0;
+          _ingresosMes = double.tryParse((kpis['ingresos_mes'] ?? '0').toString()) ?? 0.0;
+          _citasSemanaCount = int.tryParse((kpis['citas_semana_count'] ?? '0').toString()) ?? 0;
+          _totalPacientesCount = int.tryParse((kpis['total_pacientes_count'] ?? '0').toString()) ?? 0;
+        }
+        if (agendadas is List) _citasAgendadasHoy = List.from(agendadas);
+        if (atendidas is List) _citasAtendidasHoy = List.from(atendidas);
+        _pacientesPorId = mapaPacientes;
+        _cargandoHome = false;
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future _sincronizarAhoraManual() async {
+    if (kIsWeb) return;
+    final res = await OfflineSyncService.instance.sincronizarTodoPendiente(
+      incluirErroresPrevios: true,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text((res['mensaje'] ?? 'Sincronización completada').toString()),
+        backgroundColor: res['status'] == 'success'
+            ? AppThemeController.instance.primary
+            : Colors.orange.shade800,
+      ),
+    );
+    final sincronizados = int.tryParse((res['sincronizados'] ?? '0').toString()) ?? 0;
+    if (sincronizados > 0) {
+      unawaited(_cargarDatosOperativosHome());
+    }
+  }
+
+  String _descripcionAmigableOperacion(String tipo) {
+    switch (tipo) {
+      case 'crear_paciente_medico':
+        return 'Registro de nuevo paciente';
+      case 'editar_paciente_medico':
+        return 'Actualización de ficha de paciente';
+      case 'agendar_cita_medico':
+        return 'Agendamiento de cita médica';
+      case 'cambiar_estado_cita_medico':
+        return 'Cambio de estatus de cita';
+      case 'guardar_historia_clinica':
+        return 'Guardado de historia clínica y consulta';
+      case 'subir_archivo_consulta':
+        return 'Adjunto / archivo clínico de consulta';
+      case 'crear_servicio_medico':
+        return 'Creación de servicio médico';
+      case 'editar_servicio_medico':
+        return 'Edición de servicio médico';
+      case 'eliminar_servicio_medico':
+        return 'Eliminación de servicio médico';
+      case 'guardar_presupuesto_medico':
+        return 'Generación de presupuesto';
+      case 'registrar_movimiento_finanzas':
+        return 'Registro de ingreso/egreso financiero';
+      case 'aprobar_pago_cxc':
+        return 'Aprobación de cuota financiada';
+      case 'rechazar_pago_cxc':
+        return 'Rechazo de cuota financiada';
+      case 'guardar_ajustes_medico':
+        return 'Actualización de configuración del consultorio';
+      default:
+        return tipo.replaceAll('_', ' ');
+    }
+  }
+
+  Future<void> _mostrarModalColaSincronizacion(AppThemeController tema) async {
+    if (kIsWeb) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return FutureBuilder<List>(
+              future: OfflineSyncService.instance.obtenerDetalleColaPendiente(),
+              builder: (ctx, snapshot) {
+                final items = snapshot.data ?? [];
+                final sync = OfflineSyncService.instance;
+                final online = _estaOnline;
+
+                return AlertDialog(
+                  backgroundColor: tema.surface,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                  title: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: (online ? tema.primary : Colors.orange.shade700)
+                              .withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          online ? Icons.cloud_sync_rounded : Icons.wifi_off_rounded,
+                          color: online ? tema.primary : Colors.orange.shade800,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Estado de Sincronización',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                                color: tema.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              online
+                                  ? 'Conectado a internet • ${items.length} operación(es) en cola'
+                                  : 'Sin conexión • ${items.length} operación(es) guardada(s) localmente',
+                              style: TextStyle(fontSize: 12, color: tema.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: Icon(Icons.close, color: tema.textSecondary),
+                      ),
+                    ],
+                  ),
+                  content: SizedBox(
+                    width: 520,
+                    child: snapshot.connectionState == ConnectionState.waiting
+                        ? const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 28),
+                            child: Center(child: CircularProgressIndicator()),
+                          )
+                        : items.isEmpty
+                            ? Container(
+                                padding: const EdgeInsets.all(20),
+                                decoration: BoxDecoration(
+                                  color: Colors.green.shade50,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.green.shade200),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.check_circle_rounded,
+                                        color: Colors.green.shade700, size: 24),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Todos tus registros clínicos, citas y movimientos están sincronizados al 100% con el servidor.',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.green.shade900,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : ConstrainedBox(
+                                constraints: const BoxConstraints(maxHeight: 340),
+                                child: ListView.separated(
+                                  shrinkWrap: true,
+                                  itemCount: items.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                  itemBuilder: (_, i) {
+                                    final op = items[i];
+                                    final tabla = (op['tabla'] ?? 'cola_acciones_offline').toString();
+                                    final idOp = int.tryParse((op['id'] ?? '0').toString()) ?? 0;
+                                    final tituloRaw = (op['titulo'] ?? '').toString();
+                                    final titulo = tabla == 'cola_historias_dia'
+                                        ? tituloRaw
+                                        : _descripcionAmigableOperacion(tituloRaw);
+                                    final estatus = (op['estatus'] ?? 'pendiente_sync').toString();
+                                    final err = (op['mensaje_error'] ?? '').toString().trim();
+                                    final fecha = (op['fecha_creacion'] ?? '').toString();
+                                    final esError = estatus == 'error' || estatus == 'conflicto';
+
+                                    return Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: tema.background,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: esError
+                                              ? Colors.red.shade300
+                                              : tema.borderSoft,
+                                        ),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Icon(
+                                                esError
+                                                    ? Icons.error_outline_rounded
+                                                    : Icons.schedule_send_rounded,
+                                                size: 18,
+                                                color: esError
+                                                    ? Colors.red.shade700
+                                                    : tema.primary,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  titulo,
+                                                  style: TextStyle(
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: tema.textPrimary,
+                                                  ),
+                                                ),
+                                              ),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 8, vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: esError
+                                                      ? Colors.red.shade50
+                                                      : Colors.amber.shade50,
+                                                  borderRadius: BorderRadius.circular(8),
+                                                ),
+                                                child: Text(
+                                                  estatus == 'conflicto'
+                                                      ? 'Conflicto'
+                                                      : (esError ? 'Error de envío' : 'Pendiente'),
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: esError
+                                                        ? Colors.red.shade800
+                                                        : Colors.amber.shade900,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (fecha.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Registrado: ${fecha.replaceFirst('T', ' ').split('.').first}',
+                                              style: TextStyle(
+                                                  fontSize: 11.5, color: tema.textSecondary),
+                                            ),
+                                          ],
+                                          if (err.isNotEmpty) ...[
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              'Detalle: $err',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: Colors.red.shade800,
+                                              ),
+                                            ),
+                                          ],
+                                          const SizedBox(height: 8),
+                                          Row(
+                                            mainAxisAlignment: MainAxisAlignment.end,
+                                            children: [
+                                              TextButton.icon(
+                                                style: TextButton.styleFrom(
+                                                  foregroundColor: Colors.red.shade700,
+                                                  visualDensity: VisualDensity.compact,
+                                                ),
+                                                onPressed: idOp <= 0
+                                                    ? null
+                                                    : () async {
+                                                        await OfflineSyncService.instance
+                                                            .descartarItemCola(
+                                                          tabla: tabla,
+                                                          id: idOp,
+                                                        );
+                                                        setModalState(() {});
+                                                        if (mounted) setState(() {});
+                                                      },
+                                                icon: const Icon(Icons.delete_outline, size: 16),
+                                                label: const Text('Descartar',
+                                                    style: TextStyle(fontSize: 12)),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cerrar'),
+                    ),
+                    if (items.isNotEmpty)
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: tema.primary,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: (!online || sync.sincronizando)
+                            ? null
+                            : () async {
+                                await _sincronizarAhoraManual();
+                                setModalState(() {});
+                              },
+                        icon: const Icon(Icons.sync_rounded, size: 17),
+                        label: Text(
+                          sync.sincronizando ? 'Sincronizando...' : 'Sincronizar ahora',
+                        ),
+                      ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
   }
 
   void _evaluarEstadoConfiguracion({bool mostrarModalFelicitacion = false}) {
@@ -174,7 +589,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
       });
 
       if (veniaDeBloqueo) {
-        _cargarDatosOperativosHome();
+        unawaited(_cargarDatosOperativosHome());
         if (mostrarModalFelicitacion && mounted) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _mostrarDialogoBienvenidaCompleta();
@@ -272,6 +687,41 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
       return;
     }
 
+    if (!kIsWeb) {
+      try {
+        final cachePerfil = await OfflineDatabaseService.instance.obtenerPerfilCache(_medicoId);
+        if (cachePerfil is Map && cachePerfil['datos'] is Map) {
+          _usuarioActual.addAll(Map.from(cachePerfil['datos'] as Map));
+        }
+        final cacheExtras = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+          tabla: 'cache_paciente_datos',
+          columnaClave: 'clave',
+          valorClave: 'ajustes_extras_medico_$_medicoId',
+        );
+        if (cacheExtras is Map && cacheExtras['datos_json'] != null) {
+          final extras = jsonDecode(cacheExtras['datos_json'].toString());
+          if (extras is Map && extras['calendarios'] is List) {
+            _calendariosMedico = List.from(extras['calendarios'] as List);
+          }
+        }
+        if (_requisitosFaltantes.isEmpty && mounted) {
+          setState(() {
+            _verificandoConfiguracion = false;
+            _configuracionObligatoriaCompleta = true;
+          });
+        }
+      } catch (_) {}
+    }
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (mounted) {
+        setState(() => _verificandoConfiguracion = false);
+        _evaluarEstadoConfiguracion(mostrarModalFelicitacion: false);
+      }
+      return;
+    }
+
     final res = await ApiService.obtenerAjustesMedico(_medicoId);
     if (!mounted) return;
 
@@ -349,11 +799,19 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
       _soloVerHistorialPaciente = (nuevoIndice == 4) ? soloVerHistorial : false;
     });
     if (nuevoIndice == 0) {
-      _cargarDatosOperativosHome();
+      unawaited(_cargarDatosOperativosHome());
     }
   }
 
   Future _cargarTasaBcv() async {
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (mounted && _tasaBcvTexto == 'Cargando...') {
+        setState(() => _tasaBcvTexto = 'Sin conexión');
+      }
+      return;
+    }
+
     final res = await ApiService.obtenerCatalogos();
     if (!mounted) return;
     setState(() {
@@ -371,10 +829,11 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
         } else {
           _tasaBcvTexto = 'Sin registro';
         }
-      } else {
+      } else if (_tasaBcvTexto == 'Cargando...') {
         _tasaBcvTexto = 'Sin conexión';
       }
     });
+    await _guardarCacheHomeLocal();
   }
 
   String _formatearDuracion(int totalSegundos) {
@@ -387,7 +846,17 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
 
   Future _cargarDatosOperativosHome() async {
     if (_medicoId <= 0) return;
-    setState(() => _cargandoHome = true);
+
+    final tieneCache = await _leerCacheHomeLocal();
+    if (!tieneCache && mounted) {
+      setState(() => _cargandoHome = true);
+    }
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (mounted) setState(() => _cargandoHome = false);
+      return;
+    }
 
     final results = await Future.wait([
       ApiService.obtenerFinanzasMedico(medicoId: _medicoId),
@@ -499,18 +968,27 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
       }
     }
 
-    setState(() {
-      _ingresosHoy = ingHoy;
-      _pagosHoyCount = pagosHoy;
-      _ingresosSemana = ingSem;
-      _ingresosMes = ingMes;
-      _citasSemanaCount = citasSem;
-      _totalPacientesCount = totalPac;
-      _citasAgendadasHoy = agendadasHoy;
-      _citasAtendidasHoy = atendidasHoy;
-      _pacientesPorId = mapaPacientes;
-      _cargandoHome = false;
-    });
+    final algunaExitosa = (resFin is Map && resFin['status'] == 'success') ||
+        (resCitas is Map && resCitas['status'] == 'success') ||
+        (resPac is Map && resPac['status'] == 'success');
+
+    if (algunaExitosa) {
+      setState(() {
+        _ingresosHoy = ingHoy;
+        _pagosHoyCount = pagosHoy;
+        _ingresosSemana = ingSem;
+        _ingresosMes = ingMes;
+        _citasSemanaCount = citasSem;
+        _totalPacientesCount = totalPac;
+        _citasAgendadasHoy = agendadasHoy;
+        _citasAtendidasHoy = atendidasHoy;
+        _pacientesPorId = mapaPacientes;
+        _cargandoHome = false;
+      });
+      await _guardarCacheHomeLocal();
+    } else if (mounted) {
+      setState(() => _cargandoHome = false);
+    }
   }
 
   String _capitalizar(String texto) {
@@ -574,7 +1052,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: List.generate(_itemsMenu.length, (index) {
-                final item = _itemsMenu[index];
+                final item = _itemsMenu[index] as Map;
                 final activo = _indiceTab == index;
                 final bloqueado = _panelBloqueado && index != 6;
                 return ListTile(
@@ -585,7 +1063,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                         : (activo ? tema.primary : tema.textSecondary),
                   ),
                   title: Text(
-                    item['label'] as String,
+                    item['label'].toString(),
                     style: TextStyle(
                       fontWeight: activo ? FontWeight.bold : FontWeight.w500,
                       color: bloqueado
@@ -841,6 +1319,133 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
     );
   }
 
+  Widget _construirChipEstadoOfflineYSync(AppThemeController tema) {
+    if (kIsWeb) return const SizedBox.shrink();
+
+    final sync = OfflineSyncService.instance;
+    final online = _estaOnline;
+    final errores = sync.erroresCount;
+    final pendientes = sync.pendientesCount + errores;
+    final sincronizando = sync.sincronizando;
+
+    if (online && pendientes == 0 && !sincronizando) {
+      return InkWell(
+        onTap: () => _mostrarModalColaSincronizacion(tema),
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.green.shade50,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.green.shade300),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.cloud_done_rounded, size: 15, color: Colors.green.shade700),
+              const SizedBox(width: 5),
+              Text(
+                'En línea',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.green.shade800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final Color bg = errores > 0
+        ? Colors.red.shade50
+        : (!online ? Colors.orange.shade50 : Colors.blue.shade50);
+    final Color border = errores > 0
+        ? Colors.red.shade300
+        : (!online ? Colors.orange.shade300 : Colors.blue.shade300);
+    final Color fg = errores > 0
+        ? Colors.red.shade900
+        : (!online ? Colors.orange.shade900 : Colors.blue.shade900);
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        InkWell(
+          onTap: () => _mostrarModalColaSincronizacion(tema),
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: border),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (sincronizando)
+                  SizedBox(
+                    width: 13,
+                    height: 13,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+                  )
+                else
+                  Icon(
+                    errores > 0
+                        ? Icons.warning_amber_rounded
+                        : (!online ? Icons.wifi_off_rounded : Icons.cloud_sync_rounded),
+                    size: 15,
+                    color: fg,
+                  ),
+                const SizedBox(width: 6),
+                Text(
+                  sincronizando
+                      ? 'Sincronizando...'
+                      : (!online
+                          ? (pendientes > 0 ? 'Sin conexión ($pendientes pend.)' : 'Sin conexión')
+                          : (errores > 0
+                              ? '$pendientes pend. ($errores conflicto)'
+                              : '$pendientes pendiente(s)')),
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: fg),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (online && pendientes > 0 && !sincronizando)
+          InkWell(
+            onTap: _sincronizarAhoraManual,
+            borderRadius: BorderRadius.circular(20),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: tema.primary,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.sync_rounded, size: 14, color: Colors.white),
+                  SizedBox(width: 4),
+                  Text(
+                    'Sincronizar ahora',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
@@ -882,6 +1487,14 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
               foregroundColor: Colors.white,
               title: const Text('GinevApp Médico', style: TextStyle(fontWeight: FontWeight.bold)),
               actions: [
+                if (!kIsWeb)
+                  IconButton(
+                    icon: Icon(
+                      _estaOnline ? Icons.cloud_sync_outlined : Icons.wifi_off_rounded,
+                    ),
+                    tooltip: 'Estado de sincronización',
+                    onPressed: () => _mostrarModalColaSincronizacion(tema),
+                  ),
                 if (!_panelBloqueado)
                   IconButton(
                     icon: const Icon(Icons.menu),
@@ -937,24 +1550,24 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
               },
               destinations: [
                 NavigationDestination(
-                  icon: Icon(_itemsMenu[0]['icono'] as IconData, color: tema.textSecondary),
-                  selectedIcon: Icon(_itemsMenu[0]['icono'] as IconData, color: tema.primary),
-                  label: _itemsMenu[0]['label'] as String,
+                  icon: Icon((_itemsMenu[0] as Map)['icono'] as IconData, color: tema.textSecondary),
+                  selectedIcon: Icon((_itemsMenu[0] as Map)['icono'] as IconData, color: tema.primary),
+                  label: (_itemsMenu[0] as Map)['label'].toString(),
                 ),
                 NavigationDestination(
-                  icon: Icon(_itemsMenu[1]['icono'] as IconData, color: tema.textSecondary),
-                  selectedIcon: Icon(_itemsMenu[1]['icono'] as IconData, color: tema.primary),
-                  label: _itemsMenu[1]['label'] as String,
+                  icon: Icon((_itemsMenu[1] as Map)['icono'] as IconData, color: tema.textSecondary),
+                  selectedIcon: Icon((_itemsMenu[1] as Map)['icono'] as IconData, color: tema.primary),
+                  label: (_itemsMenu[1] as Map)['label'].toString(),
                 ),
                 NavigationDestination(
-                  icon: Icon(_itemsMenu[2]['icono'] as IconData, color: tema.textSecondary),
-                  selectedIcon: Icon(_itemsMenu[2]['icono'] as IconData, color: tema.primary),
-                  label: _itemsMenu[2]['label'] as String,
+                  icon: Icon((_itemsMenu[2] as Map)['icono'] as IconData, color: tema.textSecondary),
+                  selectedIcon: Icon((_itemsMenu[2] as Map)['icono'] as IconData, color: tema.primary),
+                  label: (_itemsMenu[2] as Map)['label'].toString(),
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.apps_rounded, color: _indiceTab >= 3 ? tema.primary : tema.textSecondary),
                   selectedIcon: Icon(Icons.apps_rounded, color: tema.primary),
-                  label: _indiceTab >= 3 ? (_itemsMenu[_indiceTab]['label'] as String) : 'Más',
+                  label: _indiceTab >= 3 ? ((_itemsMenu[_indiceTab] as Map)['label'].toString()) : 'Más',
                 ),
               ],
             ),
@@ -1010,7 +1623,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
           key: ValueKey('finanzas-presupuesto-$_abrirPresupuesto'),
           usuario: _usuarioActual,
           abrirPresupuestoInicial: _abrirPresupuesto,
-          onTasaActualizada: _cargarTasaBcv,
+          onTasaActualizada: () => unawaited(_cargarTasaBcv()),
         );
       case 6:
         return AjustesMedicoTab(
@@ -1029,8 +1642,9 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
           },
         );
       default:
-        final label = _itemsMenu[tabEfectivo]['label'] as String;
-        final icono = _itemsMenu[tabEfectivo]['icono'] as IconData;
+        final item = _itemsMenu[tabEfectivo] as Map;
+        final label = item['label'].toString();
+        final icono = item['icono'] as IconData;
         return Container(
           padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
           decoration: BoxDecoration(
@@ -1189,9 +1803,17 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                   'Panel de control médico centralizado • Especialidad: $especialidad',
                   style: TextStyle(fontSize: 13, color: tema.textSecondary),
                 ),
+                if (!esEscritorio && !kIsWeb) ...[
+                  const SizedBox(height: 8),
+                  _construirChipEstadoOfflineYSync(tema),
+                ],
               ],
             ),
           ),
+          if (!kIsWeb && esEscritorio) ...[
+            _construirChipEstadoOfflineYSync(tema),
+            const SizedBox(width: 10),
+          ],
           if (esEscritorio)
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
@@ -1218,7 +1840,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
         spacing: 8,
         runSpacing: 8,
         children: List.generate(_itemsMenu.length, (index) {
-          final item = _itemsMenu[index];
+          final item = _itemsMenu[index] as Map;
           final activo = _indiceTab == index;
           final bloqueado = _panelBloqueado && index != 6;
           return InkWell(
@@ -1242,7 +1864,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      item['label'] as String,
+                      item['label'].toString(),
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
                     ),
                   ],
@@ -1272,7 +1894,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
             const SizedBox(width: 8),
             IconButton(
               tooltip: 'Actualizar métricas',
-              onPressed: _cargandoHome ? null : _cargarDatosOperativosHome,
+              onPressed: _cargandoHome ? null : () => unawaited(_cargarDatosOperativosHome()),
               icon: _cargandoHome
                   ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: tema.primary))
                   : Icon(Icons.refresh, size: 20, color: tema.primary),
@@ -1792,8 +2414,8 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
             crossAxisSpacing: 10,
             mainAxisSpacing: 10,
             childAspectRatio: 3.1,
-            children: acciones.map((rawAcc) {
-              final acc = rawAcc as Map;
+            children: acciones.map((raw) {
+              final acc = raw as Map;
               return ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: tema.primary,
@@ -1810,7 +2432,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
                 ),
                 icon: Icon(acc['icono'] as IconData, size: 16),
                 label: Text(
-                  acc['label'] as String,
+                  acc['label'].toString(),
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   overflow: TextOverflow.ellipsis,
                 ),

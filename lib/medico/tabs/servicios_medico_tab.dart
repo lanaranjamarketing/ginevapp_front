@@ -1,5 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_database_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 
 class ServiciosMedicoTab extends StatefulWidget {
@@ -11,16 +17,18 @@ class ServiciosMedicoTab extends StatefulWidget {
   });
 
   @override
-  State createState() => _ServiciosMedicoTabState();
+  State<ServiciosMedicoTab> createState() => _ServiciosMedicoTabState();
 }
 
-class _ServiciosMedicoTabState extends State {
+class _ServiciosMedicoTabState extends State<ServiciosMedicoTab> {
   bool _cargando = true;
+  bool _modoOffline = false;
   bool _guardando = false;
   bool _mostrarFormulario = false;
 
-  List _items = [];
+  List<dynamic> _items = [];
   int? _editandoId;
+  int _ultimoPendientesSync = 0;
 
   // Controladores de formulario
   String _tipoSeleccionado = 'servicio'; // 'servicio' | 'combo'
@@ -30,27 +38,45 @@ class _ServiciosMedicoTabState extends State {
   bool _permiteFinanciamiento = false;
   final _cuotasCtrl = TextEditingController(text: '3');
   final String _frecuenciaCuotas = 'semanal';
-  final Set _comboServiciosIds = {};
-
-  Map get _usuarioActual => (widget as ServiciosMedicoTab).usuario;
+  final Set<int> _comboServiciosIds = {};
 
   int get _medicoId {
-    final uid = int.tryParse((_usuarioActual['user_id'] ?? '0').toString()) ?? 0;
+    final uid = int.tryParse((widget.usuario['user_id'] ?? '0').toString()) ?? 0;
     if (uid > 0) return uid;
-    return int.tryParse((_usuarioActual['id'] ?? '0').toString()) ?? 0;
+    return int.tryParse((widget.usuario['id'] ?? '0').toString()) ?? 0;
   }
 
-  List get _serviciosIndividuales =>
-      _items.where((e) => (e['tipo'] ?? 'servicio').toString() == 'servicio').toList();
+  String get _claveCacheServicios => 'servicios_medico_$_medicoId';
+
+  List<dynamic> get _serviciosIndividuales =>
+      _items.where((e) => e is Map && (e['tipo'] ?? 'servicio').toString() == 'servicio').toList();
+
+  void _onEstadoSyncCambiado() {
+    if (!mounted || kIsWeb) return;
+    final sync = OfflineSyncService.instance;
+    if (!sync.sincronizando && sync.pendientesCount < _ultimoPendientesSync) {
+      _ultimoPendientesSync = sync.pendientesCount;
+      unawaited(_cargarServicios());
+    } else {
+      _ultimoPendientesSync = sync.pendientesCount;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb) {
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      OfflineSyncService.instance.addListener(_onEstadoSyncCambiado);
+    }
     _cargarServicios();
   }
 
   @override
   void dispose() {
+    if (!kIsWeb) {
+      OfflineSyncService.instance.removeListener(_onEstadoSyncCambiado);
+    }
     _nombreCtrl.dispose();
     _descripcionCtrl.dispose();
     _precioCtrl.dispose();
@@ -70,15 +96,85 @@ class _ServiciosMedicoTabState extends State {
     return c < 1 ? 1 : c;
   }
 
-  Future _cargarServicios() async {
-    setState(() => _cargando = true);
-    final res = await ApiService.obtenerServiciosMedico(_medicoId);
+  Future<void> _cargarDesdeCacheLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_citas',
+        columnaClave: 'clave',
+        valorClave: _claveCacheServicios,
+      );
+      if (snap == null || snap['datos_json'] == null || !mounted) return;
+      final decoded = jsonDecode(snap['datos_json'].toString());
+      if (decoded is List && decoded.isNotEmpty) {
+        setState(() {
+          _items = List<dynamic>.from(decoded);
+          _cargando = false;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistirSnapshotServiciosLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      final limpia = _items
+          .whereType()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_citas',
+        registro: {
+          'clave': _claveCacheServicios,
+          'usuario_id': _medicoId,
+          'rol': 'medico_servicios',
+          'datos_json': jsonEncode(limpia),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _cargarServicios() async {
+    if (_items.isEmpty) {
+      setState(() => _cargando = true);
+    }
+
+    await _cargarDesdeCacheLocal();
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      setState(() {
+        _modoOffline = !kIsWeb;
+        _cargando = false;
+      });
+      return;
+    }
+
+    dynamic res;
+    bool falloRed = false;
+    try {
+      res = await ApiService.obtenerServiciosMedico(_medicoId);
+    } catch (_) {
+      falloRed = true;
+    }
     if (!mounted) return;
 
-    if (res['status'] == 'success' && res['data'] is List) {
-      _items = List.from(res['data']);
+    if (res is Map && res['status'] == 'success' && res['data'] is List) {
+      _items = List<dynamic>.from(res['data']);
+      await _persistirSnapshotServiciosLocal();
+      setState(() {
+        _modoOffline = false;
+        _cargando = false;
+      });
+    } else {
+      falloRed = true;
+      setState(() {
+        _modoOffline = !kIsWeb && falloRed;
+        _cargando = false;
+      });
     }
-    setState(() => _cargando = false);
   }
 
   void _notificar(String msg, {bool esError = false}) {
@@ -141,7 +237,54 @@ class _ServiciosMedicoTabState extends State {
     });
   }
 
-  Future _guardarServicio() async {
+  Future<void> _guardarServicioOfflineLocal(Map<String, dynamic> payload) async {
+    final payloadCola = Map<String, dynamic>.from(payload);
+    // Si es un ID temporal negativo creado offline, no lo enviamos como ID existente al servidor
+    if (_editandoId != null && _editandoId! < 0) {
+      payloadCola.remove('id');
+    }
+
+    await OfflineSyncService.instance.encolarOperacion(
+      tipoAccion: 'guardar_servicio',
+      endpoint: '/servicios',
+      metodo: 'POST',
+      payload: payloadCola,
+    );
+    _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+
+    final int idFinal = _editandoId ?? -DateTime.now().millisecondsSinceEpoch;
+    final registroLocal = <String, dynamic>{
+      ...payload,
+      'id': idFinal,
+      'estado': 'activo',
+      'pendiente_sync': 1,
+    };
+
+    setState(() {
+      if (_editandoId != null) {
+        final idx = _items.indexWhere(
+          (e) => e is Map && int.tryParse((e['id'] ?? '0').toString()) == _editandoId,
+        );
+        if (idx >= 0) {
+          final anterior = Map<String, dynamic>.from(_items[idx] as Map);
+          registroLocal['estado'] = anterior['estado'] ?? 'activo';
+          _items[idx] = registroLocal;
+        } else {
+          _items = [registroLocal, ..._items];
+        }
+      } else {
+        _items = [registroLocal, ..._items];
+      }
+      _editandoId = null;
+      _mostrarFormulario = false;
+      _modoOffline = true;
+    });
+
+    await _persistirSnapshotServiciosLocal();
+    _notificar('Sin conexión: servicio guardado offline y encolado para sincronizar');
+  }
+
+  Future<void> _guardarServicio() async {
     final nombre = _nombreCtrl.text.trim();
     if (nombre.isEmpty) {
       _notificar('El nombre del servicio o combo es obligatorio', esError: true);
@@ -162,8 +305,7 @@ class _ServiciosMedicoTabState extends State {
       return;
     }
 
-    setState(() => _guardando = true);
-    final res = await ApiService.guardarServicioMedico({
+    final payload = <String, dynamic>{
       if (_editandoId != null) 'id': _editandoId,
       'medico_id': _medicoId,
       'tipo': _tipoSeleccionado,
@@ -173,36 +315,88 @@ class _ServiciosMedicoTabState extends State {
       'permite_financiamiento': _permiteFinanciamiento ? 1 : 0,
       'cantidad_cuotas': cuotasFinales,
       'frecuencia_cuotas': _frecuenciaCuotas,
-      'items_combo': _tipoSeleccionado == 'combo' ? _comboServiciosIds.toList() : [],
-    });
+      'items_combo': _tipoSeleccionado == 'combo' ? _comboServiciosIds.toList() : <int>[],
+    };
+
+    setState(() => _guardando = true);
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      setState(() => _guardando = false);
+      await _guardarServicioOfflineLocal(payload);
+      return;
+    }
+
+    dynamic res;
+    try {
+      res = await ApiService.guardarServicioMedico(payload);
+    } catch (_) {
+      res = null;
+    }
+    if (!mounted) return;
     setState(() => _guardando = false);
 
-    if (res['status'] == 'success') {
-      _notificar(res['mensaje'] ?? 'Guardado correctamente');
+    if (res is Map && res['status'] == 'success') {
+      _notificar((res['mensaje'] ?? 'Guardado correctamente').toString());
       _cancelarFormulario();
+      setState(() => _modoOffline = false);
       await _cargarServicios();
+    } else if (!kIsWeb && (res == null || (res is Map && (res['mensaje'] ?? '').toString().contains('Error de conexión')))) {
+      await _guardarServicioOfflineLocal(payload);
     } else {
-      _notificar(res['mensaje'] ?? 'Error al guardar registro', esError: true);
+      _notificar(((res is Map ? res['mensaje'] : null) ?? 'Error al guardar registro').toString(), esError: true);
     }
   }
 
-  Future _cambiarEstado(Map item, bool activo) async {
-    final id = int.tryParse(item['id'].toString()) ?? 0;
-    if (id <= 0) return;
+  Future<void> _cambiarEstado(Map item, bool activo) async {
+    final id = int.tryParse((item['id'] ?? '0').toString()) ?? 0;
+    if (id == 0) return;
 
     final nuevoEstado = activo ? 'activo' : 'inactivo';
     setState(() {
       item['estado'] = nuevoEstado;
+      if (!kIsWeb) item['pendiente_sync'] = 1;
     });
+    await _persistirSnapshotServiciosLocal();
 
-    final res = await ApiService.cambiarEstadoServicioMedico(id, _medicoId, nuevoEstado);
-    if (res['status'] != 'success') {
-      _notificar(res['mensaje'] ?? 'No se pudo cambiar el estatus', esError: true);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (hayRed && id > 0) {
+      dynamic res;
+      try {
+        res = await ApiService.cambiarEstadoServicioMedico(id, _medicoId, nuevoEstado);
+      } catch (_) {
+        res = null;
+      }
+
+      if (res is Map && res['status'] == 'success') {
+        if (mounted) {
+          setState(() => item['pendiente_sync'] = 0);
+          await _persistirSnapshotServiciosLocal();
+        }
+        return;
+      }
+    }
+
+    if (!kIsWeb && id > 0) {
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'cambiar_estado_servicio',
+        endpoint: '/servicios/estado',
+        metodo: 'POST',
+        payload: {
+          'id': id,
+          'medico_id': _medicoId,
+          'estado': nuevoEstado,
+        },
+      );
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      _notificar('Estatus "$nuevoEstado" guardado offline para sincronizar');
+    } else if (kIsWeb) {
+      _notificar('No se pudo cambiar el estatus', esError: true);
       await _cargarServicios();
     }
   }
 
-  Future _confirmarEliminar(Map item) async {
+  Future<void> _confirmarEliminar(Map item) async {
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -221,13 +415,47 @@ class _ServiciosMedicoTabState extends State {
 
     if (confirmar != true) return;
 
-    final id = int.tryParse(item['id'].toString()) ?? 0;
-    final res = await ApiService.eliminarServicioMedico(id, _medicoId);
-    if (res['status'] == 'success') {
-      _notificar(res['mensaje'] ?? 'Registro eliminado');
-      await _cargarServicios();
-    } else {
-      _notificar(res['mensaje'] ?? 'Error al eliminar', esError: true);
+    final id = int.tryParse((item['id'] ?? '0').toString()) ?? 0;
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (hayRed && id > 0) {
+      dynamic res;
+      try {
+        res = await ApiService.eliminarServicioMedico(id, _medicoId);
+      } catch (_) {
+        res = null;
+      }
+      if (!mounted) return;
+
+      if (res is Map && res['status'] == 'success') {
+        _notificar((res['mensaje'] ?? 'Registro eliminado').toString());
+        await _cargarServicios();
+        return;
+      } else if (kIsWeb) {
+        _notificar(((res is Map ? res['mensaje'] : null) ?? 'Error al eliminar').toString(), esError: true);
+        return;
+      }
+    }
+
+    if (!kIsWeb) {
+      setState(() {
+        _items.removeWhere((e) => e is Map && int.tryParse((e['id'] ?? '0').toString()) == id);
+      });
+      await _persistirSnapshotServiciosLocal();
+
+      if (id > 0) {
+        await OfflineSyncService.instance.encolarOperacion(
+          tipoAccion: 'eliminar_servicio',
+          endpoint: '/servicios',
+          metodo: 'DELETE',
+          payload: {
+            'id': id,
+            'medico_id': _medicoId,
+          },
+        );
+        _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      }
+      _notificar('Registro eliminado localmente (se sincronizará al recuperar red)');
     }
   }
 
@@ -238,7 +466,7 @@ class _ServiciosMedicoTabState extends State {
     for (final idRaw in raw) {
       final idBuscado = int.tryParse(idRaw.toString());
       final encontrado = _items.firstWhere(
-        (e) => int.tryParse(e['id'].toString()) == idBuscado,
+        (e) => e is Map && int.tryParse((e['id'] ?? '0').toString()) == idBuscado,
         orElse: () => null,
       );
       if (encontrado != null) {
@@ -277,6 +505,30 @@ class _ServiciosMedicoTabState extends State {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (!kIsWeb && _modoOffline) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.amber.shade300),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.cloud_off_rounded, size: 18, color: Colors.amber.shade900),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Modo sin conexión · Mostrando catálogo de servicios guardado localmente.',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.amber.shade900),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           // CABECERA
           if (esMovil) ...[
             Row(
@@ -610,7 +862,7 @@ class _ServiciosMedicoTabState extends State {
   }
 
   Widget _dropdownTipo(AppThemeController tema) {
-    return DropdownButtonFormField(
+    return DropdownButtonFormField<String>(
       key: ValueKey('tipo-$_tipoSeleccionado'),
       initialValue: _tipoSeleccionado,
       decoration: InputDecoration(
@@ -699,9 +951,11 @@ class _ServiciosMedicoTabState extends State {
               Padding(padding: EdgeInsets.all(14), child: Text('Acciones', style: TextStyle(fontWeight: FontWeight.bold))),
             ],
           ),
-          ..._items.map((item) {
+          ..._items.map((raw) {
+            final item = Map<String, dynamic>.from(raw as Map);
             final esCombo = (item['tipo'] ?? 'servicio').toString() == 'combo';
             final esActivo = (item['estado'] ?? 'activo').toString() == 'activo';
+            final esPendienteSync = item['pendiente_sync'] == 1 || item['pendiente_sync'] == true;
             final precio = double.tryParse((item['precio'] ?? '0').toString()) ?? 0.0;
             final detalle = esCombo
                 ? 'Incluye: ${_obtenerDetalleCombo(item)}'
@@ -714,7 +968,23 @@ class _ServiciosMedicoTabState extends State {
               children: [
                 Padding(
                   padding: const EdgeInsets.all(14),
-                  child: Text((item['nombre_servicio'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          (item['nombre_servicio'] ?? '').toString(),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (esPendienteSync) ...[
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: 'Pendiente por sincronizar',
+                          child: Icon(Icons.cloud_upload_outlined, size: 15, color: Colors.amber.shade800),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.all(14),
@@ -756,7 +1026,7 @@ class _ServiciosMedicoTabState extends State {
                   child: Switch(
                     value: esActivo,
                     activeThumbColor: tema.primary,
-                    onChanged: (v) => _cambiarEstado(item, v),
+                    onChanged: (v) => _cambiarEstado(raw, v),
                   ),
                 ),
                 Padding(
@@ -800,9 +1070,11 @@ class _ServiciosMedicoTabState extends State {
   // =========================================================================
   Widget _construirTarjetasMovil(AppThemeController tema) {
     return Column(
-      children: _items.map((item) {
+      children: _items.map((raw) {
+        final item = Map<String, dynamic>.from(raw as Map);
         final esCombo = (item['tipo'] ?? 'servicio').toString() == 'combo';
         final esActivo = (item['estado'] ?? 'activo').toString() == 'activo';
+        final esPendienteSync = item['pendiente_sync'] == 1 || item['pendiente_sync'] == true;
         final precio = double.tryParse((item['precio'] ?? '0').toString()) ?? 0.0;
         final detalle = esCombo
             ? 'Incluye: ${_obtenerDetalleCombo(item)}'
@@ -823,9 +1095,19 @@ class _ServiciosMedicoTabState extends State {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
-                    child: Text(
-                      (item['nombre_servicio'] ?? '').toString(),
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            (item['nombre_servicio'] ?? '').toString(),
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                        ),
+                        if (esPendienteSync) ...[
+                          const SizedBox(width: 6),
+                          Icon(Icons.cloud_upload_outlined, size: 16, color: Colors.amber.shade800),
+                        ],
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -862,7 +1144,7 @@ class _ServiciosMedicoTabState extends State {
                       Switch(
                         value: esActivo,
                         activeThumbColor: tema.primary,
-                        onChanged: (v) => _cambiarEstado(item, v),
+                        onChanged: (v) => _cambiarEstado(raw, v),
                       ),
                       IconButton(
                         icon: Icon(Icons.edit_outlined, color: Colors.lightBlue.shade700),

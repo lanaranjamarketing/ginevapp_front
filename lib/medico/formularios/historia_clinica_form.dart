@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/web_utils.dart';
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_sync_service.dart';
 
 class _ExamenItemForm {
   String tipo = 'Citología';
@@ -22,7 +25,7 @@ class _ExamenItemForm {
 
 class HistoriaClinicaForm extends StatefulWidget {
   final int medicoId;
-  final Map<String, dynamic> paciente;
+  final Map paciente;
   final int citaId;
   final double tasaBcv;
   final VoidCallback onVolver;
@@ -39,7 +42,7 @@ class HistoriaClinicaForm extends StatefulWidget {
   });
 
   @override
-  State<HistoriaClinicaForm> createState() => _HistoriaClinicaFormState();
+  State createState() => _HistoriaClinicaFormState();
 }
 
 class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
@@ -73,7 +76,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
   final _exMamarioCtrl = TextEditingController();
   final _exPelvicoCtrl = TextEditingController();
 
-  final List<_ExamenItemForm> _examenes = [_ExamenItemForm()];
+  final List _examenes = [_ExamenItemForm()];
 
   final _diagnosticoCtrl = TextEditingController();
   final _planCtrl = TextEditingController();
@@ -83,7 +86,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
   String _resumenServiciosCita = '';
   bool _montoEditadoManualmente = false;
 
-  static const List<String> _tiposExamenOpciones = [
+  static const List _tiposExamenOpciones = [
     'Citología',
     'Colposcopia',
     'Ecosonograma Pélvico',
@@ -91,7 +94,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     'Laboratorio General',
   ];
 
-  static const List<String> _nombresPasosDesktop = [
+  static const List _nombresPasosDesktop = [
     '1. Antropometría',
     '2. Antecedentes',
     '3. Gineco-Obs',
@@ -118,7 +121,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
 
   double _extraerSumaServiciosDeMapa(Map data) {
     double sumaLista = 0.0;
-    final nombres = <String>[];
+    final nombres = [];
 
     dynamic rawServicios = data['servicios'] ??
         data['servicios_seleccionados'] ??
@@ -179,8 +182,10 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     final montoInicial = _extraerSumaServiciosDeMapa(widget.paciente);
     _montoCtrl = TextEditingController(text: montoInicial.toStringAsFixed(2));
 
-    _precargarUltimoAntecedente();
-    _precargarMontoServiciosCita();
+    if (kIsWeb || ConnectivityService.instance.isOnline) {
+      _precargarUltimoAntecedente();
+      _precargarMontoServiciosCita();
+    }
   }
 
   @override
@@ -207,8 +212,10 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     _fcCtrl.dispose();
     _exMamarioCtrl.dispose();
     _exPelvicoCtrl.dispose();
-    for (final e in _examenes) {
-      e.dispose();
+    for (final item in _examenes) {
+      if (item is _ExamenItemForm) {
+        item.dispose();
+      }
     }
     _diagnosticoCtrl.dispose();
     _planCtrl.dispose();
@@ -217,7 +224,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     super.dispose();
   }
 
-  Future _precargarMontoServiciosCita() async {
+  dynamic _precargarMontoServiciosCita() async {
     if (widget.medicoId <= 0) return;
     try {
       final res = await ApiService.obtenerCitasMedico(medicoId: widget.medicoId);
@@ -273,7 +280,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     } catch (_) {}
   }
 
-  Future _precargarUltimoAntecedente() async {
+  dynamic _precargarUltimoAntecedente() async {
     if (_pacienteId <= 0) return;
     final res = await ApiService.obtenerUltimoAntecedentePaciente(_pacienteId);
     if (!mounted) return;
@@ -311,7 +318,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     return '$anios años';
   }
 
-  Future<void> _adjuntarArchivoExamen(int index) async {
+  dynamic _adjuntarArchivoExamen(int index) async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
@@ -322,8 +329,9 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       final bytes = await file.readAsBytes();
       if (bytes.isNotEmpty && mounted) {
         setState(() {
-          _examenes[index].archivoBytes = bytes;
-          _examenes[index].archivoNombre = file.name;
+          final ex = _examenes[index] as _ExamenItemForm;
+          ex.archivoBytes = bytes;
+          ex.archivoNombre = file.name;
         });
       }
     }
@@ -345,6 +353,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     final tema = AppThemeController.instance;
     final montoUsd = double.tryParse(_montoCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
     final montoBs = (montoUsd * widget.tasaBcv).toStringAsFixed(2);
+    final sinConexion = !kIsWeb && ConnectivityService.instance.isOffline;
 
     showDialog(
       context: context,
@@ -363,7 +372,9 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Por favor, revise el resumen clínico y financiero antes de finalizar y cerrar la consulta médica.',
+                    sinConexion
+                        ? 'Estás sin conexión a internet. La historia clínica se almacenará en el teléfono y se sincronizará automáticamente al recuperar señal.'
+                        : 'Por favor, revise el resumen clínico y financiero antes de finalizar y cerrar la consulta médica.',
                     style: TextStyle(fontSize: 13, color: tema.textSecondary),
                   ),
                   const SizedBox(height: 14),
@@ -420,9 +431,11 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                 Navigator.pop(ctx);
                 _guardarHistoriaDefinitiva();
               },
-              child: const Text(
-                '✅ Terminar Consulta y Generar PDF',
-                style: TextStyle(fontWeight: FontWeight.bold),
+              child: Text(
+                sinConexion
+                    ? '💾 Guardar Offline en Teléfono'
+                    : '✅ Terminar Consulta y Generar PDF',
+                style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
           ],
@@ -431,7 +444,40 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     );
   }
 
-  Future<void> _guardarHistoriaDefinitiva() async {
+  Map<String, dynamic> _construirPayloadOffline({
+    required Map<String, dynamic> datosHistoria,
+    required List archivosPayload,
+    required String nombrePaciente,
+  }) {
+    final archivosSerializables = [];
+    for (final a in archivosPayload) {
+      if (a is Map) {
+        final rawBytes = a['bytes'];
+        String base64Str = '';
+        if (rawBytes is Uint8List) {
+          base64Str = base64Encode(rawBytes);
+        } else if (rawBytes is List) {
+          base64Str = base64Encode(Uint8List.fromList(rawBytes.cast<int>()));
+        }
+        archivosSerializables.add({
+          'index': a['index'],
+          'filename': a['filename'] ?? 'examen.pdf',
+          'base64': base64Str,
+        });
+      }
+    }
+
+    return {
+      'medico_id': widget.medicoId,
+      'paciente_id': _pacienteId,
+      'paciente_nombre': nombrePaciente,
+      'cita_id': widget.citaId,
+      'datos': datosHistoria,
+      'archivosExamenes': archivosSerializables,
+    };
+  }
+
+  dynamic _guardarHistoriaDefinitiva() async {
     setState(() => _guardando = true);
 
     final tema = AppThemeController.instance;
@@ -443,7 +489,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     final archivosPayload = [];
 
     for (int i = 0; i < _examenes.length; i++) {
-      final ex = _examenes[i];
+      final ex = _examenes[i] as _ExamenItemForm;
       examenesPayload.add({
         'tipo': ex.tipo,
         'fecha': '${ex.fecha.year}-${ex.fecha.month.toString().padLeft(2, '0')}-${ex.fecha.day.toString().padLeft(2, '0')}',
@@ -459,46 +505,104 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       }
     }
 
+    final datosHistoria = <String, dynamic>{
+      'medico_id': widget.medicoId,
+      'paciente_id': _pacienteId,
+      'cita_id': widget.citaId,
+      'color_primario': colorPrimarioHex,
+      'color_secundario': colorSecundarioHex,
+      'peso_actual': _pesoCtrl.text.trim(),
+      'estatura_actual': _estaturaCtrl.text.trim(),
+      'antecedentes_personales': _antPersCtrl.text.trim(),
+      'habitos_psicobiologicos': _habitosCtrl.text.trim(),
+      'antecedentes_familiares': _antFamCtrl.text.trim(),
+      'antecedentes_quirurgicos': _antQuirCtrl.text.trim(),
+      'menarquia': _menarquiaCtrl.text.trim(),
+      'ciclos_menstruales': _ciclosCtrl.text.trim(),
+      'fur': _furCtrl.text.trim(),
+      'papanicolaou': _papanicolaouCtrl.text.trim(),
+      'activa_sexual': _activaSexual,
+      'sexarquia': _sexarquiaCtrl.text.trim(),
+      'num_parejas': _numParejasCtrl.text.trim(),
+      'metodos_acos': _metodosAcosCtrl.text.trim(),
+      'gt': _gtCtrl.text.trim(),
+      'pa': _paCtrl.text.trim(),
+      'ab': _abCtrl.text.trim(),
+      'cs': _csCtrl.text.trim(),
+      'motivo_consulta': _motivoCtrl.text.trim(),
+      'tension_arterial': _tensionCtrl.text.trim(),
+      'frecuencia_cardiaca': _fcCtrl.text.trim(),
+      'examen_mamario': _exMamarioCtrl.text.trim(),
+      'examen_pelvico': _exPelvicoCtrl.text.trim(),
+      'diagnostico': _diagnosticoCtrl.text.trim(),
+      'plan_medico': _planCtrl.text.trim(),
+      'tratamiento': _tratamientoCtrl.text.trim(),
+      'monto_consulta': montoUsd,
+      'examenes': examenesPayload,
+    };
+
+    final nombrePaciente = '${widget.paciente['nombre'] ?? ''} ${widget.paciente['apellido'] ?? ''}'.trim();
+    final payloadOffline = _construirPayloadOffline(
+      datosHistoria: datosHistoria,
+      archivosPayload: archivosPayload,
+      nombrePaciente: nombrePaciente,
+    );
+
+    // Si estamos en móvil y sin conexión, encolar directamente offline
+    if (!kIsWeb && !await ConnectivityService.instance.verificarConexionReal()) {
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'historia_clinica',
+        endpoint: '/historias-clinicas',
+        metodo: 'POST',
+        payload: payloadOffline,
+      );
+
+      if (!mounted) return;
+      setState(() => _guardando = false);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Historia guardada localmente y en cola para sincronizar.'),
+          backgroundColor: Colors.orange.shade800,
+        ),
+      );
+      widget.onGuardadoExitoso();
+      return;
+    }
+
     final res = await ApiService.guardarHistoriaCompletaMedico(
-      datos: {
-        'medico_id': widget.medicoId,
-        'paciente_id': _pacienteId,
-        'cita_id': widget.citaId,
-        'color_primario': colorPrimarioHex,
-        'color_secundario': colorSecundarioHex,
-        'peso_actual': _pesoCtrl.text.trim(),
-        'estatura_actual': _estaturaCtrl.text.trim(),
-        'antecedentes_personales': _antPersCtrl.text.trim(),
-        'habitos_psicobiologicos': _habitosCtrl.text.trim(),
-        'antecedentes_familiares': _antFamCtrl.text.trim(),
-        'antecedentes_quirurgicos': _antQuirCtrl.text.trim(),
-        'menarquia': _menarquiaCtrl.text.trim(),
-        'ciclos_menstruales': _ciclosCtrl.text.trim(),
-        'fur': _furCtrl.text.trim(),
-        'papanicolaou': _papanicolaouCtrl.text.trim(),
-        'activa_sexual': _activaSexual,
-        'sexarquia': _sexarquiaCtrl.text.trim(),
-        'num_parejas': _numParejasCtrl.text.trim(),
-        'metodos_acos': _metodosAcosCtrl.text.trim(),
-        'gt': _gtCtrl.text.trim(),
-        'pa': _paCtrl.text.trim(),
-        'ab': _abCtrl.text.trim(),
-        'cs': _csCtrl.text.trim(),
-        'motivo_consulta': _motivoCtrl.text.trim(),
-        'tension_arterial': _tensionCtrl.text.trim(),
-        'frecuencia_cardiaca': _fcCtrl.text.trim(),
-        'examen_mamario': _exMamarioCtrl.text.trim(),
-        'examen_pelvico': _exPelvicoCtrl.text.trim(),
-        'diagnostico': _diagnosticoCtrl.text.trim(),
-        'plan_medico': _planCtrl.text.trim(),
-        'tratamiento': _tratamientoCtrl.text.trim(),
-        'monto_consulta': montoUsd,
-        'examenes': examenesPayload,
-      },
-      archivosExamenes: archivosPayload.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+      datos: datosHistoria,
+      archivosExamenes: archivosPayload,
     );
 
     if (!mounted) return;
+
+    // Respaldo automático offline si falló la red durante el envío en móvil
+    if (!kIsWeb && (res is! Map || res['status'] != 'success')) {
+      final msgError = (res is Map ? res['mensaje'] : '').toString().toLowerCase();
+      if (msgError.contains('conexi') ||
+          msgError.contains('socket') ||
+          msgError.contains('timeout') ||
+          msgError.contains('failed host')) {
+        await OfflineSyncService.instance.encolarOperacion(
+          tipoAccion: 'historia_clinica',
+          endpoint: '/historias-clinicas',
+          metodo: 'POST',
+          payload: payloadOffline,
+        );
+        if (!mounted) return;
+        setState(() => _guardando = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Guardada offline por pérdida de señal y en cola para sincronizar.'),
+            backgroundColor: Colors.orange.shade800,
+          ),
+        );
+        widget.onGuardadoExitoso();
+        return;
+      }
+    }
+
     setState(() => _guardando = false);
 
     if (res is Map && res['status'] == 'success') {
@@ -516,7 +620,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res['mensaje'] ?? 'Historia clínica guardada e informe PDF generado.'),
+          content: Text((res['mensaje'] ?? 'Historia clínica guardada e informe PDF generado.').toString()),
           backgroundColor: tema.primary,
         ),
       );
@@ -524,7 +628,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text((res is Map ? res['mensaje'] : null) ?? 'No se pudo guardar la historia médica'),
+          content: Text(((res is Map ? res['mensaje'] : null) ?? 'No se pudo guardar la historia médica').toString()),
           backgroundColor: Colors.red.shade700,
         ),
       );
@@ -540,91 +644,123 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
 
     final nombreCompleto = '${widget.paciente['nombre'] ?? ''} ${widget.paciente['apellido'] ?? ''}'.trim();
 
-    return Container(
-      padding: EdgeInsets.all(esMovil ? 14 : 24),
-      decoration: BoxDecoration(
-        color: tema.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tema.borderSoft),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              Text(
-                '🩺 Historia Clínica Integral: $nombreCompleto',
-                style: TextStyle(fontSize: esMovil ? 17 : 20, fontWeight: FontWeight.bold, color: tema.textPrimary),
-              ),
-              OutlinedButton.icon(
-                onPressed: widget.onVolver,
-                icon: const Icon(Icons.arrow_back, size: 17),
-                label: const Text('Volver al Archivo'),
-              ),
-            ],
+    return AnimatedBuilder(
+      animation: ConnectivityService.instance,
+      builder: (context, _) {
+        final sinRed = !kIsWeb && ConnectivityService.instance.isOffline;
+
+        return Container(
+          padding: EdgeInsets.all(esMovil ? 14 : 24),
+          decoration: BoxDecoration(
+            color: tema.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: tema.borderSoft),
           ),
-          const SizedBox(height: 18),
-
-          _construirIndicadorPasos(tema, esMovil, totalPasos),
-          const SizedBox(height: 20),
-
-          if (!esMovil)
-            _construirPasoDesktop(tema, _pasoActual)
-          else
-            _construirPasoMovil(tema, _pasoActual),
-
-          const SizedBox(height: 22),
-
-          Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (_pasoActual > 1)
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              if (sinRed)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.orange.shade300),
                   ),
-                  onPressed: () => setState(() => _pasoActual--),
-                  icon: const Icon(Icons.arrow_back, size: 17),
-                  label: const Text('Anterior'),
+                  child: Row(
+                    children: [
+                      Icon(Icons.wifi_off_rounded, color: Colors.orange.shade800, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Modo sin conexión activo: puedes llenar y finalizar esta historia clínica; se almacenará en el teléfono y se sincronizará al volver el internet.',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.orange.shade900),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              const Spacer(),
-              if (_pasoActual < totalPasos)
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: tema.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  Text(
+                    '🩺 Historia Clínica Integral: $nombreCompleto',
+                    style: TextStyle(fontSize: esMovil ? 17 : 20, fontWeight: FontWeight.bold, color: tema.textPrimary),
                   ),
-                  onPressed: () => setState(() => _pasoActual++),
-                  icon: const Icon(Icons.arrow_forward, size: 17),
-                  label: const Text('Siguiente', style: TextStyle(fontWeight: FontWeight.bold)),
-                )
+                  OutlinedButton.icon(
+                    onPressed: widget.onVolver,
+                    icon: const Icon(Icons.arrow_back, size: 17),
+                    label: const Text('Volver al Archivo'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+
+              _construirIndicadorPasos(tema, esMovil, totalPasos),
+              const SizedBox(height: 20),
+
+              if (!esMovil)
+                _construirPasoDesktop(tema, _pasoActual)
               else
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: tema.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onPressed: _guardando ? null : _mostrarModalConfirmacionFinal,
-                  icon: _guardando
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                  label: Text(
-                    _guardando ? 'Guardando...' : 'Terminar Consulta y Generar Informe',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
+                _construirPasoMovil(tema, _pasoActual),
+
+              const SizedBox(height: 22),
+
+              Row(
+                children: [
+                  if (_pasoActual > 1)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () => setState(() => _pasoActual--),
+                      icon: const Icon(Icons.arrow_back, size: 17),
+                      label: const Text('Anterior'),
+                    ),
+                  const Spacer(),
+                  if (_pasoActual < totalPasos)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: tema.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () => setState(() => _pasoActual++),
+                      icon: const Icon(Icons.arrow_forward, size: 17),
+                      label: const Text('Siguiente', style: TextStyle(fontWeight: FontWeight.bold)),
+                    )
+                  else
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: sinRed ? Colors.orange.shade800 : tema.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: _guardando ? null : _mostrarModalConfirmacionFinal,
+                      icon: _guardando
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                          : Icon(sinRed ? Icons.save_alt_rounded : Icons.picture_as_pdf_outlined, size: 18),
+                      label: Text(
+                        _guardando
+                            ? 'Guardando...'
+                            : (sinRed ? 'Guardar Historia Offline' : 'Terminar Consulta y Generar Informe'),
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -679,7 +815,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  _nombresPasosDesktop[idx],
+                  _nombresPasosDesktop[idx].toString(),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
@@ -917,7 +1053,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                 children: [
                   SizedBox(
                     width: 220,
-                    child: DropdownButtonFormField<String>(
+                    child: DropdownButtonFormField(
                       initialValue: _activaSexual,
                       decoration: InputDecoration(
                         labelText: 'Vida Sexual Activa',
@@ -930,7 +1066,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                         DropdownMenuItem(value: 'No', child: Text('No')),
                       ],
                       onChanged: (v) {
-                        if (v != null) setState(() => _activaSexual = v);
+                        if (v != null) setState(() => _activaSexual = v.toString());
                       },
                     ),
                   ),
@@ -1026,7 +1162,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ...List.generate(_examenes.length, (i) {
-            final ex = _examenes[i];
+            final ex = _examenes[i] as _ExamenItemForm;
             final fechaTxt = '${ex.fecha.year}-${ex.fecha.month.toString().padLeft(2, '0')}-${ex.fecha.day.toString().padLeft(2, '0')}';
 
             return Container(
@@ -1047,7 +1183,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                     children: [
                       SizedBox(
                         width: 220,
-                        child: DropdownButtonFormField<String>(
+                        child: DropdownButtonFormField(
                           initialValue: ex.tipo,
                           isExpanded: true,
                           decoration: InputDecoration(
@@ -1055,10 +1191,10 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                           items: _tiposExamenOpciones
-                              .map((t) => DropdownMenuItem(value: t, child: Text(t, overflow: TextOverflow.ellipsis)))
+                              .map((t) => DropdownMenuItem(value: t, child: Text(t.toString(), overflow: TextOverflow.ellipsis)))
                               .toList(),
                           onChanged: (v) {
-                            if (v != null) setState(() => ex.tipo = v);
+                            if (v != null) setState(() => ex.tipo = v.toString());
                           },
                         ),
                       ),
@@ -1077,7 +1213,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                       ),
                       SizedBox(
                         width: 220,
-                        child: DropdownButtonFormField<String>(
+                        child: DropdownButtonFormField(
                           initialValue: ex.estatus,
                           isExpanded: true,
                           decoration: InputDecoration(
@@ -1089,7 +1225,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                             DropdownMenuItem(value: 'Realizado / Completado', child: Text('Realizado / Completado')),
                           ],
                           onChanged: (v) {
-                            if (v != null) setState(() => ex.estatus = v);
+                            if (v != null) setState(() => ex.estatus = v.toString());
                           },
                         ),
                       ),
@@ -1136,7 +1272,9 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
                           onPressed: () {
                             setState(() {
                               final removido = _examenes.removeAt(i);
-                              removido.dispose();
+                              if (removido is _ExamenItemForm) {
+                                removido.dispose();
+                              }
                             });
                           },
                           icon: const Icon(Icons.delete_outline, size: 18),

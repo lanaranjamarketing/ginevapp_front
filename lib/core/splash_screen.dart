@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'api_service.dart';
+import 'connectivity_service.dart';
+import 'offline_sync_service.dart';
 import 'role_router.dart';
 import '../auth/login_screen.dart';
 
@@ -10,29 +14,23 @@ class GinevSplashScreen extends StatefulWidget {
   const GinevSplashScreen({super.key, this.usuarioInicial});
 
   @override
-  State<GinevSplashScreen> createState() => _GinevSplashScreenState();
+  State createState() => _GinevSplashScreenState();
 }
 
 class _GinevSplashScreenState extends State<GinevSplashScreen>
     with SingleTickerProviderStateMixin {
   static const Color _brandColor = Color(0xFF4A0E2E);
 
-  // Asegúrate de que estos dos archivos existan con este nombre exacto en assets/icon/
   static const String _assetLogoWhite = 'assets/icon/Gdegineavppwhite.png';
   static const String _assetLogoColor = 'assets/icon/Gdegineavppcolor.png';
 
   late final AnimationController _controller;
 
-  // Fase 1 y 2: Llenado líquido de pantalla y revelado gradual del logo blanco
-  late final Animation<double> _liquidProgress;
-  late final Animation<double> _whiteLogoReveal;
-  late final Animation<double> _whiteLogoScale;
-
-  // Fase 3: Cambio artístico a pantalla blanca y sustitución por logo a color
-  late final Animation<double> _artisticFlipProgress;
-
-  // Fase 4: Desplazamiento del logo a la izquierda y aparición de "INEVAPP"
-  late final Animation<double> _splitTextProgress;
+  late final Animation _liquidProgress;
+  late final Animation _whiteLogoReveal;
+  late final Animation _whiteLogoScale;
+  late final Animation _artisticFlipProgress;
+  late final Animation _splitTextProgress;
 
   bool _navego = false;
 
@@ -45,33 +43,28 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
       duration: const Duration(milliseconds: 3400),
     );
 
-    // 1) 0% -> 42%: El líquido #4A0E2E sube llenando toda la pantalla
     _liquidProgress = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.0, 0.42, curve: Curves.easeInOutCubic),
     );
 
-    // 2) 18% -> 46%: Cuando el líquido llega al centro, revela el logo blanco
     _whiteLogoReveal = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.18, 0.46, curve: Curves.easeOutCubic),
     );
 
-    _whiteLogoScale = Tween<double>(begin: 0.88, end: 1.0).animate(
+    _whiteLogoScale = Tween(begin: 0.88, end: 1.0).animate(
       CurvedAnimation(
         parent: _controller,
         curve: const Interval(0.18, 0.48, curve: Curves.easeOutBack),
       ),
     );
 
-    // 3) 50% -> 68%: Transición artística (cortina circular invertida + crossfade)
-    // de pantalla #4A0E2E + logo blanco -> pantalla blanca + logo a color
     _artisticFlipProgress = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.50, 0.68, curve: Curves.easeInOutCubic),
     );
 
-    // 4) 70% -> 92%: Desplazamiento suave a la izquierda y revelado de "INEVAPP"
     _splitTextProgress = CurvedAnimation(
       parent: _controller,
       curve: const Interval(0.70, 0.92, curve: Curves.easeOutCubic),
@@ -93,12 +86,24 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
     precacheImage(const AssetImage(_assetLogoColor), context);
   }
 
-  Future<void> _irSiguientePantalla() async {
+  Future _irSiguientePantalla() async {
     if (_navego || !mounted) return;
     _navego = true;
 
-    final sesion =
-        widget.usuarioInicial ?? await ApiService.obtenerUsuarioGuardado();
+    Map? sesion = widget.usuarioInicial;
+    sesion ??= await ApiService.obtenerUsuarioGuardado();
+
+    if (!kIsWeb) {
+      try {
+        final hayRed = await ConnectivityService.instance
+            .verificarConexionReal()
+            .timeout(const Duration(seconds: 2), onTimeout: () => false);
+        if (sesion != null && hayRed) {
+          unawaited(OfflineSyncService.instance.sincronizarTodoPendiente());
+        }
+      } catch (_) {}
+    }
+
     if (!mounted) return;
 
     final Widget destino = sesion != null
@@ -129,25 +134,19 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
       body: AnimatedBuilder(
         animation: _controller,
         builder: (context, _) {
-          final liquid = _liquidProgress.value;
-          final whiteReveal = _whiteLogoReveal.value;
-          final whiteScale = _whiteLogoScale.value;
-          final flip = _artisticFlipProgress.value;
-          final split = _splitTextProgress.value;
+          final double liquid = (_liquidProgress.value as num).toDouble();
+          final double whiteReveal = (_whiteLogoReveal.value as num).toDouble();
+          final double whiteScale = (_whiteLogoScale.value as num).toDouble();
+          final double flip = (_artisticFlipProgress.value as num).toDouble();
+          final double split = (_splitTextProgress.value as num).toDouble();
 
-          // Ancho dinámico del bloque de texto "INEVAPP" para que al expandirse
-          // empuje suavemente el logo G hacia la izquierda y el conjunto quede
-          // perfectamente centrado en pantalla formando GINEVAPP.
           const double maxTextBlockWidth = 166.0;
           final double currentTextBlockWidth = maxTextBlockWidth * split;
 
           return Stack(
             fit: StackFit.expand,
             children: [
-              // CAPA 1: Fondo blanco base
               Container(color: Colors.white),
-
-              // CAPA 2: Llenado líquido color #4A0E2E con onda animada
               if (flip < 1.0)
                 CustomPaint(
                   painter: _LiquidFillPainter(
@@ -156,15 +155,11 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
                     color: _brandColor,
                   ),
                 ),
-
-              // CAPA 3: Revelado artístico del fondo blanco (expansión radial limpia)
               if (flip > 0.0)
                 ClipPath(
                   clipper: _RadialRevealClipper(progress: flip),
                   child: Container(color: Colors.white),
                 ),
-
-              // CAPA 4: Logotipo centrado y composición final (G + INEVAPP)
               Center(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -172,14 +167,12 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      // Ícono G (transición exacta de blanco a color en la misma posición)
                       SizedBox(
                         width: 78,
                         height: 78,
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
-                            // Logo blanco revelado cuando el líquido sube al centro
                             if (flip < 1.0)
                               Opacity(
                                 opacity: (whiteReveal * (1.0 - flip))
@@ -199,8 +192,6 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
                                   ),
                                 ),
                               ),
-
-                            // Logo a color que reemplaza al blanco en el cambio artístico
                             if (flip > 0.0)
                               Opacity(
                                 opacity: flip.clamp(0.0, 1.0),
@@ -217,8 +208,6 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
                           ],
                         ),
                       ),
-
-                      // Texto "INEVAPP" unido al ícono G formando el logotipo completo
                       ClipRect(
                         child: SizedBox(
                           width: currentTextBlockWidth,
@@ -275,7 +264,6 @@ class _GinevSplashScreenState extends State<GinevSplashScreen>
   }
 }
 
-/// Dibuja el llenado líquido desde la parte inferior hacia arriba con onda fluida
 class _LiquidFillPainter extends CustomPainter {
   final double progress;
   final double wavePhase;
@@ -300,11 +288,8 @@ class _LiquidFillPainter extends CustomPainter {
       return;
     }
 
-    // Nivel base del líquido (sube de size.height + 24 hasta -24 para cubrir toda la pantalla)
     final double baseHeight =
         (size.height + 28.0) * (1.0 - progress) - 14.0;
-
-    // La amplitud de la ola disminuye suavemente al llegar arriba
     final double waveAmplitude =
         16.0 * math.sin(progress * math.pi).clamp(0.0, 1.0);
 
@@ -335,7 +320,6 @@ class _LiquidFillPainter extends CustomPainter {
   }
 }
 
-/// Recorta el logo blanco de abajo hacia arriba acompañando la subida del líquido
 class _BottomUpRevealClipper extends CustomClipper<Rect> {
   final double revealFactor;
 
@@ -354,7 +338,6 @@ class _BottomUpRevealClipper extends CustomClipper<Rect> {
   }
 }
 
-/// Expansión circular desde el centro para el cambio artístico a pantalla blanca
 class _RadialRevealClipper extends CustomClipper<Path> {
   final double progress;
 

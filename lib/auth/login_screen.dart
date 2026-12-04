@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/api_service.dart';
+import '../core/connectivity_service.dart';
 import '../core/theme_service.dart';
 import '../core/role_router.dart';
 import '../publico/registro_medico_screen.dart';
@@ -112,10 +114,10 @@ class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
   @override
-  State createState() => _LoginScreenState();
+  State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State {
+class _LoginScreenState extends State<LoginScreen> {
   final _identificadorCtrl = TextEditingController();
   final _codigoCtrl = TextEditingController();
 
@@ -124,6 +126,21 @@ class _LoginScreenState extends State {
   bool _cargando = false;
   String _whatsappDestino = '';
   String _whatsappOculto = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _verificarSesionPersistida();
+  }
+
+  Future<void> _verificarSesionPersistida() async {
+    final sesion = await ApiService.obtenerUsuarioGuardado();
+    if (!mounted || sesion == null) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => RoleRouter(usuario: sesion)),
+    );
+  }
 
   @override
   void dispose() {
@@ -171,7 +188,7 @@ class _LoginScreenState extends State {
     return digitos;
   }
 
-  Future _solicitarCodigo() async {
+  Future<void> _solicitarCodigo() async {
     if (_identificadorCtrl.text.trim().isEmpty) {
       _mostrarAlerta('Ingrese su número de WhatsApp o identificación', esError: true);
       return;
@@ -180,6 +197,15 @@ class _LoginScreenState extends State {
     final identificadorFinal = _formatearIdentificadorParaEnvio(_identificadorCtrl.text);
     if (identificadorFinal.isEmpty) {
       _mostrarAlerta('Ingrese un número o identificación válida', esError: true);
+      return;
+    }
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      _mostrarAlerta(
+        'Sin conexión a internet. Necesitas red la primera vez para validar tu código OTP por WhatsApp.',
+        esError: true,
+      );
       return;
     }
 
@@ -201,9 +227,18 @@ class _LoginScreenState extends State {
     }
   }
 
-  Future _verificarCodigo() async {
+  Future<void> _verificarCodigo() async {
     if (_codigoCtrl.text.trim().length < 6) {
       _mostrarAlerta('Ingrese el código de 6 dígitos', esError: true);
+      return;
+    }
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      _mostrarAlerta(
+        'Sin conexión a internet para verificar el código OTP.',
+        esError: true,
+      );
       return;
     }
 
@@ -294,7 +329,7 @@ class _LoginScreenState extends State {
                         children: [
                           SizedBox(
                             width: 118,
-                            child: DropdownButtonFormField(
+                            child: DropdownButtonFormField<String>(
                               initialValue: _paisWaId,
                               isExpanded: true,
                               decoration: InputDecoration(
@@ -310,9 +345,9 @@ class _LoginScreenState extends State {
                                 ),
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                               ),
-                              items: _kPrefijosMundiales.map((c) {
+                              items: _kPrefijosMundiales.map<DropdownMenuItem<String>>((c) {
                                 final m = c as Map;
-                                return DropdownMenuItem(
+                                return DropdownMenuItem<String>(
                                   value: m['id'].toString(),
                                   child: Text(
                                     '${m['bandera']} +${m['prefijo']}',
@@ -322,7 +357,7 @@ class _LoginScreenState extends State {
                                 );
                               }).toList(),
                               onChanged: (v) {
-                                if (v != null) setState(() => _paisWaId = v.toString());
+                                if (v != null) setState(() => _paisWaId = v);
                               },
                             ),
                           ),

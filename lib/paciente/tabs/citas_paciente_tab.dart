@@ -1,5 +1,10 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_database_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 
 class CitasPacienteTab extends StatefulWidget {
@@ -20,6 +25,7 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
   final ScrollController _timelineScrollCtrl = ScrollController();
 
   bool _cargando = true;
+  bool _modoOffline = false;
   String? _error;
   final List _todasLasCitas = [];
 
@@ -39,13 +45,23 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     super.initState();
     final ahora = DateTime.now();
     _diaSeleccionado = DateTime(ahora.year, ahora.month, ahora.day);
+    OfflineSyncService.instance.addListener(_onSyncUpdated);
     _cargarCitas();
   }
 
   @override
   void dispose() {
+    OfflineSyncService.instance.removeListener(_onSyncUpdated);
     _timelineScrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onSyncUpdated() {
+    if (mounted &&
+        !OfflineSyncService.instance.sincronizando &&
+        ConnectivityService.instance.isOnline) {
+      _cargarCitas();
+    }
   }
 
   int _resolverPacienteId() {
@@ -54,6 +70,84 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
         widget.usuario['id'] ??
         0;
     return int.tryParse(raw.toString()) ?? 0;
+  }
+
+  String _claveCacheCitas(int pacienteId) => 'citas_paciente_$pacienteId';
+
+  String _claveCacheHistorias(int pacienteId) => 'historias_paciente_$pacienteId';
+
+  Future<void> _guardarCacheCitasLocal(int pacienteId, List citas) async {
+    if (kIsWeb || pacienteId <= 0) return;
+    try {
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_citas',
+        registro: {
+          'clave': _claveCacheCitas(pacienteId),
+          'usuario_id': pacienteId,
+          'rol': 'paciente',
+          'datos_json': jsonEncode(citas),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<List?> _leerCacheCitasLocal(int pacienteId) async {
+    if (kIsWeb || pacienteId <= 0) return null;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_citas',
+        columnaClave: 'clave',
+        valorClave: _claveCacheCitas(pacienteId),
+      );
+      if (snap is Map && snap['datos_json'] != null) {
+        final decoded = jsonDecode(snap['datos_json'].toString());
+        if (decoded is List) {
+          return decoded
+              .whereType()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _guardarCacheHistoriasLocal(int pacienteId, List historias) async {
+    if (kIsWeb || pacienteId <= 0) return;
+    try {
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_paciente_datos',
+        registro: {
+          'clave': _claveCacheHistorias(pacienteId),
+          'paciente_id': pacienteId,
+          'categoria': 'historias',
+          'datos_json': jsonEncode(historias),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<List?> _leerCacheHistoriasLocal(int pacienteId) async {
+    if (kIsWeb || pacienteId <= 0) return null;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_paciente_datos',
+        columnaClave: 'clave',
+        valorClave: _claveCacheHistorias(pacienteId),
+      );
+      if (snap is Map && snap['datos_json'] != null) {
+        final decoded = jsonDecode(snap['datos_json'].toString());
+        if (decoded is List) {
+          return decoded
+              .whereType()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   String _claveFecha(DateTime d) {
@@ -133,6 +227,38 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     return full.isEmpty ? 'Especialista asignado' : 'Dr(a). $full';
   }
 
+  void _aplicarListaCitasEnEstado(List lista, {required bool offline}) {
+    DateTime fechaFoco = _diaSeleccionado;
+    final hoy = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+    final futurasOrdenadas = lista.where((c) {
+      final mapC = c as Map;
+      final estado = (mapC['estado_cita'] ?? mapC['estado'] ?? '').toString().toLowerCase();
+      final f = _parseFecha(mapC['fecha_cita'] ?? mapC['fecha']);
+      return f != null && !f.isBefore(hoy) && estado != 'cancelada' && estado != 'cancelled';
+    }).toList();
+
+    futurasOrdenadas.sort((a, b) {
+      final fa = _parseFecha((a as Map)['fecha_cita'] ?? (a)['fecha']) ?? hoy;
+      final fb = _parseFecha((b as Map)['fecha_cita'] ?? (b)['fecha']) ?? hoy;
+      return fa.compareTo(fb);
+    });
+
+    if (futurasOrdenadas.isNotEmpty) {
+      final primeraMap = futurasOrdenadas.first as Map;
+      final primera = _parseFecha(primeraMap['fecha_cita'] ?? primeraMap['fecha']);
+      if (primera != null) fechaFoco = primera;
+    }
+
+    setState(() {
+      _todasLasCitas.clear();
+      _todasLasCitas.addAll(lista);
+      _diaSeleccionado = fechaFoco;
+      _modoOffline = offline;
+      _error = null;
+      _cargando = false;
+    });
+  }
+
   Future<void> _cargarCitas() async {
     final pacienteId = _resolverPacienteId();
     if (pacienteId <= 0) {
@@ -148,47 +274,45 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
       _error = null;
     });
 
+    final cachePrevio = await _leerCacheCitasLocal(pacienteId);
+    if (!mounted) return;
+    if (cachePrevio != null && _todasLasCitas.isEmpty) {
+      _aplicarListaCitasEnEstado(cachePrevio, offline: !ConnectivityService.instance.isOnline);
+    }
+
+    final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      if (cachePrevio != null) {
+        _aplicarListaCitasEnEstado(cachePrevio, offline: true);
+      } else {
+        setState(() {
+          _modoOffline = true;
+          _cargando = false;
+          _error = null;
+        });
+      }
+      return;
+    }
+
     final res = await ApiService.obtenerCitasPaciente(pacienteId);
     if (!mounted) return;
 
     if (res is Map && res['status'] == 'success') {
       final rawList = res['data'] ?? res['citas'];
-      final lista = [];
+      final lista = <Map<String, dynamic>>[];
       if (rawList is List) {
         for (final item in rawList) {
           if (item is Map) {
-            lista.add(Map.from(item));
+            lista.add(Map<String, dynamic>.from(item));
           }
         }
       }
-
-      DateTime fechaFoco = _diaSeleccionado;
-      final hoy = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
-      final futurasOrdenadas = lista.where((c) {
-        final mapC = c as Map;
-        final estado = (mapC['estado_cita'] ?? mapC['estado'] ?? '').toString().toLowerCase();
-        final f = _parseFecha(mapC['fecha_cita'] ?? mapC['fecha']);
-        return f != null && !f.isBefore(hoy) && estado != 'cancelada' && estado != 'cancelled';
-      }).toList();
-
-      futurasOrdenadas.sort((a, b) {
-        final fa = _parseFecha((a as Map)['fecha_cita'] ?? (a)['fecha']) ?? hoy;
-        final fb = _parseFecha((b as Map)['fecha_cita'] ?? (b)['fecha']) ?? hoy;
-        return fa.compareTo(fb);
-      });
-
-      if (futurasOrdenadas.isNotEmpty) {
-        final primeraMap = futurasOrdenadas.first as Map;
-        final primera = _parseFecha(primeraMap['fecha_cita'] ?? primeraMap['fecha']);
-        if (primera != null) fechaFoco = primera;
-      }
-
-      setState(() {
-        _todasLasCitas.clear();
-        _todasLasCitas.addAll(lista);
-        _diaSeleccionado = fechaFoco;
-        _cargando = false;
-      });
+      await _guardarCacheCitasLocal(pacienteId, lista);
+      if (!mounted) return;
+      _aplicarListaCitasEnEstado(lista, offline: false);
+    } else if (cachePrevio != null) {
+      _aplicarListaCitasEnEstado(cachePrevio, offline: true);
     } else {
       setState(() {
         _cargando = false;
@@ -351,16 +475,46 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
 
     final citaId = int.tryParse((cita['id'] ?? cita['cita_id'] ?? 0).toString()) ?? 0;
     final pacienteId = _resolverPacienteId();
+    final fechaStr = _claveFecha(nuevaFecha);
     final horaStr =
         '${nuevaHora.hour.toString().padLeft(2, '0')}:${nuevaHora.minute.toString().padLeft(2, '0')}:00';
-
-    final res = await ApiService.modificarCitaPaciente({
+    final payload = {
       'cita_id': citaId,
       'id': citaId,
       'paciente_id': pacienteId,
-      'fecha_cita': _claveFecha(nuevaFecha),
+      'fecha_cita': fechaStr,
       'hora_cita': horaStr,
-    });
+    };
+
+    final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'modificar_cita_paciente',
+        payload: payload,
+        endpoint: '/citas/paciente/modificar',
+      );
+      final actualizadas = _todasLasCitas.map((raw) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        final idItem = int.tryParse((m['id'] ?? m['cita_id'] ?? 0).toString()) ?? 0;
+        if (idItem == citaId) {
+          m['fecha_cita'] = fechaStr;
+          m['hora_cita'] = horaStr;
+          m['pendiente_sync'] = true;
+        }
+        return m;
+      }).toList();
+      await _guardarCacheCitasLocal(pacienteId, actualizadas);
+      if (!mounted) return;
+      _aplicarListaCitasEnEstado(actualizadas, offline: true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sin conexión: cambio guardado localmente y se sincronizará al volver internet.'),
+        ),
+      );
+      return;
+    }
+
+    final res = await ApiService.modificarCitaPaciente(payload);
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -403,7 +557,41 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     if (seguro != true) return;
 
     final citaId = int.tryParse((cita['id'] ?? cita['cita_id'] ?? 0).toString()) ?? 0;
-    final res = await ApiService.cancelarCitaPaciente(citaId, _resolverPacienteId());
+    final pacienteId = _resolverPacienteId();
+
+    final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'cancelar_cita_paciente',
+        payload: {
+          'cita_id': citaId,
+          'id': citaId,
+          'paciente_id': pacienteId,
+        },
+        endpoint: '/citas/paciente/cancelar',
+      );
+      final actualizadas = _todasLasCitas.map((raw) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        final idItem = int.tryParse((m['id'] ?? m['cita_id'] ?? 0).toString()) ?? 0;
+        if (idItem == citaId) {
+          m['estado_cita'] = 'cancelada';
+          m['estado'] = 'cancelada';
+          m['pendiente_sync'] = true;
+        }
+        return m;
+      }).toList();
+      await _guardarCacheCitasLocal(pacienteId, actualizadas);
+      if (!mounted) return;
+      _aplicarListaCitasEnEstado(actualizadas, offline: true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sin conexión: cancelación registrada localmente y pendiente de sincronizar.'),
+        ),
+      );
+      return;
+    }
+
+    final res = await ApiService.cancelarCitaPaciente(citaId, pacienteId);
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -414,23 +602,35 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
 
   Future<void> _verResumenCita(Map cita) async {
     final pacienteId = _resolverPacienteId();
-    final res = await ApiService.obtenerHistoriasPaciente(pacienteId);
+    List? listaHistorias;
+
+    final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (hayRed) {
+      final res = await ApiService.obtenerHistoriasPaciente(pacienteId);
+      final rawHist = (res is Map) ? res['data'] : null;
+      if (res is Map && res['status'] == 'success' && rawHist is List) {
+        listaHistorias = rawHist
+            .whereType()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        await _guardarCacheHistoriasLocal(pacienteId, listaHistorias);
+      }
+    }
+    listaHistorias ??= await _leerCacheHistoriasLocal(pacienteId);
+
     if (!mounted) return;
 
     Map? historiaMatch;
-    final rawHist = (res is Map) ? res['data'] : null;
-    if (res is Map && res['status'] == 'success' && rawHist is List) {
+    if (listaHistorias != null) {
       final medicoIdCita = (cita['medico_id'] ?? '').toString();
       final fechaCita = (cita['fecha_cita'] ?? cita['fecha'] ?? '').toString();
-      for (final h in rawHist) {
-        if (h is Map) {
-          final mMatch = medicoIdCita.isEmpty || (h['medico_id'] ?? '').toString() == medicoIdCita;
-          final fMatch = fechaCita.isEmpty ||
-              (h['fecha_registro'] ?? h['fecha'] ?? '').toString().startsWith(fechaCita);
-          if (mMatch && fMatch) {
-            historiaMatch = Map.from(h);
-            break;
-          }
+      for (final h in listaHistorias) {
+        final mMatch = medicoIdCita.isEmpty || (h['medico_id'] ?? '').toString() == medicoIdCita;
+        final fMatch = fechaCita.isEmpty ||
+            (h['fecha_registro'] ?? h['fecha'] ?? '').toString().startsWith(fechaCita);
+        if (mMatch && fMatch) {
+          historiaMatch = Map.from(h);
+          break;
         }
       }
     }
@@ -585,6 +785,33 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_modoOffline) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFF59E0B)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.cloud_off_rounded, size: 18, color: Color(0xFF92400E)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Modo sin conexión: mostrando tus citas guardadas localmente.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (esMovil) ...[
               Row(
                 children: [

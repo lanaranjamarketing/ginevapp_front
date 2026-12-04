@@ -1,9 +1,14 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import '../../core/web_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_database_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 
 class PresupuestoForm extends StatefulWidget {
@@ -27,7 +32,7 @@ class PresupuestoForm extends StatefulWidget {
   });
 
   @override
-  State<PresupuestoForm> createState() => _PresupuestoFormState();
+  State createState() => _PresupuestoFormState();
 }
 
 class _PresupuestoFormState extends State<PresupuestoForm> {
@@ -48,28 +53,49 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
   bool _guardandoPresupuesto = false;
   int _aprobandoPresupuestoId = 0;
 
-  // Historial inferior de presupuestos generados
   bool _cargandoHistorial = true;
+  bool _modoOffline = false;
   String _errorHistorial = '';
   List _presupuestosHistorial = [];
-  String _filtroEstatus = 'todos'; // todos, vigente, vencido, aprobado
+  String _filtroEstatus = 'todos';
   DateTime? _filtroFechaDesde;
   DateTime? _filtroFechaHasta;
   final _buscadorHistorialCtrl = TextEditingController();
+  int _ultimoPendientesSync = 0;
+
+  String get _claveCachePresupuestos => 'presupuestos_medico_${widget.medicoId}';
 
   String _colorAHex(Color c) {
     final rgb = c.toARGB32() & 0x00FFFFFF;
     return '#${rgb.toRadixString(16).padLeft(6, '0')}';
   }
 
+  void _onEstadoSyncCambiado() {
+    if (!mounted || kIsWeb) return;
+    final sync = OfflineSyncService.instance;
+    if (!sync.sincronizando && sync.pendientesCount < _ultimoPendientesSync) {
+      _ultimoPendientesSync = sync.pendientesCount;
+      unawaited(_cargarHistorialPresupuestos());
+    } else {
+      _ultimoPendientesSync = sync.pendientesCount;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb) {
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      OfflineSyncService.instance.addListener(_onEstadoSyncCambiado);
+    }
     _cargarHistorialPresupuestos();
   }
 
   @override
   void dispose() {
+    if (!kIsWeb) {
+      OfflineSyncService.instance.removeListener(_onEstadoSyncCambiado);
+    }
     _buscadorPacienteCtrl.dispose();
     _nombreManualCtrl.dispose();
     _cedulaManualCtrl.dispose();
@@ -78,6 +104,46 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     _observacionesCtrl.dispose();
     _buscadorHistorialCtrl.dispose();
     super.dispose();
+  }
+
+  Future _cargarHistorialDesdeCacheLocal() async {
+    if (kIsWeb || widget.medicoId <= 0) return;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_citas',
+        columnaClave: 'clave',
+        valorClave: _claveCachePresupuestos,
+      );
+      if (snap == null || snap['datos_json'] == null || !mounted) return;
+      final decoded = jsonDecode(snap['datos_json'].toString());
+      if (decoded is List && decoded.isNotEmpty) {
+        setState(() {
+          _presupuestosHistorial = List.from(decoded);
+          _cargandoHistorial = false;
+          _errorHistorial = '';
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future _persistirHistorialLocal() async {
+    if (kIsWeb || widget.medicoId <= 0) return;
+    try {
+      final limpia = _presupuestosHistorial
+          .whereType()
+          .map((e) => Map.from(e as Map))
+          .toList();
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_citas',
+        registro: {
+          'clave': _claveCachePresupuestos,
+          'usuario_id': widget.medicoId,
+          'rol': 'medico_presupuestos',
+          'datos_json': jsonEncode(limpia),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
   }
 
   void _limpiarFormulario() {
@@ -97,10 +163,26 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
 
   Future _cargarHistorialPresupuestos() async {
     if (!mounted) return;
-    setState(() {
-      _cargandoHistorial = true;
-      _errorHistorial = '';
-    });
+    if (_presupuestosHistorial.isEmpty) {
+      setState(() {
+        _cargandoHistorial = true;
+        _errorHistorial = '';
+      });
+    }
+
+    await _cargarHistorialDesdeCacheLocal();
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      setState(() {
+        _modoOffline = !kIsWeb;
+        _cargandoHistorial = false;
+        _errorHistorial = '';
+      });
+      return;
+    }
+
     try {
       final uri = Uri.parse('${ApiService.baseUrl}/presupuestos').replace(
         queryParameters: {
@@ -130,14 +212,22 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
         } else if (data['presupuestos'] is List) {
           lista = data['presupuestos'] as List;
         }
+        _presupuestosHistorial = List.from(lista);
+        await _persistirHistorialLocal();
+        if (!mounted) return;
         setState(() {
-          _presupuestosHistorial = List.from(lista);
+          _modoOffline = false;
           _cargandoHistorial = false;
+          _errorHistorial = '';
         });
       } else if (data is List) {
+        _presupuestosHistorial = List.from(data);
+        await _persistirHistorialLocal();
+        if (!mounted) return;
         setState(() {
-          _presupuestosHistorial = List.from(data);
+          _modoOffline = false;
           _cargandoHistorial = false;
+          _errorHistorial = '';
         });
       } else {
         setState(() {
@@ -149,8 +239,11 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _modoOffline = !kIsWeb;
         _cargandoHistorial = false;
-        _errorHistorial = 'No se pudo cargar el historial de presupuestos: $e';
+        if (_presupuestosHistorial.isEmpty) {
+          _errorHistorial = 'No se pudo cargar el historial de presupuestos: $e';
+        }
       });
     }
   }
@@ -170,7 +263,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
 
   void _agregarServicio(Map serv) {
     final id = int.tryParse((serv['id'] ?? '0').toString()) ?? 0;
-    final idx = _itemsSeleccionados.indexWhere((e) => e is Map && e['id'] == id);
+    final idx = _itemsSeleccionados.indexWhere((e) => (e as Map)['id'] == id);
     setState(() {
       if (idx >= 0) {
         final actual = _itemsSeleccionados[idx] as Map;
@@ -190,11 +283,10 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
   double get _totalUsd {
     double sum = 0.0;
     for (final raw in _itemsSeleccionados) {
-      if (raw is Map) {
-        final p = (raw['precio_usd'] as double?) ?? 0.0;
-        final c = (raw['cantidad'] as int?) ?? 1;
-        sum += (p * c);
-      }
+      final item = raw as Map;
+      final p = (item['precio_usd'] as double?) ?? 0.0;
+      final c = (item['cantidad'] as int?) ?? 1;
+      sum += (p * c);
     }
     return sum;
   }
@@ -258,6 +350,57 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     return obs.isNotEmpty ? '$resumen ($obs)' : resumen;
   }
 
+  Future _guardarPresupuestoOfflineLocal(Map payload) async {
+    await OfflineSyncService.instance.encolarOperacion(
+      tipoAccion: 'crear_presupuesto',
+      endpoint: '/presupuestos',
+      metodo: 'POST',
+      payload: Map<String, dynamic>.from(payload),
+    );
+    _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+
+    final hoy = DateTime.now();
+    final vence = hoy.add(const Duration(days: 3));
+    final tempId = -hoy.millisecondsSinceEpoch;
+    final numTemp = 'OFF-${hoy.millisecondsSinceEpoch.toString().substring(7)}';
+
+    final presupuestoLocal = {
+      'id': tempId,
+      'numero_presupuesto': numTemp,
+      'medico_id': widget.medicoId,
+      'paciente_id': payload['paciente_id'],
+      'paciente_nombre': payload['paciente_nombre'],
+      'paciente_cedula': payload['paciente_cedula'],
+      'paciente_telefono': payload['paciente_telefono'],
+      'paciente_direccion': payload['paciente_direccion'],
+      'fecha_emision': _fmtFecha(hoy),
+      'fecha_vencimiento': _fmtFecha(vence),
+      'total_usd': _totalUsd,
+      'total_bs': _totalBs,
+      'tasa_bcv': widget.tasaBcv,
+      'observaciones': payload['observaciones'],
+      'items': payload['items'],
+      'estatus': 'pendiente',
+      'pendiente_sync': 1,
+    };
+
+    setState(() {
+      _presupuestosHistorial = [presupuestoLocal, ..._presupuestosHistorial];
+      _guardandoPresupuesto = false;
+      _modoOffline = true;
+    });
+    _limpiarFormulario();
+    await _persistirHistorialLocal();
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Sin conexión: presupuesto guardado offline. El PDF oficial se emitirá al sincronizar.'),
+        backgroundColor: AppThemeController.instance.primary,
+      ),
+    );
+  }
+
   Future _generarYGuardarPresupuesto() async {
     final tema = AppThemeController.instance;
     final cliente = _datosClienteActual();
@@ -282,23 +425,32 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
       return;
     }
 
+    final payload = {
+      'medico_id': widget.medicoId,
+      'paciente_id': cliente['paciente_id'],
+      'paciente_nombre': cliente['paciente_nombre'],
+      'paciente_cedula': cliente['paciente_cedula'],
+      'paciente_telefono': cliente['paciente_telefono'],
+      'paciente_direccion': cliente['paciente_direccion'],
+      'tasa_bcv': widget.tasaBcv,
+      'observaciones': _observacionesCtrl.text.trim(),
+      'color_primario': _colorAHex(tema.primary),
+      'items': _itemsSeleccionados.map((e) => Map.from(e as Map)).toList(),
+    };
+
     setState(() => _guardandoPresupuesto = true);
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await _guardarPresupuestoOfflineLocal(payload);
+      return;
+    }
+
     try {
       final resp = await http.post(
         Uri.parse('${ApiService.baseUrl}/presupuestos'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'medico_id': widget.medicoId,
-          'paciente_id': cliente['paciente_id'],
-          'paciente_nombre': cliente['paciente_nombre'],
-          'paciente_cedula': cliente['paciente_cedula'],
-          'paciente_telefono': cliente['paciente_telefono'],
-          'paciente_direccion': cliente['paciente_direccion'],
-          'tasa_bcv': widget.tasaBcv,
-          'observaciones': _observacionesCtrl.text.trim(),
-          'color_primario': _colorAHex(tema.primary),
-          'items': List.from(_itemsSeleccionados),
-        }),
+        body: jsonEncode(payload),
       );
       final data = jsonDecode(resp.body);
       if (!mounted) return;
@@ -328,6 +480,10 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
       }
     } catch (e) {
       if (!mounted) return;
+      if (!kIsWeb) {
+        await _guardarPresupuestoOfflineLocal(payload);
+        return;
+      }
       setState(() => _guardandoPresupuesto = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error al generar presupuesto: $e'), backgroundColor: Colors.red.shade700),
@@ -338,13 +494,61 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
   Future _aprobarYCargarPresupuestoDesdeTabla(Map presupuesto) async {
     final presId = int.tryParse((presupuesto['id'] ?? '0').toString()) ?? 0;
     final pacId = int.tryParse((presupuesto['paciente_id'] ?? '0').toString()) ?? 0;
-    if (presId <= 0) return;
+    if (presId == 0) return;
 
     if (pacId <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: const Text('Este presupuesto fue emitido a un visitante no registrado.'),
           backgroundColor: Colors.orange.shade800,
+        ),
+      );
+      return;
+    }
+
+    if (presId < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Este presupuesto fue creado offline. Sincronízalo primero antes de cargarlo al DEBE.'),
+          backgroundColor: Colors.amber.shade900,
+        ),
+      );
+      return;
+    }
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'aprobar_presupuesto',
+        endpoint: '/presupuestos/$presId/aprobar',
+        metodo: 'POST',
+        payload: {
+          'presupuesto_id': presId,
+          'paciente_id': pacId,
+          'tasa_bcv': widget.tasaBcv,
+        },
+      );
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+
+      setState(() {
+        for (int i = 0; i < _presupuestosHistorial.length; i++) {
+          final item = _presupuestosHistorial[i];
+          if (item is Map && int.tryParse((item['id'] ?? '0').toString()) == presId) {
+            final copia = Map.from(item);
+            copia['estatus'] = 'aprobado';
+            copia['estado'] = 'aprobado';
+            copia['pendiente_sync'] = 1;
+            _presupuestosHistorial[i] = copia;
+            break;
+          }
+        }
+      });
+      await _persistirHistorialLocal();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Sin conexión: aprobación del presupuesto guardada offline para sincronizar.'),
+          backgroundColor: AppThemeController.instance.primary,
         ),
       );
       return;
@@ -531,32 +735,35 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     required AppThemeController tema,
   }) {
     final cargandoEste = _aprobandoPresupuestoId == presId;
+    final esOfflineLocal = presId < 0;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Tooltip(
-          message: 'Ver / Imprimir Presupuesto PDF',
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () {
-              final destino = urlPdf.isNotEmpty
-                  ? urlPdf
-                  : '${ApiService.baseUrl.replaceAll('/api', '')}/validar-presupuesto?presupuesto=$numP';
-              abrirUrlExterna(destino);
-            },
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: tema.primary,
-                borderRadius: BorderRadius.circular(8),
+        if (!esOfflineLocal) ...[
+          Tooltip(
+            message: 'Ver / Imprimir Presupuesto PDF',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () {
+                final destino = urlPdf.isNotEmpty
+                    ? urlPdf
+                    : '${ApiService.baseUrl.replaceAll('/api', '')}/validar-presupuesto?presupuesto=$numP';
+                abrirUrlExterna(destino);
+              },
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: tema.primary,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.picture_as_pdf_outlined, size: 18, color: Colors.white),
               ),
-              child: const Icon(Icons.picture_as_pdf_outlined, size: 18, color: Colors.white),
             ),
           ),
-        ),
-        const SizedBox(width: 8),
+          const SizedBox(width: 8),
+        ],
         if (esAprobado)
           Tooltip(
             message: 'Aprobado y cargado en el DEBE',
@@ -622,6 +829,30 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!kIsWeb && _modoOffline) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.amber.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.amber.shade300),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_off_rounded, size: 18, color: Colors.amber.shade900),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Modo sin conexión · Los presupuestos creados se encolarán para emitir PDF oficial al recuperar internet.',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.amber.shade900),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
         Container(
           padding: EdgeInsets.all(esMovil ? 14 : 22),
           decoration: BoxDecoration(
@@ -958,7 +1189,6 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
         ),
         const SizedBox(height: 22),
 
-        // PANEL INFERIOR: HISTORIAL DE PRESUPUESTOS GENERADOS
         Container(
           padding: EdgeInsets.all(esMovil ? 14 : 22),
           decoration: BoxDecoration(
@@ -1123,6 +1353,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
                           (totUsd * (tasaRow > 0 ? tasaRow : widget.tasaBcv));
                       final urlPdf = (pr['url_pdf'] ?? pr['pdf_url'] ?? '').toString();
                       final estDb = (pr['estatus'] ?? pr['estado'] ?? 'pendiente').toString().toLowerCase();
+                      final esPendienteSync = pr['pendiente_sync'] == 1 || pr['pendiente_sync'] == true;
 
                       final hoyStr = _fmtFecha(DateTime.now());
                       final esAprobado = estDb == 'aprobado';
@@ -1146,13 +1377,22 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  'Presupuesto N° $numP',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                    color: Color(0xFFDC2626),
-                                  ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Presupuesto N° $numP',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: Color(0xFFDC2626),
+                                      ),
+                                    ),
+                                    if (esPendienteSync) ...[
+                                      const SizedBox(width: 6),
+                                      Icon(Icons.cloud_upload_outlined, size: 16, color: Colors.amber.shade800),
+                                    ],
+                                  ],
                                 ),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
@@ -1243,6 +1483,7 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
                                 (totUsd * (tasaRow > 0 ? tasaRow : widget.tasaBcv));
                             final urlPdf = (pr['url_pdf'] ?? pr['pdf_url'] ?? '').toString();
                             final estDb = (pr['estatus'] ?? pr['estado'] ?? 'pendiente').toString().toLowerCase();
+                            final esPendienteSync = pr['pendiente_sync'] == 1 || pr['pendiente_sync'] == true;
 
                             final hoyStr = _fmtFecha(DateTime.now());
                             final esAprobado = estDb == 'aprobado';
@@ -1261,12 +1502,21 @@ class _PresupuestoFormState extends State<PresupuestoForm> {
                             return DataRow(
                               cells: [
                                 DataCell(
-                                  Text(
-                                    'N° $numP',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFFDC2626),
-                                    ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'N° $numP',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFFDC2626),
+                                        ),
+                                      ),
+                                      if (esPendienteSync) ...[
+                                        const SizedBox(width: 5),
+                                        Icon(Icons.cloud_upload_outlined, size: 15, color: Colors.amber.shade800),
+                                      ],
+                                    ],
                                   ),
                                 ),
                                 DataCell(Text(fEmi)),

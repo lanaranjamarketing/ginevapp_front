@@ -1,11 +1,14 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:http/http.dart' as http;
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_database_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 
 class _TrazoFirma {
@@ -42,6 +45,7 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
   bool _expandido = false;
   bool _cargando = true;
   bool _guardando = false;
+  bool _pendienteSyncLocal = false;
 
   // 0 = Firmar en Pantalla | 1 = Subir Imagen (1 a 3 muestras)
   int _modoActivo = 0;
@@ -54,44 +58,127 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
   // Estado de subida de muestras (hasta 3 imágenes)
   final List _muestrasSeleccionadas = [];
 
-  // Firma persistida en servidor
+  // Firma persistida en servidor o caché local
   String _firmaUrlGuardada = '';
   String _firmaTipoGuardado = '';
+
+  String get _claveCacheFirma => 'firma_medico_${widget.medicoId}';
 
   @override
   void initState() {
     super.initState();
-    _firmaUrlGuardada = (
-      widget.perfil['firma_url'] ??
-      widget.perfil['firma'] ??
-      widget.perfil['firma_digital'] ??
-      ''
-    ).toString().trim();
+    _firmaUrlGuardada = (widget.perfil['firma_url'] ??
+            widget.perfil['firma'] ??
+            widget.perfil['firma_digital'] ??
+            '')
+        .toString()
+        .trim();
     _cargarFirmaDesdeServidor();
   }
 
-  Future _cargarFirmaDesdeServidor() async {
+  dynamic _guardarCacheFirmaLocal({
+    required String firmaUrl,
+    required String firmaTipo,
+    bool pendienteSync = false,
+  }) async {
+    if (kIsWeb || widget.medicoId <= 0) return;
+    try {
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_paciente_datos',
+        registro: {
+          'clave': _claveCacheFirma,
+          'datos_json': jsonEncode({
+            'firma_url': firmaUrl,
+            'firma_tipo': firmaTipo,
+            'pendiente_sync': pendienteSync,
+            'actualizado_en': DateTime.now().toIso8601String(),
+          }),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  dynamic _leerCacheFirmaLocal() async {
+    if (kIsWeb || widget.medicoId <= 0) return false;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_paciente_datos',
+        columnaClave: 'clave',
+        valorClave: _claveCacheFirma,
+      );
+      if (snap is! Map || snap['datos_json'] == null) return false;
+      final datos = jsonDecode(snap['datos_json'].toString());
+      if (datos is! Map) return false;
+
+      final urlCache = (datos['firma_url'] ?? '').toString().trim();
+      final tipoCache = (datos['firma_tipo'] ?? '').toString().trim();
+      final pend = datos['pendiente_sync'] == true;
+
+      if (!mounted) return false;
+      setState(() {
+        if (urlCache.isNotEmpty && urlCache != 'null') {
+          _firmaUrlGuardada = urlCache;
+        }
+        if (tipoCache.isNotEmpty) {
+          _firmaTipoGuardado = tipoCache;
+        }
+        _pendienteSyncLocal = pend;
+        _cargando = false;
+      });
+      if (urlCache.isNotEmpty && urlCache != 'null') {
+        widget.onFirmaActualizada?.call(urlCache);
+      }
+      return urlCache.isNotEmpty && urlCache != 'null';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  dynamic _cargarFirmaDesdeServidor() async {
     if (widget.medicoId <= 0) {
       if (mounted) setState(() => _cargando = false);
       return;
     }
+
+    await _leerCacheFirmaLocal();
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (mounted) setState(() => _cargando = false);
+      return;
+    }
+
     try {
       final uri = Uri.parse('${ApiService.baseUrl}/medico/firma')
           .replace(queryParameters: {'medico_id': widget.medicoId.toString()});
       final res = await http.get(uri);
       final data = jsonDecode(res.body);
       if (mounted && data is Map && data['status'] == 'success') {
-        final urlServidor = (
-          data['firma_url'] ??
-          data['firma'] ??
-          data['firma_digital'] ??
-          ''
-        ).toString().trim();
+        final urlServidor = (data['firma_url'] ??
+                data['firma'] ??
+                data['firma_digital'] ??
+                '')
+            .toString()
+            .trim();
+        final tipoServidor = (data['firma_tipo'] ?? '').toString().trim();
+
+        if (_pendienteSyncLocal && urlServidor.isEmpty && _firmaUrlGuardada.startsWith('data:image/')) {
+          setState(() => _cargando = false);
+          return;
+        }
+
         setState(() {
           _firmaUrlGuardada = urlServidor;
-          _firmaTipoGuardado = (data['firma_tipo'] ?? '').toString().trim();
+          _firmaTipoGuardado = tipoServidor;
+          _pendienteSyncLocal = false;
           _cargando = false;
         });
+        await _guardarCacheFirmaLocal(
+          firmaUrl: urlServidor,
+          firmaTipo: tipoServidor,
+          pendienteSync: false,
+        );
         if (urlServidor.isNotEmpty && urlServidor != 'null') {
           widget.onFirmaActualizada?.call(urlServidor);
         }
@@ -101,12 +188,14 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
     if (mounted) setState(() => _cargando = false);
   }
 
-  void _notificar(String mensaje, {bool esError = false}) {
+  void _notificar(String mensaje, {bool esError = false, bool esOffline = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(mensaje),
-        backgroundColor: esError ? Colors.red.shade700 : const Color(0xFF10B981),
+        backgroundColor: esError
+            ? Colors.red.shade700
+            : (esOffline ? Colors.orange.shade800 : const Color(0xFF10B981)),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -166,7 +255,7 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
     return buffer.toString();
   }
 
-  Future _capturarPngCanvasBase64() async {
+  dynamic _capturarPngCanvasBase64() async {
     try {
       final boundary = _canvasKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
       if (boundary == null) return '';
@@ -180,7 +269,36 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
     }
   }
 
-  Future _guardarFirmaCanvas() async {
+  dynamic _encolarFirmaOffline({
+    required Map<String, dynamic> payload,
+    required String previewDataUri,
+    required String firmaTipo,
+    required String mensajeExito,
+  }) async {
+    await OfflineSyncService.instance.encolarOperacion(
+      tipoAccion: 'firma_medico',
+      endpoint: '/medicos/firma',
+      metodo: 'POST',
+      payload: payload,
+    );
+    await _guardarCacheFirmaLocal(
+      firmaUrl: previewDataUri,
+      firmaTipo: firmaTipo,
+      pendienteSync: true,
+    );
+    if (!mounted) return;
+    setState(() {
+      _firmaUrlGuardada = previewDataUri;
+      _firmaTipoGuardado = firmaTipo;
+      _pendienteSyncLocal = true;
+      _trazos.clear();
+      _muestrasSeleccionadas.clear();
+    });
+    widget.onFirmaActualizada?.call(previewDataUri);
+    _notificar(mensajeExito, esOffline: true);
+  }
+
+  dynamic _guardarFirmaCanvas() async {
     if (_trazos.isEmpty) {
       _notificar('Dibuja tu firma en el recuadro antes de guardar.', esError: true);
       return;
@@ -193,7 +311,27 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
       final h = box?.size.height ?? 190;
 
       final svgData = _generarSvgDesdeTrazos(w, h);
-      final pngBase64 = await _capturarPngCanvasBase64();
+      final pngBase64 = (await _capturarPngCanvasBase64()).toString();
+      final payload = <String, dynamic>{
+        'modo': 'canvas',
+        'medico_id': widget.medicoId,
+        'svg_data': svgData,
+        'png_base64': pngBase64,
+      };
+      final previewLocal = pngBase64.isNotEmpty
+          ? 'data:image/png;base64,$pngBase64'
+          : 'data:image/svg+xml;base64,${base64Encode(utf8.encode(svgData))}';
+
+      final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+      if (!hayRed && !kIsWeb) {
+        await _encolarFirmaOffline(
+          payload: payload,
+          previewDataUri: previewLocal,
+          firmaTipo: 'canvas',
+          mensajeExito: 'Sin conexión: firma guardada localmente y se sincronizará al volver la red.',
+        );
+        return;
+      }
 
       final response = await http.post(
         Uri.parse('${ApiService.baseUrl}/medico/firma/canvas'),
@@ -211,21 +349,50 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
         setState(() {
           _firmaUrlGuardada = nuevaUrl;
           _firmaTipoGuardado = 'canvas';
+          _pendienteSyncLocal = false;
           _trazos.clear();
         });
+        await _guardarCacheFirmaLocal(
+          firmaUrl: nuevaUrl,
+          firmaTipo: 'canvas',
+          pendienteSync: false,
+        );
         widget.onFirmaActualizada?.call(nuevaUrl);
-        _notificar(data['mensaje'] ?? 'Firma digital guardada correctamente.');
+        _notificar((data['mensaje'] ?? 'Firma digital guardada correctamente.').toString());
       } else {
-        _notificar(data['mensaje'] ?? 'No se pudo guardar la firma.', esError: true);
+        _notificar(
+          ((data is Map ? data['mensaje'] : null) ?? 'No se pudo guardar la firma.').toString(),
+          esError: true,
+        );
       }
     } catch (e) {
-      _notificar('Error de conexión: $e', esError: true);
+      if (!kIsWeb) {
+        final box = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+        final svgData = _generarSvgDesdeTrazos(box?.size.width ?? 520, box?.size.height ?? 190);
+        final pngBase64 = (await _capturarPngCanvasBase64()).toString();
+        final previewLocal = pngBase64.isNotEmpty
+            ? 'data:image/png;base64,$pngBase64'
+            : 'data:image/svg+xml;base64,${base64Encode(utf8.encode(svgData))}';
+        await _encolarFirmaOffline(
+          payload: {
+            'modo': 'canvas',
+            'medico_id': widget.medicoId,
+            'svg_data': svgData,
+            'png_base64': pngBase64,
+          },
+          previewDataUri: previewLocal,
+          firmaTipo: 'canvas',
+          mensajeExito: 'Red inestable: firma guardada en cola offline para sincronizar automáticamente.',
+        );
+      } else {
+        _notificar('Error de conexión: $e', esError: true);
+      }
     } finally {
       if (mounted) setState(() => _guardando = false);
     }
   }
 
-  Future _seleccionarMuestrasImagen() async {
+  dynamic _seleccionarMuestrasImagen() async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
@@ -257,7 +424,7 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
     }
   }
 
-  Future _procesarYGuardarMuestras() async {
+  dynamic _procesarYGuardarMuestras() async {
     if (_muestrasSeleccionadas.isEmpty) {
       _notificar('Selecciona de 1 a 3 imágenes de tu firma sobre fondo blanco.', esError: true);
       return;
@@ -265,16 +432,37 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
 
     setState(() => _guardando = true);
     try {
-      final muestrasB64 = _muestrasSeleccionadas
-          .map((m) => base64Encode((m as Map)['bytes'] as Uint8List))
-          .toList();
+      final muestrasB64 = [];
+      for (final item in _muestrasSeleccionadas) {
+        if (item is Map && item['bytes'] is Uint8List) {
+          muestrasB64.add(base64Encode(item['bytes'] as Uint8List));
+        }
+      }
+      final colorHex = _colorToHex(_colorTinta);
+      final previewLocal = muestrasB64.isNotEmpty ? 'data:image/png;base64,${muestrasB64.first}' : '';
+
+      final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+      if (!hayRed && !kIsWeb) {
+        await _encolarFirmaOffline(
+          payload: {
+            'modo': 'imagen',
+            'medico_id': widget.medicoId,
+            'color_tinta': colorHex,
+            'muestras_base64': muestrasB64,
+          },
+          previewDataUri: previewLocal,
+          firmaTipo: 'imagen_vectorizada',
+          mensajeExito: 'Sin conexión: muestras guardadas localmente; se vectorizarán al volver la red.',
+        );
+        return;
+      }
 
       final response = await http.post(
         Uri.parse('${ApiService.baseUrl}/medico/firma/imagen'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'medico_id': widget.medicoId,
-          'color_tinta': _colorToHex(_colorTinta),
+          'color_tinta': colorHex,
           'muestras_base64': muestrasB64,
         }),
       );
@@ -285,31 +473,91 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
         setState(() {
           _firmaUrlGuardada = nuevaUrl;
           _firmaTipoGuardado = 'imagen_vectorizada';
+          _pendienteSyncLocal = false;
           _muestrasSeleccionadas.clear();
         });
+        await _guardarCacheFirmaLocal(
+          firmaUrl: nuevaUrl,
+          firmaTipo: 'imagen_vectorizada',
+          pendienteSync: false,
+        );
         widget.onFirmaActualizada?.call(nuevaUrl);
-        _notificar(data['mensaje'] ?? 'Firma vectorizada y guardada correctamente.');
+        _notificar((data['mensaje'] ?? 'Firma vectorizada y guardada correctamente.').toString());
       } else {
-        _notificar(data['mensaje'] ?? 'No se pudieron procesar las muestras.', esError: true);
+        _notificar(
+          ((data is Map ? data['mensaje'] : null) ?? 'No se pudieron procesar las muestras.').toString(),
+          esError: true,
+        );
       }
     } catch (e) {
-      _notificar('Error de conexión: $e', esError: true);
+      if (!kIsWeb && _muestrasSeleccionadas.isNotEmpty) {
+        final muestrasB64 = [];
+        for (final item in _muestrasSeleccionadas) {
+          if (item is Map && item['bytes'] is Uint8List) {
+            muestrasB64.add(base64Encode(item['bytes'] as Uint8List));
+          }
+        }
+        await _encolarFirmaOffline(
+          payload: {
+            'modo': 'imagen',
+            'medico_id': widget.medicoId,
+            'color_tinta': _colorToHex(_colorTinta),
+            'muestras_base64': muestrasB64,
+          },
+          previewDataUri: muestrasB64.isNotEmpty ? 'data:image/png;base64,${muestrasB64.first}' : '',
+          firmaTipo: 'imagen_vectorizada',
+          mensajeExito: 'Red inestable: muestras encoladas offline para vectorizar al reconectar.',
+        );
+      } else {
+        _notificar('Error de conexión: $e', esError: true);
+      }
     } finally {
       if (mounted) setState(() => _guardando = false);
     }
   }
 
-  Future _eliminarFirmaActual() async {
+  dynamic _eliminarFirmaActual() async {
     setState(() => _guardando = true);
     try {
+      final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+      if (!hayRed && !kIsWeb) {
+        await OfflineSyncService.instance.encolarOperacion(
+          tipoAccion: 'eliminar_firma_medico',
+          endpoint: '/medico/firma',
+          metodo: 'DELETE',
+          payload: {'medico_id': widget.medicoId},
+        );
+        await _guardarCacheFirmaLocal(
+          firmaUrl: '',
+          firmaTipo: '',
+          pendienteSync: false,
+        );
+        if (mounted) {
+          setState(() {
+            _firmaUrlGuardada = '';
+            _firmaTipoGuardado = '';
+            _pendienteSyncLocal = false;
+          });
+        }
+        widget.onFirmaActualizada?.call('');
+        _notificar('Firma eliminada localmente. Se actualizará en el servidor al volver la red.', esOffline: true);
+        return;
+      }
+
       final uri = Uri.parse('${ApiService.baseUrl}/medico/firma')
           .replace(queryParameters: {'medico_id': widget.medicoId.toString()});
       final response = await http.delete(uri);
       final data = jsonDecode(response.body);
       if (data is Map && data['status'] == 'success') {
+        await _guardarCacheFirmaLocal(
+          firmaUrl: '',
+          firmaTipo: '',
+          pendienteSync: false,
+        );
         setState(() {
           _firmaUrlGuardada = '';
           _firmaTipoGuardado = '';
+          _pendienteSyncLocal = false;
         });
         widget.onFirmaActualizada?.call('');
         _notificar('Firma eliminada.');
@@ -319,6 +567,37 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
     } finally {
       if (mounted) setState(() => _guardando = false);
     }
+  }
+
+  Widget _construirImagenFirmaGuardada(String fuente) {
+    final limpio = fuente.trim();
+    if (limpio.startsWith('data:image/')) {
+      final idxComa = limpio.indexOf(',');
+      if (idxComa != -1) {
+        try {
+          final bytes = base64Decode(limpio.substring(idxComa + 1));
+          return Image.memory(
+            bytes,
+            height: 85,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => Text(
+              'Firma guardada localmente (pendiente de sincronización)',
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+            ),
+          );
+        } catch (_) {}
+      }
+    }
+
+    return Image.network(
+      limpio,
+      height: 85,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => Text(
+        'Firma guardada lista para PDF',
+        style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+      ),
+    );
   }
 
   @override
@@ -397,26 +676,36 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: tieneFirma
-                            ? const Color(0xFF10B981).withValues(alpha: 0.14)
-                            : Colors.amber.withValues(alpha: 0.16),
+                        color: _pendienteSyncLocal
+                            ? Colors.orange.withValues(alpha: 0.16)
+                            : (tieneFirma
+                                ? const Color(0xFF10B981).withValues(alpha: 0.14)
+                                : Colors.amber.withValues(alpha: 0.16)),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            tieneFirma ? Icons.check_circle_rounded : Icons.pending_rounded,
+                            _pendienteSyncLocal
+                                ? Icons.cloud_upload_rounded
+                                : (tieneFirma ? Icons.check_circle_rounded : Icons.pending_rounded),
                             size: 14,
-                            color: tieneFirma ? const Color(0xFF059669) : Colors.amber.shade800,
+                            color: _pendienteSyncLocal
+                                ? Colors.orange.shade800
+                                : (tieneFirma ? const Color(0xFF059669) : Colors.amber.shade800),
                           ),
                           const SizedBox(width: 5),
                           Text(
-                            tieneFirma ? 'Configurada' : 'Pendiente',
+                            _pendienteSyncLocal
+                                ? 'Pendiente sync'
+                                : (tieneFirma ? 'Configurada' : 'Pendiente'),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: tieneFirma ? const Color(0xFF059669) : Colors.amber.shade900,
+                              color: _pendienteSyncLocal
+                                  ? Colors.orange.shade900
+                                  : (tieneFirma ? const Color(0xFF059669) : Colors.amber.shade900),
                             ),
                           ),
                         ],
@@ -817,15 +1106,7 @@ class _FirmaMedicoCardState extends State<FirmaMedicoCard> {
                           painter: _FirmaBezierPainter(trazos: _trazos),
                         )
                       : tieneFirma
-                          ? Image.network(
-                              _firmaUrlGuardada,
-                              height: 85,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => Text(
-                                'Firma guardada lista para PDF',
-                                style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-                              ),
-                            )
+                          ? _construirImagenFirmaGuardada(_firmaUrlGuardada)
                           : Center(
                               child: Text(
                                 'Sin firma registrada aún',

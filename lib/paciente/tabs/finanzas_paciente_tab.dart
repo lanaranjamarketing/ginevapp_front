@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_database_service.dart';
 import '../../core/theme_service.dart';
 import 'cuentas_por_pagar_paciente.dart';
 import 'modal_registrar_pago.dart';
@@ -19,6 +22,7 @@ class FinanzasPacienteTab extends StatefulWidget {
 class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
   bool _cargando = true;
   bool _cargandoInicial = true;
+  bool _modoOffline = false;
   String _seccionActiva = 'cuentas_por_pagar';
 
   var _cuentasPorPagar = [];
@@ -45,6 +49,8 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
         0;
   }
 
+  String get _claveCacheFinanzas => 'finanzas_paciente_$_pacienteId';
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +61,65 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
   void dispose() {
     _buscadorCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _guardarSnapshotFinanzasPaciente() async {
+    if (kIsWeb || _pacienteId <= 0) return;
+    try {
+      final datosPagoSerializables = <String, dynamic>{};
+      _datosPagoPorMedico.forEach((k, v) {
+        datosPagoSerializables[k.toString()] = v;
+      });
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_paciente_datos',
+        registro: {
+          'clave': _claveCacheFinanzas,
+          'paciente_id': _pacienteId,
+          'categoria': 'finanzas',
+          'datos_json': jsonEncode({
+            'tasa_bcv': _tasaBcv,
+            'cuentas_por_pagar': _cuentasPorPagar,
+            'pagos': _pagos,
+            'datos_pago_medico': datosPagoSerializables,
+          }),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<bool> _restaurarSnapshotFinanzasPaciente() async {
+    if (kIsWeb || _pacienteId <= 0) return false;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_paciente_datos',
+        columnaClave: 'clave',
+        valorClave: _claveCacheFinanzas,
+      );
+      if (snap is Map && snap['datos_json'] != null) {
+        final decoded = jsonDecode(snap['datos_json'].toString());
+        if (decoded is Map) {
+          final tasa = double.tryParse((decoded['tasa_bcv'] ?? '1').toString()) ?? 1.0;
+          if (tasa > 0) _tasaBcv = tasa;
+          if (decoded['cuentas_por_pagar'] is List) {
+            _cuentasPorPagar = List.from(decoded['cuentas_por_pagar']);
+          }
+          if (decoded['pagos'] is List) {
+            _pagos = List.from(decoded['pagos']);
+          }
+          if (decoded['datos_pago_medico'] is Map) {
+            (decoded['datos_pago_medico'] as Map).forEach((k, v) {
+              final mid = int.tryParse(k.toString()) ?? 0;
+              if (mid > 0 && v is Map) {
+                _datosPagoPorMedico[mid] = Map<String, dynamic>.from(v);
+              }
+            });
+          }
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
   }
 
   Future _cargarCuentasPaciente() async {
@@ -78,31 +143,31 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
   }
 
   Future<void> _cargarDatosPagoMedico(int medicoId) async {
-  if (medicoId <= 0) return;
+    if (medicoId <= 0) return;
 
-  final endpoints = [
-    Uri.parse('${ApiService.baseUrl}/medico/datos-pago').replace(
-      queryParameters: {'medico_id': medicoId.toString()},
-    ),
-    Uri.parse('${ApiService.baseUrl}/medico/perfil').replace(
-      queryParameters: {'medico_id': medicoId.toString()},
-    ),
-  ];
+    final endpoints = [
+      Uri.parse('${ApiService.baseUrl}/medico/datos-pago').replace(
+        queryParameters: {'medico_id': medicoId.toString()},
+      ),
+      Uri.parse('${ApiService.baseUrl}/medico/perfil').replace(
+        queryParameters: {'medico_id': medicoId.toString()},
+      ),
+    ];
 
-  for (final uri in endpoints) {
-    try {
-      final resp = await http.get(uri);
-      if (resp.statusCode == 200) {
-        final body = jsonDecode(resp.body);
-        if (body is Map && body['status'] == 'success' && body['data'] is Map) {
-          final data = Map<String, dynamic>.from(body['data']);
-          final actual = _datosPagoPorMedico[medicoId] ?? <String, dynamic>{};
-          _datosPagoPorMedico[medicoId] = {...actual, ...data};
+    for (final uri in endpoints) {
+      try {
+        final resp = await http.get(uri);
+        if (resp.statusCode == 200) {
+          final body = jsonDecode(resp.body);
+          if (body is Map && body['status'] == 'success' && body['data'] is Map) {
+            final data = Map<String, dynamic>.from(body['data']);
+            final actual = _datosPagoPorMedico[medicoId] ?? <String, dynamic>{};
+            _datosPagoPorMedico[medicoId] = {...actual, ...data};
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
   }
-}
 
   Future _cargarTodo({bool esCargaInicial = false}) async {
     if (!mounted) return;
@@ -110,6 +175,26 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       _cargando = true;
       if (esCargaInicial) _cargandoInicial = true;
     });
+
+    final tieneCache = await _restaurarSnapshotFinanzasPaciente();
+    if (!mounted) return;
+    if (tieneCache && esCargaInicial) {
+      setState(() {
+        _modoOffline = !ConnectivityService.instance.isOnline;
+        _cargandoInicial = false;
+      });
+    }
+
+    final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      setState(() {
+        _modoOffline = true;
+        _cargando = false;
+        _cargandoInicial = false;
+      });
+      return;
+    }
 
     final results = await Future.wait([
       ApiService.obtenerTasaBcvActual(),
@@ -165,8 +250,11 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       await Future.wait(medicoIds.map((mid) => _cargarDatosPagoMedico(mid)));
     }
 
+    await _guardarSnapshotFinanzasPaciente();
+
     if (!mounted) return;
     setState(() {
+      _modoOffline = false;
       _cargando = false;
       _cargandoInicial = false;
     });
@@ -384,6 +472,19 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
   }
 
   Future<void> _abrirModalReportarPago(Map cuenta, {int? cuotaPreseleccionada}) async {
+    final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Necesitas conexión a internet para adjuntar y enviar un reporte de pago.',
+          ),
+        ),
+      );
+      return;
+    }
+
     final medicoId = int.tryParse((cuenta['medico_id'] ?? '0').toString()) ?? 0;
     if (medicoId > 0 && !_datosPagoPorMedico.containsKey(medicoId)) {
       await _cargarDatosPagoMedico(medicoId);
@@ -438,6 +539,33 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_modoOffline) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFF59E0B)),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.cloud_off_rounded, size: 18, color: Color(0xFF92400E)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Modo sin conexión: mostrando tu estado de cuenta guardado localmente.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(

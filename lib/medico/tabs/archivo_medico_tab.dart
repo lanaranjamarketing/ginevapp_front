@@ -1,7 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:sqflite/sqflite.dart';
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/local_file_storage_service.dart';
+import '../../core/offline_database_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 import '../documentos/visor_documento_pdf.dart';
 import '../formularios/examen_estudio_form.dart';
@@ -26,11 +33,12 @@ class ArchivoMedicoTab extends StatefulWidget {
   });
 
   @override
-  State<ArchivoMedicoTab> createState() => _ArchivoMedicoTabState();
+  State createState() => _ArchivoMedicoTabState();
 }
 
 class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
   bool _cargando = true;
+  bool _modoOfflineActivo = false;
   List _historiasCompletadas = [];
   List _examenesIndependientes = [];
   List _pacientes = [];
@@ -58,6 +66,8 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
     return int.tryParse((widget.usuario['id'] ?? '0').toString()) ?? 0;
   }
 
+  String get _claveCacheArchivo => 'archivo_medico_$_medicoId';
+
   @override
   void initState() {
     super.initState();
@@ -67,13 +77,28 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
     } else if (estInit == 'completado' || estInit == 'completada') {
       _filtroEstatus = 'completado';
     }
+    ConnectivityService.instance.addListener(_onCambioConectividad);
     _inicializar();
   }
 
   @override
   void dispose() {
+    ConnectivityService.instance.removeListener(_onCambioConectividad);
     _buscadorCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCambioConectividad() {
+    if (!mounted) return;
+    final online = ConnectivityService.instance.isOnline;
+    if (_modoOfflineActivo != !online) {
+      setState(() {
+        _modoOfflineActivo = !online;
+      });
+    }
+    if (online) {
+      unawaited(_cargarDatos(silencioso: true));
+    }
   }
 
   String _resolverUrlCompleta(String rawUrl) {
@@ -87,6 +112,69 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
       return '$baseSinApi$clean';
     }
     return '$baseSinApi/$clean';
+  }
+
+  dynamic _abrirDocumentoConCacheOffline({
+    required String urlRemota,
+    required int pacienteId,
+    required String tipoDocumento,
+    String? referenciaId,
+  }) async {
+    final limpio = urlRemota.trim();
+    if (limpio.isEmpty) return;
+
+    if (kIsWeb) {
+      VisorDocumentoPdf.abrirDocumento(context, limpio);
+      return;
+    }
+
+    final rutaLocalExistente =
+        await LocalFileStorageService.instance.obtenerRutaLocalSiExiste(limpio);
+
+    final online = await ConnectivityService.instance.verificarConexionReal();
+
+    if (!online) {
+      if (rutaLocalExistente != null) {
+        final abierto =
+            await LocalFileStorageService.instance.abrirArchivoLocal(rutaLocalExistente);
+        if (!abierto && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: Colors.red.shade700,
+              content: const Text('No se pudo abrir el archivo guardado localmente.'),
+            ),
+          );
+        }
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.orange.shade800,
+            content: const Text(
+              'Sin conexión a internet y este documento aún no ha sido descargado en el dispositivo.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    if (rutaLocalExistente != null) {
+      await LocalFileStorageService.instance.abrirArchivoLocal(rutaLocalExistente);
+      return;
+    }
+
+    if (pacienteId > 0) {
+      unawaited(
+        LocalFileStorageService.instance.descargarYGuardarArchivo(
+          pacienteId: pacienteId,
+          urlRemota: limpio,
+          tipoDocumento: tipoDocumento,
+          referenciaId: referenciaId,
+        ),
+      );
+    }
+    if (!mounted) return;
+    VisorDocumentoPdf.abrirDocumento(context, limpio);
   }
 
   List<String> _extraerUrlsArchivosExamen(Map ex) {
@@ -132,10 +220,20 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
     return urls;
   }
 
-  void _abrirArchivosExamen(String tituloEstudio, List<String> urls) {
+  void _abrirArchivosExamen(
+    String tituloEstudio,
+    List<String> urls, {
+    int pacienteId = 0,
+    String? referenciaId,
+  }) {
     if (urls.isEmpty) return;
     if (urls.length == 1) {
-      VisorDocumentoPdf.abrirDocumento(context, urls.first);
+      _abrirDocumentoConCacheOffline(
+        urlRemota: urls.first,
+        pacienteId: pacienteId,
+        tipoDocumento: 'examen',
+        referenciaId: referenciaId,
+      );
       return;
     }
 
@@ -225,7 +323,12 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
-                            onPressed: () => VisorDocumentoPdf.abrirDocumento(context, u),
+                            onPressed: () => _abrirDocumentoConCacheOffline(
+                              urlRemota: u,
+                              pacienteId: pacienteId,
+                              tipoDocumento: 'examen',
+                              referenciaId: '${referenciaId ?? ''}_${idx + 1}',
+                            ),
                             icon: const Icon(Icons.visibility_outlined, size: 15),
                             label: const Text('Abrir', style: TextStyle(fontSize: 12)),
                           ),
@@ -248,7 +351,44 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
     );
   }
 
-  Future<void> _confirmarYEliminarExamen(Map ex) async {
+  dynamic _encolarEliminacionExamenOffline(int exId) async {
+    if (kIsWeb) return;
+    final db = await OfflineDatabaseService.instance.database as Database?;
+    if (db == null) return;
+
+    final uuidLocal = 'del_exam_${exId}_${DateTime.now().millisecondsSinceEpoch}';
+    await db.insert(
+      'cola_acciones_offline',
+      {
+        'uuid_local': uuidLocal,
+        'tipo_accion': 'eliminar_examen_archivo',
+        'endpoint': '/archivo/examenes/$exId?medico_id=$_medicoId',
+        'metodo': 'DELETE',
+        'payload_json': jsonEncode({
+          'examen_id': exId,
+          'medico_id': _medicoId,
+        }),
+        'estatus': 'pendiente_sync',
+        'fecha_creacion': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+
+    _examenesIndependientes.removeWhere(
+      (item) => (int.tryParse((item['id'] ?? '0').toString()) ?? 0) == exId,
+    );
+    for (final h in _historiasCompletadas) {
+      if (h is Map && h['examenes'] is List) {
+        (h['examenes'] as List).removeWhere(
+          (e) => e is Map && (int.tryParse((e['id'] ?? '0').toString()) ?? 0) == exId,
+        );
+      }
+    }
+    await _guardarCacheArchivoLocal();
+    await OfflineSyncService.instance.actualizarContadorPendientes();
+  }
+
+  dynamic _confirmarYEliminarExamen(Map ex) async {
     final exId = int.tryParse((ex['id'] ?? '0').toString()) ?? 0;
     final tipo = (ex['tipo_examen'] ?? ex['tipo'] ?? 'Estudio Clínico').toString();
     if (exId <= 0) return;
@@ -296,6 +436,22 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
 
     if (confirmar != true) return;
 
+    final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await _encolarEliminacionExamenOffline(exId);
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.orange.shade800,
+          content: const Text(
+            'Sin conexión: el examen se eliminó localmente y se sincronizará al volver la señal.',
+          ),
+        ),
+      );
+      return;
+    }
+
     try {
       final uri = Uri.parse('${ApiService.baseUrl}/archivo/examenes/$exId?medico_id=$_medicoId');
       final resp = await http.delete(uri, headers: {'Accept': 'application/json'});
@@ -317,6 +473,20 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
         );
       }
     } catch (e) {
+      if (!kIsWeb) {
+        await _encolarEliminacionExamenOffline(exId);
+        if (!mounted) return;
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: Colors.orange.shade800,
+            content: const Text(
+              'Conexión inestable: el examen se eliminó localmente y quedó en cola de sincronización.',
+            ),
+          ),
+        );
+        return;
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -366,24 +536,144 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
     return '$d/$m/${dt.year}';
   }
 
-  Future _fetchArchivoBackend() async {
+  dynamic _guardarCacheArchivoLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
     try {
-      final uri = Uri.parse('${ApiService.baseUrl}/archivo?medico_id=$_medicoId');
-      final resp = await http.get(uri, headers: {'Accept': 'application/json'});
-      if (resp.statusCode == 200) {
-        final decoded = jsonDecode(resp.body);
-        if (decoded is Map) return decoded;
-      }
+      final historiasSoloRemotas = _historiasCompletadas
+          .where((h) => h is Map && h['_pendiente_sync'] != true)
+          .toList();
+
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_citas',
+        registro: {
+          'clave': _claveCacheArchivo,
+          'usuario_id': _medicoId,
+          'rol': 'medico_archivo',
+          'datos_json': jsonEncode({
+            'historias_completadas': historiasSoloRemotas,
+            'examenes_independientes': _examenesIndependientes,
+            'pacientes': _pacientes,
+            'tasa_bcv': _tasaBcv,
+          }),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
     } catch (_) {}
-    final fallback = await ApiService.obtenerHistoriasMedico(medicoId: _medicoId);
-    return fallback is Map ? fallback : {'status': 'error'};
   }
 
-  Future<void> _inicializar() async {
+  Future<List> _obtenerHistoriasPendientesColaLocal() async {
+    if (kIsWeb || _medicoId <= 0) return [];
+    try {
+      final db = await OfflineDatabaseService.instance.database as Database?;
+      if (db == null) return [];
+
+      final filas = await db.query(
+        'cola_historias_dia',
+        where: "medico_id = ? AND estatus IN ('pendiente_sync', 'error')",
+        whereArgs: [_medicoId],
+        orderBy: 'fecha_creacion DESC, id DESC',
+      );
+
+      final List pendientes = [];
+      for (final fila in filas) {
+        final payloadRaw = (fila['payload_json'] ?? '{}').toString();
+        Map<String, dynamic> payload = {};
+        try {
+          payload = Map<String, dynamic>.from(jsonDecode(payloadRaw) as Map);
+        } catch (_) {}
+
+        final pacId = int.tryParse((fila['paciente_id'] ?? payload['paciente_id'] ?? '0').toString()) ?? 0;
+        final pacNombreFull = (fila['paciente_nombre'] ?? payload['paciente_nombre'] ?? '').toString().trim();
+
+        Map? pacInfo;
+        for (final p in _pacientes) {
+          if (p is Map && (int.tryParse((p['user_id'] ?? p['id'] ?? '0').toString()) ?? 0) == pacId) {
+            pacInfo = p;
+            break;
+          }
+        }
+
+        final nombreFinal = pacNombreFull.isNotEmpty
+            ? pacNombreFull
+            : '${pacInfo?['nombre'] ?? 'Paciente'} ${pacInfo?['apellido'] ?? ''}'.trim();
+
+        pendientes.add({
+          ...payload,
+          'id': fila['id'],
+          'uuid_local': fila['uuid_local'],
+          'medico_id': _medicoId,
+          'paciente_id': pacId,
+          'paciente_nombre': nombreFinal,
+          'paciente_apellido': '',
+          'cedula': pacInfo?['cedula'] ?? payload['cedula'] ?? 'N/D',
+          'whatsapp': pacInfo?['whatsapp'] ?? payload['whatsapp'] ?? 'N/D',
+          'fecha_registro': (fila['fecha_creacion'] ?? DateTime.now().toIso8601String()).toString(),
+          'estado_historia': 'completada',
+          '_pendiente_sync': true,
+          '_estatus_cola': fila['estatus'],
+          '_mensaje_error': fila['mensaje_error'],
+        });
+      }
+      return pendientes;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  dynamic _cargarDesdeCacheSQLite() async {
+    if (kIsWeb || _medicoId <= 0) return false;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_citas',
+        columnaClave: 'clave',
+        valorClave: _claveCacheArchivo,
+      );
+
+      final pendientesCola = await _obtenerHistoriasPendientesColaLocal();
+
+      if (snap == null && pendientesCola.isEmpty) {
+        return false;
+      }
+
+      List historiasCache = [];
+      List examenesCache = [];
+      List pacientesCache = [];
+      double tasaCache = _tasaBcv;
+
+      if (snap != null && snap['datos_json'] != null) {
+        final decoded = jsonDecode(snap['datos_json'].toString());
+        if (decoded is Map) {
+          if (decoded['historias_completadas'] is List) {
+            historiasCache = List.from(decoded['historias_completadas'] as List);
+          }
+          if (decoded['examenes_independientes'] is List) {
+            examenesCache = List.from(decoded['examenes_independientes'] as List);
+          }
+          if (decoded['pacientes'] is List) {
+            pacientesCache = List.from(decoded['pacientes'] as List);
+          }
+          final t = double.tryParse((decoded['tasa_bcv'] ?? '0').toString());
+          if (t != null && t > 0) tasaCache = t;
+        }
+      }
+
+      if (!mounted) return true;
+      setState(() {
+        if (pacientesCache.isNotEmpty) _pacientes = pacientesCache;
+        _tasaBcv = tasaCache;
+        _historiasCompletadas = [...pendientesCola, ...historiasCache];
+        _examenesIndependientes = examenesCache;
+        _cargando = false;
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  dynamic _inicializar() async {
     await _cargarDatos();
 
-    // Si venimos desde "Ver Historia" (ícono del ojo en Mis Pacientes),
-    // filtramos el historial clínico de ese paciente sin abrir el formulario de creación.
     if (widget.soloVerHistorialPaciente && widget.pacienteInicial != null) {
       final pMap = Map<String, dynamic>.from(widget.pacienteInicial!);
       final pacId = int.tryParse((pMap['user_id'] ?? pMap['id'] ?? '0').toString()) ?? 0;
@@ -453,12 +743,37 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
     }
   }
 
-  Future<void> _cargarDatos() async {
-    setState(() => _cargando = true);
+  dynamic _cargarDatos({bool silencioso = false}) async {
+    final teniaCache = await _cargarDesdeCacheSQLite();
+    if (!teniaCache && !silencioso && mounted) {
+      setState(() => _cargando = true);
+    }
+
+    final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      final pendientesCola = await _obtenerHistoriasPendientesColaLocal();
+      if (!mounted) return;
+      setState(() {
+        _modoOfflineActivo = true;
+        if (pendientesCola.isNotEmpty) {
+          final remotasActuales = _historiasCompletadas
+              .where((h) => h is Map && h['_pendiente_sync'] != true)
+              .toList();
+          _historiasCompletadas = [...pendientesCola, ...remotasActuales];
+        }
+        _cargando = false;
+      });
+      return;
+    }
+
+    if (!kIsWeb && OfflineSyncService.instance.tienePendientes) {
+      await OfflineSyncService.instance.sincronizarTodoPendiente();
+    }
+
     final results = await Future.wait([
-      _fetchArchivoBackend(),
-      ApiService.obtenerPacientesMedico(medicoId: _medicoId, limit: 'todos'),
-      ApiService.obtenerCatalogos(),
+      ApiService.obtenerHistoriasMedico(medicoId: _medicoId),
+      ApiService.obtenerPacientesMedico(medicoId: _medicoId),
+      ApiService.obtenerServiciosMedico(_medicoId)
     ]);
 
     if (!mounted) return;
@@ -469,8 +784,10 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
 
     final List historiasTemp = [];
     final List examenesSueltosTemp = [];
+    bool respuestaArchivoValida = false;
 
     if (resArchivo is Map && resArchivo['status'] == 'success') {
+      respuestaArchivoValida = true;
       final raw = resArchivo['consultas_completadas'] ?? resArchivo['data'] ?? resArchivo['historias'] ?? [];
       if (raw is List) {
         for (final item in raw) {
@@ -495,9 +812,6 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
       }
     }
 
-    _historiasCompletadas = historiasTemp;
-    _examenesIndependientes = examenesSueltosTemp;
-
     if (resPac is Map && resPac['status'] == 'success' && resPac['data'] is List) {
       _pacientes = List.from(resPac['data']);
     }
@@ -512,7 +826,22 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
       }
     }
 
+    final pendientesAunEnCola = await _obtenerHistoriasPendientesColaLocal();
+
+    if (respuestaArchivoValida) {
+      _historiasCompletadas = [...pendientesAunEnCola, ...historiasTemp];
+      _examenesIndependientes = examenesSueltosTemp;
+      await _guardarCacheArchivoLocal();
+    } else if (pendientesAunEnCola.isNotEmpty) {
+      final remotasPrevias = _historiasCompletadas
+          .where((h) => h is Map && h['_pendiente_sync'] != true)
+          .toList();
+      _historiasCompletadas = [...pendientesAunEnCola, ...remotasPrevias];
+    }
+
+    if (!mounted) return;
     setState(() {
+      _modoOfflineActivo = !respuestaArchivoValida && !ConnectivityService.instance.isOnline;
       _cargando = false;
       _paginaActual = 1;
     });
@@ -684,7 +1013,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
     return salida;
   }
 
-  Future<void> _seleccionarFechaFiltro({required bool esDesde}) async {
+  dynamic _seleccionarFechaFiltro({required bool esDesde}) async {
     final inicial = esDesde
         ? (_fechaDesde ?? DateTime.now())
         : (_fechaHasta ?? _fechaDesde ?? DateTime.now());
@@ -926,6 +1255,51 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_modoOfflineActivo || OfflineSyncService.instance.tienePendientes)
+            Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _modoOfflineActivo ? Colors.orange.shade50 : Colors.blue.shade50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _modoOfflineActivo ? Colors.orange.shade300 : Colors.blue.shade200,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _modoOfflineActivo ? Icons.cloud_off_outlined : Icons.sync_outlined,
+                    size: 19,
+                    color: _modoOfflineActivo ? Colors.orange.shade800 : Colors.blue.shade800,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _modoOfflineActivo
+                          ? 'Modo sin conexión • Mostrando archivo clínico guardado localmente en SQLite.'
+                          : 'Hay ${OfflineSyncService.instance.pendientesCount} registro(s) pendientes por sincronizar con el servidor.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: _modoOfflineActivo ? Colors.orange.shade900 : Colors.blue.shade900,
+                      ),
+                    ),
+                  ),
+                  if (!_modoOfflineActivo && OfflineSyncService.instance.tienePendientes)
+                    TextButton(
+                      onPressed: () async {
+                        await OfflineSyncService.instance.sincronizarTodoPendiente(
+                          incluirErroresPrevios: true,
+                        );
+                        await _cargarDatos();
+                      },
+                      child: const Text('Sincronizar ahora'),
+                    ),
+                ],
+              ),
+            ),
+
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -1483,6 +1857,8 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
   }
 
   Widget _construirTarjetaExamenIndependiente(AppThemeController tema, Map<String, dynamic> ex) {
+    final pacId = int.tryParse((ex['paciente_id'] ?? '0').toString()) ?? 0;
+    final exId = (ex['id'] ?? '').toString();
     final nombrePac = '${ex['paciente_nombre'] ?? ex['nombre'] ?? ''} ${ex['paciente_apellido'] ?? ex['apellido'] ?? ''}'.trim();
     final cedula = (ex['cedula'] ?? ex['paciente_cedula'] ?? 'N/D').toString();
     final whatsapp = (ex['whatsapp'] ?? ex['paciente_whatsapp'] ?? 'N/D').toString();
@@ -1660,7 +2036,12 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
-                      onPressed: () => _abrirArchivosExamen('Estudio: $tipo', urlsArchivos),
+                      onPressed: () => _abrirArchivosExamen(
+                        'Estudio: $tipo',
+                        urlsArchivos,
+                        pacienteId: pacId,
+                        referenciaId: exId,
+                      ),
                       icon: Icon(
                         urlsArchivos.length == 1
                             ? Icons.visibility_outlined
@@ -1698,6 +2079,10 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
   }
 
   Widget _construirTarjetaHistoria(AppThemeController tema, Map<String, dynamic> h) {
+    final pacId = int.tryParse((h['paciente_id'] ?? '0').toString()) ?? 0;
+    final historiaId = (h['id'] ?? '').toString();
+    final esPendienteSync = h['_pendiente_sync'] == true;
+    final esErrorSync = h['_estatus_cola'] == 'error';
     final nombrePac = '${h['paciente_nombre'] ?? h['nombre'] ?? ''} ${h['paciente_apellido'] ?? h['apellido'] ?? ''}'.trim();
     final cedula = (h['cedula'] ?? h['paciente_cedula'] ?? 'N/D').toString();
     final whatsapp = (h['whatsapp'] ?? h['paciente_whatsapp'] ?? 'N/D').toString();
@@ -1719,7 +2104,9 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
       decoration: BoxDecoration(
         color: tema.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: tema.borderSoft),
+        border: Border.all(
+          color: esPendienteSync ? Colors.orange.shade300 : tema.borderSoft,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1742,17 +2129,36 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                         nombrePac.isEmpty ? 'Paciente #${h['paciente_id'] ?? ''}' : nombrePac,
                         style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.primary),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.green.shade100,
-                          borderRadius: BorderRadius.circular(12),
+                      if (esPendienteSync)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: esErrorSync ? Colors.red.shade100 : Colors.orange.shade100,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            esErrorSync
+                                ? '⚠ ERROR AL SINCRONIZAR'
+                                : '⏳ PENDIENTE DE SINCRONIZAR',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: esErrorSync ? Colors.red.shade900 : Colors.orange.shade900,
+                            ),
+                          ),
+                        )
+                      else
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.green.shade100,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '✔ COMPLETADA',
+                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.green.shade900),
+                          ),
                         ),
-                        child: Text(
-                          '✔ COMPLETADA',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.green.shade900),
-                        ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 3),
@@ -1851,6 +2257,7 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                   Column(
                     children: examenes.map((exRaw) {
                       final ex = exRaw is Map ? Map<String, dynamic>.from(exRaw) : <String, dynamic>{};
+                      final exId = (ex['id'] ?? '').toString();
                       final tipo = (ex['tipo_examen'] ?? ex['tipo'] ?? 'Estudio Clínico').toString();
                       final desc = (ex['descripcion_solicitud'] ?? ex['resultado'] ?? ex['observaciones'] ?? 'Sin descripción').toString();
                       final estRaw = (ex['estado_examen'] ?? ex['estatus'] ?? '').toString().toLowerCase();
@@ -1909,7 +2316,12 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                       visualDensity: VisualDensity.compact,
                                     ),
-                                    onPressed: () => _abrirArchivosExamen('Estudio: $tipo', urlsArchivos),
+                                    onPressed: () => _abrirArchivosExamen(
+                                      'Estudio: $tipo',
+                                      urlsArchivos,
+                                      pacienteId: pacId,
+                                      referenciaId: exId,
+                                    ),
                                     icon: Icon(
                                       urlsArchivos.length == 1
                                           ? Icons.visibility_outlined
@@ -1962,7 +2374,12 @@ class _ArchivoMedicoTabState extends State<ArchivoMedicoTab> {
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
-                onPressed: () => VisorDocumentoPdf.abrirDocumento(context, urlPdf),
+                onPressed: () => _abrirDocumentoConCacheOffline(
+                  urlRemota: urlPdf,
+                  pacienteId: pacId,
+                  tipoDocumento: 'informe',
+                  referenciaId: historiaId,
+                ),
                 icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
                 label: const Text('Descargar Informe Médico (.pdf)', style: TextStyle(fontWeight: FontWeight.bold)),
               ),

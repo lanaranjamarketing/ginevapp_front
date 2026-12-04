@@ -1,5 +1,8 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 
 class MovimientoFinancieroForm extends StatefulWidget {
@@ -48,7 +51,26 @@ class _MovimientoFinancieroFormState extends State<MovimientoFinancieroForm> {
     super.dispose();
   }
 
-  Future _guardar() async {
+  Future<void> _guardarOfflineEnCola(Map<String, dynamic> payload) async {
+    await OfflineSyncService.instance.encolarOperacion(
+      tipoAccion: 'registrar_movimiento_financiero',
+      endpoint: '/finanzas',
+      metodo: 'POST',
+      payload: payload,
+    );
+    if (!mounted) return;
+    setState(() => _guardando = false);
+    Navigator.pop(context);
+    widget.onGuardado();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Sin conexión: movimiento guardado offline para sincronizar.'),
+        backgroundColor: AppThemeController.instance.primary,
+      ),
+    );
+  }
+
+  Future<void> _guardar() async {
     final monto = double.tryParse(_montoCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
     if (_pacienteIdSel == null || _pacienteIdSel! <= 0 || _conceptoCtrl.text.trim().isEmpty || monto <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -60,16 +82,33 @@ class _MovimientoFinancieroFormState extends State<MovimientoFinancieroForm> {
       return;
     }
 
-    setState(() => _guardando = true);
-
-    final res = await ApiService.registrarMovimientoFinanciero({
+    final debeUsd = _tipoMovimiento == 'cargo' ? monto : 0.0;
+    final haberUsd = _tipoMovimiento == 'abono' ? monto : 0.0;
+    final payload = <String, dynamic>{
       'medico_id': widget.medicoId,
       'paciente_id': _pacienteIdSel,
       'concepto': _conceptoCtrl.text.trim(),
-      'debe': _tipoMovimiento == 'cargo' ? monto : 0.0,
-      'haber': _tipoMovimiento == 'abono' ? monto : 0.0,
+      'debe': debeUsd,
+      'haber': haberUsd,
+      'debe_bs': debeUsd * widget.tasaBcv,
+      'haber_bs': haberUsd * widget.tasaBcv,
       'tasa_bcv': widget.tasaBcv,
-    });
+    };
+
+    setState(() => _guardando = true);
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await _guardarOfflineEnCola(payload);
+      return;
+    }
+
+    dynamic res;
+    try {
+      res = await ApiService.registrarMovimientoFinanciero(payload);
+    } catch (_) {
+      res = null;
+    }
 
     if (!mounted) return;
     setState(() => _guardando = false);
@@ -83,6 +122,9 @@ class _MovimientoFinancieroFormState extends State<MovimientoFinancieroForm> {
           backgroundColor: AppThemeController.instance.primary,
         ),
       );
+    } else if (!kIsWeb &&
+        (res == null || (res is Map && (res['mensaje'] ?? '').toString().contains('Error de conexión')))) {
+      await _guardarOfflineEnCola(payload);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

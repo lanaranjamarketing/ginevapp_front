@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_database_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 import '../formularios/presupuesto_form.dart';
 import 'finanzas/presupuestos_medico_view.dart';
@@ -26,11 +31,12 @@ class FinanzasMedicoTab extends StatefulWidget {
   });
 
   @override
-  State<FinanzasMedicoTab> createState() => _FinanzasMedicoTabState();
+  State createState() => _FinanzasMedicoTabState();
 }
 
 class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
   bool _cargando = true;
+  bool _modoOffline = false;
   bool _sincronizandoBcv = false;
   bool _guardandoEgreso = false;
   bool _guardandoCxp = false;
@@ -47,6 +53,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
   var _servicios = [];
   double _tasaBcv = 1.0;
   String _ultimaActBcv = '';
+  int _ultimoPendientesSync = 0;
 
   // Formulario Egresos (Libro Diario)
   final _conceptoEgresoCtrl = TextEditingController();
@@ -75,6 +82,8 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     return int.tryParse((widget.usuario['id'] ?? '0').toString()) ?? 0;
   }
 
+  String get _claveCacheFinanzas => 'finanzas_medico_$_medicoId';
+
   Map<int, double> get _saldosCuentasPorCobrar {
     final mapa = <int, double>{};
     for (final raw in _cuentasPorCobrar) {
@@ -95,6 +104,17 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     return mapa;
   }
 
+  void _onEstadoSyncCambiado() {
+    if (!mounted || kIsWeb) return;
+    final sync = OfflineSyncService.instance;
+    if (!sync.sincronizando && sync.pendientesCount < _ultimoPendientesSync) {
+      _ultimoPendientesSync = sync.pendientesCount;
+      unawaited(_cargarTodo());
+    } else {
+      _ultimoPendientesSync = sync.pendientesCount;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -102,11 +122,18 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     if (_modoPresupuesto) {
       _seccionActiva = 'presupuestos';
     }
+    if (!kIsWeb) {
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      OfflineSyncService.instance.addListener(_onEstadoSyncCambiado);
+    }
     _cargarTodo();
   }
 
   @override
   void dispose() {
+    if (!kIsWeb) {
+      OfflineSyncService.instance.removeListener(_onEstadoSyncCambiado);
+    }
     _conceptoEgresoCtrl.dispose();
     _montoEgresoCtrl.dispose();
     _proveedorCxpCtrl.dispose();
@@ -116,7 +143,74 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     super.dispose();
   }
 
-  Future<void> _abrirPdfExterno(String pdfUrl) async {
+  Future _cargarDesdeCacheLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      final snap = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_citas',
+        columnaClave: 'clave',
+        valorClave: _claveCacheFinanzas,
+      );
+      if (snap == null || snap['datos_json'] == null || !mounted) return;
+      final decoded = jsonDecode(snap['datos_json'].toString());
+      if (decoded is Map) {
+        setState(() {
+          if (decoded['movimientos'] is List) {
+            _movimientos = List.from(decoded['movimientos']);
+          }
+          if (decoded['cuentas_por_cobrar'] is List) {
+            _cuentasPorCobrar = List.from(decoded['cuentas_por_cobrar']);
+          }
+          if (decoded['cuentas_por_pagar'] is List) {
+            _cuentasPorPagar = List.from(decoded['cuentas_por_pagar']);
+          }
+          if (decoded['presupuestos'] is List) {
+            _presupuestos = List.from(decoded['presupuestos']);
+          }
+          if (decoded['pacientes'] is List) {
+            _pacientes = List.from(decoded['pacientes']);
+          }
+          if (decoded['servicios'] is List) {
+            _servicios = List.from(decoded['servicios']);
+          }
+          final t = double.tryParse((decoded['tasa_bcv'] ?? '0').toString()) ?? 0.0;
+          if (t > 0) _tasaBcv = t;
+          if (decoded['ultima_act_bcv'] != null) {
+            _ultimaActBcv = decoded['ultima_act_bcv'].toString();
+          }
+          _cargando = false;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future _persistirSnapshotFinanzasLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      final payload = {
+        'movimientos': _movimientos,
+        'cuentas_por_cobrar': _cuentasPorCobrar,
+        'cuentas_por_pagar': _cuentasPorPagar,
+        'presupuestos': _presupuestos,
+        'pacientes': _pacientes,
+        'servicios': _servicios,
+        'tasa_bcv': _tasaBcv,
+        'ultima_act_bcv': _ultimaActBcv,
+      };
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_citas',
+        registro: {
+          'clave': _claveCacheFinanzas,
+          'usuario_id': _medicoId,
+          'rol': 'medico_finanzas',
+          'datos_json': jsonEncode(payload),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future _abrirPdfExterno(String pdfUrl) async {
     final uri = Uri.tryParse(pdfUrl);
     if (uri == null) return;
     final lanzado = await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -176,17 +270,42 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     return {'status': 'fallback', 'data': []};
   }
 
-  Future<void> _cargarTodo() async {
-    setState(() => _cargando = true);
-    final results = await Future.wait([
-      ApiService.obtenerFinanzasMedico(medicoId: _medicoId),
-      ApiService.obtenerTasaBcvActual(),
-      ApiService.obtenerPacientesMedico(medicoId: _medicoId, limit: 'todos'),
-      ApiService.obtenerServiciosMedico(_medicoId),
-      _cargarCuentasPorCobrarFallback(),
-      _cargarCuentasPorPagarFallback(),
-      _cargarPresupuestosFallback(),
-    ]);
+  Future _cargarTodo() async {
+    if (_movimientos.isEmpty) {
+      setState(() => _cargando = true);
+    }
+
+    await _cargarDesdeCacheLocal();
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      setState(() {
+        _modoOffline = !kIsWeb;
+        _cargando = false;
+      });
+      return;
+    }
+
+    List results;
+    try {
+      results = await Future.wait([
+        ApiService.obtenerFinanzasMedico(medicoId: _medicoId),
+        ApiService.obtenerTasaBcvActual(),
+        ApiService.obtenerPacientesMedico(medicoId: _medicoId, limit: 'todos'),
+        ApiService.obtenerServiciosMedico(_medicoId),
+        _cargarCuentasPorCobrarFallback(),
+        _cargarCuentasPorPagarFallback(),
+        _cargarPresupuestosFallback(),
+      ]);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _modoOffline = !kIsWeb;
+        _cargando = false;
+      });
+      return;
+    }
 
     if (!mounted) return;
 
@@ -198,22 +317,28 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     final resCxp = results[5];
     final resPres = results[6];
 
+    bool huboExitoRed = false;
+
     if (resFin is Map && resFin['status'] == 'success') {
       _movimientos = resFin['data'] is Iterable ? List.from(resFin['data']) : [];
+      huboExitoRed = true;
     }
 
     if (resTasa is Map && resTasa['status'] == 'success' && resTasa['data'] is Map) {
       final val = double.tryParse((resTasa['data']['tasa_usd'] ?? '1').toString()) ?? 1.0;
       if (val > 0) _tasaBcv = val;
       _ultimaActBcv = (resTasa['data']['fecha'] ?? '').toString();
+      huboExitoRed = true;
     }
 
     if (resPac is Map && resPac['status'] == 'success' && resPac['data'] is Iterable) {
       _pacientes = List.from(resPac['data']);
+      huboExitoRed = true;
     }
 
     if (resServ is Map && resServ['status'] == 'success' && resServ['data'] is Iterable) {
       _servicios = List.from(resServ['data']);
+      huboExitoRed = true;
     }
 
     if (resCxc is Map && resCxc['status'] == 'success') {
@@ -223,7 +348,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
               ? resCxc['data']['cuentas']
               : []);
       _cuentasPorCobrar = List.from(fuente);
-    } else {
+    } else if (huboExitoRed) {
       _cuentasPorCobrar = _movimientos.where((raw) {
         if (raw is! Map) return false;
         final concepto = (raw['concepto'] ?? '').toString().toLowerCase();
@@ -241,7 +366,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
           ? resCxp['data']
           : (resCxp['cuentas'] is Iterable ? resCxp['cuentas'] : []);
       _cuentasPorPagar = List.from(fuenteCxp);
-    } else {
+    } else if (huboExitoRed) {
       _cuentasPorPagar = _movimientos.where((raw) {
         if (raw is! Map) return false;
         final concepto = (raw['concepto'] ?? '').toString().toLowerCase();
@@ -261,7 +386,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
       cargadosDesdeApiPres = true;
     }
 
-    if (!cargadosDesdeApiPres) {
+    if (!cargadosDesdeApiPres && huboExitoRed) {
       _presupuestos = _movimientos.where((raw) {
         if (raw is! Map) return false;
         final concepto = (raw['concepto'] ?? '').toString().toLowerCase();
@@ -269,8 +394,15 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
       }).toList();
     }
 
+    if (huboExitoRed) {
+      await _persistirSnapshotFinanzasLocal();
+    }
+
     _egresosSeleccionados.clear();
-    setState(() => _cargando = false);
+    setState(() {
+      _modoOffline = !kIsWeb && !huboExitoRed;
+      _cargando = false;
+    });
   }
 
   int get _totalReportesPorVerificar {
@@ -283,7 +415,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     return total;
   }
 
-  Future<void> _registrarCuentaPorPagar() async {
+  Future _registrarCuentaPorPagar() async {
     final proveedor = _proveedorCxpCtrl.text.trim();
     final desc = _descripcionCxpCtrl.text.trim();
     final monto = double.tryParse(_montoCxpCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
@@ -299,16 +431,54 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     }
 
     setState(() => _guardandoCxp = true);
+    final hoyIso = FinanzasHelpers.fmtFechaIso(DateTime.now());
+    final vencIso = FinanzasHelpers.fmtFechaIso(_vencimientoCxp);
+
     final payload = {
       'medico_id': _medicoId,
       'proveedor': proveedor,
       'descripcion': desc,
       'monto_total_usd': monto,
       'saldo_pendiente_usd': monto,
-      'fecha_credito': FinanzasHelpers.fmtFechaIso(DateTime.now()),
-      'fecha_vencimiento': FinanzasHelpers.fmtFechaIso(_vencimientoCxp),
+      'fecha_credito': hoyIso,
+      'fecha_vencimiento': vencIso,
       'tasa_bcv': _tasaBcv,
     };
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'registrar_cuenta_por_pagar',
+        endpoint: '/finanzas/cuentas-por-pagar',
+        metodo: 'POST',
+        payload: payload,
+      );
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+
+      final nuevaCxp = {
+        ...payload,
+        'id': -DateTime.now().millisecondsSinceEpoch,
+        'estado': 'pendiente',
+        'pendiente_sync': 1,
+      };
+      setState(() {
+        _cuentasPorPagar = [nuevaCxp, ..._cuentasPorPagar];
+        _guardandoCxp = false;
+        _modoOffline = true;
+      });
+      _proveedorCxpCtrl.clear();
+      _descripcionCxpCtrl.clear();
+      _montoCxpCtrl.clear();
+      await _persistirSnapshotFinanzasLocal();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sin conexión: cuenta por pagar guardada offline para sincronizar.'),
+          backgroundColor: Color(0xFF0D9488),
+        ),
+      );
+      return;
+    }
 
     dynamic res;
     try {
@@ -326,15 +496,15 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
       res = await ApiService.registrarMovimientoFinanciero({
         'medico_id': _medicoId,
         'concepto':
-            '[CXP] $proveedor - $desc (Vence: ${FinanzasHelpers.fmtFechaDdMmYyyy(FinanzasHelpers.fmtFechaIso(_vencimientoCxp))})',
+            '[CXP] $proveedor - $desc (Vence: ${FinanzasHelpers.fmtFechaDdMmYyyy(vencIso)})',
         'debe': 0.0,
         'haber': 0.0,
         'debe_bs': 0.0,
         'haber_bs': 0.0,
         'monto_total_usd': monto,
         'saldo_pendiente_usd': monto,
-        'fecha': FinanzasHelpers.fmtFechaIso(DateTime.now()),
-        'fecha_vencimiento': FinanzasHelpers.fmtFechaIso(_vencimientoCxp),
+        'fecha': hoyIso,
+        'fecha_vencimiento': vencIso,
       });
     }
 
@@ -352,6 +522,34 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
         ),
       );
       await _cargarTodo();
+    } else if (!kIsWeb) {
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'registrar_cuenta_por_pagar',
+        endpoint: '/finanzas/cuentas-por-pagar',
+        metodo: 'POST',
+        payload: payload,
+      );
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      final nuevaCxp = {
+        ...payload,
+        'id': -DateTime.now().millisecondsSinceEpoch,
+        'estado': 'pendiente',
+        'pendiente_sync': 1,
+      };
+      setState(() {
+        _cuentasPorPagar = [nuevaCxp, ..._cuentasPorPagar];
+        _modoOffline = true;
+      });
+      _proveedorCxpCtrl.clear();
+      _descripcionCxpCtrl.clear();
+      _montoCxpCtrl.clear();
+      await _persistirSnapshotFinanzasLocal();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sin conexión: cuenta por pagar guardada offline para sincronizar.'),
+          backgroundColor: Color(0xFF0D9488),
+        ),
+      );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -362,7 +560,19 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     }
   }
 
-  Future<void> _sincronizarTasaAutomatica() async {
+  Future _sincronizarTasaAutomatica() async {
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Sin conexión a internet para consultar el BCV. Puedes editarla manualmente.'),
+          backgroundColor: Colors.amber.shade800,
+        ),
+      );
+      return;
+    }
+
     setState(() => _sincronizandoBcv = true);
     final res = await ApiService.sincronizarTasaBcv();
     if (!mounted) return;
@@ -372,8 +582,10 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
       final nuevaTasa = double.tryParse((res['tasa_usd'] ?? '0').toString()) ?? 0.0;
       if (nuevaTasa > 0) {
         setState(() => _tasaBcv = nuevaTasa);
+        await _persistirSnapshotFinanzasLocal();
       }
       widget.onTasaActualizada?.call();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Tasa BCV actualizada: Bs. ${_tasaBcv.toStringAsFixed(4)} / USD'),
@@ -410,11 +622,39 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
               final val = double.tryParse(ctrl.text.trim().replaceAll(',', '.')) ?? 0.0;
               if (val <= 0) return;
               Navigator.pop(ctx);
+
+              final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+              if (!hayRed && !kIsWeb) {
+                await OfflineSyncService.instance.encolarOperacion(
+                  tipoAccion: 'guardar_tasa_bcv',
+                  endpoint: '/tasa-bcv',
+                  metodo: 'POST',
+                  payload: {'tasa_usd': val},
+                );
+                _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+                setState(() {
+                  _tasaBcv = val;
+                  _ultimaActBcv = '${FinanzasHelpers.fmtFechaIso(DateTime.now())} (Offline)';
+                });
+                await _persistirSnapshotFinanzasLocal();
+                widget.onTasaActualizada?.call();
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: const Text('Tasa BCV guardada localmente y encolada para sincronizar.'),
+                    backgroundColor: tema.primary,
+                  ),
+                );
+                return;
+              }
+
               final res = await ApiService.guardarTasaBcvManual(val);
               if (!mounted) return;
               if (res is Map && res['status'] == 'success') {
                 setState(() => _tasaBcv = val);
+                await _persistirSnapshotFinanzasLocal();
                 widget.onTasaActualizada?.call();
+                if (!mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: const Text('Tasa BCV guardada.'), backgroundColor: tema.primary),
                 );
@@ -427,7 +667,60 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     );
   }
 
-  Future<void> _registrarEgreso() async {
+  Future _registrarEgresoOfflineLocal({
+    required String concepto,
+    required double monto,
+    required String moneda,
+  }) async {
+    final montoUsd = moneda == 'USD' ? monto : (monto / (_tasaBcv > 0 ? _tasaBcv : 1.0));
+    final montoBs = moneda == 'BS' ? monto : (monto * _tasaBcv);
+    final hoyIso = FinanzasHelpers.fmtFechaIso(DateTime.now());
+
+    await OfflineSyncService.instance.encolarOperacion(
+      tipoAccion: 'registrar_egreso',
+      endpoint: '/finanzas/egreso',
+      metodo: 'POST',
+      payload: {
+        'medico_id': _medicoId,
+        'concepto': concepto,
+        'monto': monto,
+        'moneda': moneda,
+      },
+    );
+    _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+
+    final movLocal = {
+      'id': -DateTime.now().millisecondsSinceEpoch,
+      'medico_id': _medicoId,
+      'concepto': concepto,
+      'debe': 0.0,
+      'haber': montoUsd,
+      'debe_bs': 0.0,
+      'haber_bs': montoBs,
+      'fecha': hoyIso,
+      'tipo_movimiento': 'egreso',
+      'pendiente_sync': 1,
+    };
+
+    setState(() {
+      _movimientos = [movLocal, ..._movimientos];
+      _guardandoEgreso = false;
+      _modoOffline = true;
+    });
+    _conceptoEgresoCtrl.clear();
+    _montoEgresoCtrl.clear();
+    await _persistirSnapshotFinanzasLocal();
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Sin conexión: egreso guardado offline y encolado para sincronizar.'),
+        backgroundColor: Colors.green.shade700,
+      ),
+    );
+  }
+
+  Future _registrarEgreso() async {
     final concepto = _conceptoEgresoCtrl.text.trim();
     final monto = double.tryParse(_montoEgresoCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
     if (concepto.isEmpty || monto <= 0) {
@@ -441,6 +734,17 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     }
 
     setState(() => _guardandoEgreso = true);
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await _registrarEgresoOfflineLocal(
+        concepto: concepto,
+        monto: monto,
+        moneda: _monedaEgreso,
+      );
+      return;
+    }
+
     try {
       final resp = await http.post(
         Uri.parse('${ApiService.baseUrl}/finanzas/egreso'),
@@ -477,6 +781,14 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
       }
     } catch (e) {
       if (!mounted) return;
+      if (!kIsWeb) {
+        await _registrarEgresoOfflineLocal(
+          concepto: concepto,
+          monto: monto,
+          moneda: _monedaEgreso,
+        );
+        return;
+      }
       setState(() => _guardandoEgreso = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error de conexión: $e'), backgroundColor: Colors.red.shade700),
@@ -484,7 +796,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     }
   }
 
-  Future<void> _eliminarEgresosSeleccionados() async {
+  Future _eliminarEgresosSeleccionados() async {
     if (_egresosSeleccionados.isEmpty) return;
 
     final confirmar = await showDialog(
@@ -509,13 +821,51 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
 
     if (confirmar != true) return;
 
+    final idsCopia = List.from(_egresosSeleccionados);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+
+    if (!hayRed && !kIsWeb) {
+      final idsPositivos = idsCopia
+          .map((e) => int.tryParse(e.toString()) ?? 0)
+          .where((id) => id > 0)
+          .toList();
+
+      if (idsPositivos.isNotEmpty) {
+        await OfflineSyncService.instance.encolarOperacion(
+          tipoAccion: 'eliminar_egresos',
+          endpoint: '/finanzas/eliminar-egresos',
+          metodo: 'POST',
+          payload: {
+            'medico_id': _medicoId,
+            'ids': idsPositivos,
+          },
+        );
+        _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      }
+
+      setState(() {
+        _movimientos.removeWhere((m) => m is Map && idsCopia.contains(m['id']));
+        _egresosSeleccionados.clear();
+        _modoOffline = true;
+      });
+      await _persistirSnapshotFinanzasLocal();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Egresos eliminados localmente (se sincronizarán al recuperar red).'),
+          backgroundColor: Colors.green.shade700,
+        ),
+      );
+      return;
+    }
+
     try {
       final resp = await http.post(
         Uri.parse('${ApiService.baseUrl}/finanzas/eliminar-egresos'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'medico_id': _medicoId,
-          'ids': List.from(_egresosSeleccionados),
+          'ids': idsCopia,
         }),
       );
       final data = jsonDecode(resp.body);
@@ -538,7 +888,19 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     }
   }
 
-  Future<void> _confirmarYFacturar(Map mov) async {
+  Future _confirmarYFacturar(Map mov) async {
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('La emisión de Factura Serie A oficial requiere conexión a internet para asignar correlativo fiscal.'),
+          backgroundColor: Colors.amber.shade900,
+        ),
+      );
+      return;
+    }
+
     final tema = AppThemeController.instance;
     final cuentaCobrarId = int.tryParse(
           (mov['cuenta_cobrar_id'] ?? mov['cuenta_por_cobrar_id'] ?? mov['cuenta_id'] ?? '0')
@@ -798,6 +1160,30 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!kIsWeb && _modoOffline) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.amber.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.amber.shade300),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_off_rounded, size: 18, color: Colors.amber.shade900),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Modo sin conexión · Mostrando registros financieros guardados localmente.',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.amber.shade900),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
         // CABECERA FINANZAS MÉDICO
         Container(
           padding: const EdgeInsets.all(20),
@@ -970,8 +1356,8 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
               SizedBox(
                 width: 245,
-                child: DropdownButtonFormField<String>(
-                  value: _filtroPeriodo,
+                child: DropdownButtonFormField(
+                  initialValue: _filtroPeriodo,
                   isExpanded: true,
                   isDense: true,
                   decoration: InputDecoration(
@@ -999,7 +1385,7 @@ class _FinanzasMedicoTabState extends State<FinanzasMedicoTab> {
                     ),
                   ],
                   onChanged: (v) {
-                    if (v != null) setState(() => _filtroPeriodo = v);
+                    if (v != null) setState(() => _filtroPeriodo = v.toString());
                   },
                 ),
               ),

@@ -1,9 +1,18 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_database_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 import '../formularios/ajustes_sedes_card.dart';
 import '../formularios/firma_medico_card.dart';
@@ -27,6 +36,8 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
   bool _datosInicializados = false;
   bool _subiendoAvatar = false;
   Uint8List? _avatarBytesLocal;
+  String? _avatarLocalPath;
+  bool _tieneCambiosPendientesSync = false;
 
   bool _editandoPublico = false;
   bool _expandidoPersonales = false;
@@ -155,6 +166,8 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     return int.tryParse((_usuarioActual['id'] ?? '0').toString()) ?? 0;
   }
 
+  bool get _estaOnline => kIsWeb || ConnectivityService.instance.isOnline;
+
   String get _urlBaseSitio {
     String base = ApiService.baseUrl.trim();
     if (base.endsWith('/')) {
@@ -268,9 +281,25 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     _callbackPerfil!(payload);
   }
 
+  void _onEstadoRedCambiado() {
+    if (!mounted) return;
+    if (ConnectivityService.instance.isOnline && _tieneCambiosPendientesSync) {
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) {
+          _cargarDatosAjustes(mostrarSpinner: false);
+        }
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb) {
+      ConnectivityService.instance.addListener(_onEstadoRedCambiado);
+    }
     if (!_datosInicializados) {
       _datosInicializados = true;
       _cargarDatosAjustes(mostrarSpinner: true);
@@ -279,6 +308,9 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
 
   @override
   void dispose() {
+    if (!kIsWeb) {
+      ConnectivityService.instance.removeListener(_onEstadoRedCambiado);
+    }
     _avatarCtrl.dispose();
     _taglineCtrl.dispose();
     _bioCtrl.dispose();
@@ -324,10 +356,178 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     super.dispose();
   }
 
+  // =========================================================================
+  // CAPA OFFLINE-FIRST: CACHÉ LOCAL + COLA OUTBOX (cola_acciones_offline)
+  // =========================================================================
+
+  Future<void> _persistirCacheAjustesLocal({bool pendienteSync = false}) async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      await OfflineDatabaseService.instance.guardarPerfilCache(
+        usuarioId: _medicoId,
+        rol: 'medico',
+        datos: Map<String, dynamic>.from(_perfil),
+        avatarLocalPath: _avatarLocalPath,
+        firmaLocalPath: (_perfil['firma_local_path'] ?? '').toString().isNotEmpty
+            ? _perfil['firma_local_path'].toString()
+            : null,
+        pendienteSync: pendienteSync,
+      );
+
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_paciente_datos',
+        registro: {
+          'clave': 'ajustes_extras_medico_$_medicoId',
+          'paciente_id': _medicoId,
+          'categoria': 'ajustes_medico',
+          'datos_json': jsonEncode({
+            'especialidades': _especialidadesCatalogo,
+            'ubicaciones_permitidas': _ubicacionesPermitidas,
+            'calendarios': _calendarios,
+            'asistentes': _asistentes,
+          }),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+
+      if (mounted) {
+        setState(() {
+          _tieneCambiosPendientesSync = pendienteSync;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _leerCacheAjustesLocal() async {
+    if (kIsWeb || _medicoId <= 0) return false;
+    try {
+      final cachePerfil = await OfflineDatabaseService.instance.obtenerPerfilCache(_medicoId);
+      final cacheExtras = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_paciente_datos',
+        columnaClave: 'clave',
+        valorClave: 'ajustes_extras_medico_$_medicoId',
+      );
+
+      bool encontroDatos = false;
+
+      if (cachePerfil is Map && cachePerfil['datos'] is Map) {
+        _perfil = Map<String, dynamic>.from(cachePerfil['datos'] as Map);
+        final localAvatar = (cachePerfil['avatar_local_path'] ?? '').toString();
+        if (localAvatar.isNotEmpty && await File(localAvatar).exists()) {
+          _avatarLocalPath = localAvatar;
+        }
+        _tieneCambiosPendientesSync = cachePerfil['pendiente_sync'] == true;
+        encontroDatos = true;
+      }
+
+      if (cacheExtras is Map && cacheExtras['datos_json'] != null) {
+        final extras = jsonDecode(cacheExtras['datos_json'].toString());
+        if (extras is Map) {
+          _especialidadesCatalogo = List.from(extras['especialidades'] ?? []);
+          _ubicacionesPermitidas = List.from(extras['ubicaciones_permitidas'] ?? []);
+          _calendarios = List.from(extras['calendarios'] ?? []);
+          _asistentes = List.from(extras['asistentes'] ?? []);
+          encontroDatos = true;
+        }
+      }
+
+      final db = await OfflineDatabaseService.instance.database as Database?;
+      if (db != null) {
+        final resPend = await db.rawQuery(
+          "SELECT COUNT(*) FROM cola_acciones_offline WHERE estatus IN ('pendiente_sync', 'error')",
+        );
+        final cantPend = Sqflite.firstIntValue(resPend) ?? 0;
+        if (cantPend > 0) {
+          _tieneCambiosPendientesSync = true;
+        }
+      }
+
+      if (encontroDatos) {
+        _sincronizarBloques();
+        _emitirPerfilActualizado();
+      }
+      return encontroDatos;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _encolarAccionOffline({
+    required String tipoAccion,
+    required String endpoint,
+    required Map<String, dynamic> payload,
+    String metodo = 'POST',
+  }) async {
+    if (kIsWeb) return;
+    final db = await OfflineDatabaseService.instance.database as Database?;
+    if (db == null) return;
+
+    final uuidLocal = 'act_${tipoAccion}_${_medicoId}_${DateTime.now().microsecondsSinceEpoch}';
+    final payloadConMeta = Map<String, dynamic>.from(payload);
+    payloadConMeta['uuid_offline'] = uuidLocal;
+
+    await db.insert(
+      'cola_acciones_offline',
+      {
+        'uuid_local': uuidLocal,
+        'tipo_accion': tipoAccion,
+        'endpoint': endpoint,
+        'metodo': metodo,
+        'payload_json': jsonEncode(payloadConMeta),
+        'estatus': 'pendiente_sync',
+        'mensaje_error': null,
+        'fecha_creacion': DateTime.now().toIso8601String(),
+        'fecha_sincronizacion': null,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+
+    await OfflineSyncService.instance.actualizarContadorPendientes();
+    if (mounted) {
+      setState(() => _tieneCambiosPendientesSync = true);
+    }
+  }
+
+  bool _esRespuestaErrorRed(dynamic res) {
+    if (res is! Map) return true;
+    if (res['status'] == 'success') return false;
+    final msg = (res['mensaje'] ?? '').toString().toLowerCase();
+    return msg.contains('conexión') ||
+        msg.contains('conexion') ||
+        msg.contains('socket') ||
+        msg.contains('timeout') ||
+        msg.contains('failed host') ||
+        msg.contains('clientexception');
+  }
+
+  // =========================================================================
+  // CARGA INICIAL CACHE-THEN-NETWORK
+  // =========================================================================
+
   Future _cargarDatosAjustes({bool mostrarSpinner = false}) async {
     if (mostrarSpinner && mounted) {
       setState(() => _cargando = true);
     }
+
+    // 1. Pintar de inmediato desde SQLite en móvil
+    final tieneCacheLocal = await _leerCacheAjustesLocal();
+    if (tieneCacheLocal && mounted && _cargando) {
+      setState(() => _cargando = false);
+    }
+
+    // 2. Verificar conectividad real antes de ir a red en móvil
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (_perfil.isEmpty) {
+        _perfil = Map<String, dynamic>.from(_usuarioActual);
+        _sincronizarBloques();
+      }
+      if (mounted) {
+        setState(() => _cargando = false);
+      }
+      return;
+    }
+
     final firmaPrevia = (_perfil['firma_url'] ?? _usuarioActual['firma_url'] ?? '').toString().trim();
     final res = await ApiService.obtenerAjustesMedico(_medicoId);
     if (!mounted) return;
@@ -335,16 +535,21 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     if (res is Map && res['status'] == 'success' && res['data'] != null) {
       final data = Map<String, dynamic>.from(res['data'] as Map);
       final perfilRaw = data['perfil'] is Map ? (data['perfil'] as Map) : _usuarioActual;
-      _perfil = Map<String, dynamic>.from(perfilRaw);
-      final firmaEnPerfil = (_perfil['firma_url'] ?? '').toString().trim();
-      if (firmaEnPerfil.isEmpty && firmaPrevia.isNotEmpty && firmaPrevia != 'null') {
-        _perfil['firma_url'] = firmaPrevia;
+
+      // Si no hay cambios locales pendientes de subir, actualizar perfil desde servidor
+      if (!_tieneCambiosPendientesSync) {
+        _perfil = Map<String, dynamic>.from(perfilRaw);
+        final firmaEnPerfil = (_perfil['firma_url'] ?? '').toString().trim();
+        if (firmaEnPerfil.isEmpty && firmaPrevia.isNotEmpty && firmaPrevia != 'null') {
+          _perfil['firma_url'] = firmaPrevia;
+        }
+        _calendarios = List.from(data['calendarios'] ?? []);
+        _asistentes = List.from(data['asistentes'] ?? []);
       }
+
       _especialidadesCatalogo = List.from(data['especialidades'] ?? []);
       _ubicacionesPermitidas = List.from(data['ubicaciones_permitidas'] ?? []);
-      _calendarios = List.from(data['calendarios'] ?? []);
-      _asistentes = List.from(data['asistentes'] ?? []);
-    } else {
+    } else if (_perfil.isEmpty) {
       _perfil = Map<String, dynamic>.from(_usuarioActual);
     }
 
@@ -364,6 +569,8 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
 
     _sincronizarBloques();
     _emitirPerfilActualizado();
+    await _persistirCacheAjustesLocal(pendienteSync: _tieneCambiosPendientesSync);
+
     if (mounted) {
       setState(() => _cargando = false);
     }
@@ -562,12 +769,14 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     });
   }
 
-  void _notificar(String msg, {bool esError = false}) {
+  void _notificar(String msg, {bool esError = false, bool esOffline = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: esError ? Colors.red.shade700 : AppThemeController.instance.primary,
+        backgroundColor: esError
+            ? Colors.red.shade700
+            : (esOffline ? Colors.orange.shade800 : AppThemeController.instance.primary),
       ),
     );
   }
@@ -578,6 +787,10 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
   }
 
   Future _abrirQrParaImprimir() async {
+    if (!_estaOnline) {
+      _notificar('Necesitas conexión a internet para descargar/imprimir el QR en alta resolución.', esOffline: true);
+      return;
+    }
     final uri = Uri.parse(_urlImagenQr(size: 600));
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
@@ -597,17 +810,20 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       return;
     }
 
+    final payload = <String, dynamic>{
+      'medico_id': _medicoId,
+      'seccion': 'biolink',
+      'biolink_slug': slugLimpio,
+      'slug': slugLimpio,
+    };
+
     setState(() {
       _biolinkSlugCtrl.text = slugLimpio;
       _guardandoBiolink = true;
     });
 
-    final res = await ApiService.guardarPerfilMedico({
-      'medico_id': _medicoId,
-      'seccion': 'biolink',
-      'biolink_slug': slugLimpio,
-      'slug': slugLimpio,
-    });
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.guardarPerfilMedico(payload) : null;
 
     if (!mounted) return;
     setState(() => _guardandoBiolink = false);
@@ -616,7 +832,19 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _perfil['biolink_slug'] = slugLimpio;
       _perfil['slug'] = slugLimpio;
       _emitirPerfilActualizado();
+      await _persistirCacheAjustesLocal(pendienteSync: false);
       _notificar(res['mensaje'] ?? 'BioLink Único actualizado correctamente');
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _perfil['biolink_slug'] = slugLimpio;
+      _perfil['slug'] = slugLimpio;
+      _emitirPerfilActualizado();
+      await _encolarAccionOffline(
+        tipoAccion: 'perfil_biolink',
+        endpoint: '/medico/perfil',
+        payload: payload,
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      _notificar('Sin conexión: BioLink guardado localmente. Se sincronizará al volver la señal.', esOffline: true);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'No se pudo guardar el BioLink', esError: true);
     }
@@ -628,6 +856,10 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
   }
 
   Future _abrirVistaPreviaBiolink() async {
+    if (!_estaOnline) {
+      _notificar('Sin conexión: puedes copiar el enlace, pero la vista previa web requiere internet.', esOffline: true);
+      return;
+    }
     final uri = Uri.parse(_urlBiolinkPublico);
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
@@ -660,7 +892,26 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _subiendoAvatar = true;
     });
 
-    final res = await ApiService.subirAvatarMedico(_medicoId, bytes, imagen.name);
+    // Guardar copia física local en móvil para que persista offline
+    String? rutaArchivoLocal;
+    if (!kIsWeb) {
+      try {
+        final baseDir = await getApplicationDocumentsDirectory();
+        final dirMedico = Directory(p.join(baseDir.path, 'ginevapp_offline', 'medico_$_medicoId'));
+        if (!await dirMedico.exists()) {
+          await dirMedico.create(recursive: true);
+        }
+        final ext = p.extension(imagen.name).isNotEmpty ? p.extension(imagen.name) : '.jpg';
+        final archivoLocal = File(p.join(dirMedico.path, 'avatar_medico_$_medicoId$ext'));
+        await archivoLocal.writeAsBytes(bytes, flush: true);
+        rutaArchivoLocal = archivoLocal.path;
+        _avatarLocalPath = rutaArchivoLocal;
+      } catch (_) {}
+    }
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.subirAvatarMedico(_medicoId, bytes, imagen.name) : null;
+
     if (!mounted) return;
     setState(() => _subiendoAvatar = false);
 
@@ -670,7 +921,20 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
         _perfil['avatar_url'] = res['avatar_url'].toString();
       });
       _emitirPerfilActualizado();
+      await _persistirCacheAjustesLocal(pendienteSync: _tieneCambiosPendientesSync);
       _notificar(res['mensaje'] ?? 'Foto de perfil subida correctamente');
+    } else if (!kIsWeb && rutaArchivoLocal != null && (!hayRed || _esRespuestaErrorRed(res))) {
+      await _encolarAccionOffline(
+        tipoAccion: 'subir_avatar_medico',
+        endpoint: '/medico/avatar',
+        payload: {
+          'medico_id': _medicoId,
+          'local_path': rutaArchivoLocal,
+          'filename': imagen.name,
+        },
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      _notificar('Sin conexión: foto guardada localmente. Se subirá al recuperar señal.', esOffline: true);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'No se pudo subir la imagen', esError: true);
     }
@@ -685,15 +949,19 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       }
     }
 
-    setState(() => _guardandoPublico = true);
-    final res = await ApiService.guardarPerfilMedico({
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'seccion': 'publico',
       'avatar_url': _avatarCtrl.text.trim(),
       'tagline': _taglineCtrl.text.trim(),
       'bio': _bioCtrl.text.trim(),
       'redes_sociales': redesPayload,
-    });
+    };
+
+    setState(() => _guardandoPublico = true);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.guardarPerfilMedico(payload) : null;
+
     if (!mounted) return;
     setState(() => _guardandoPublico = false);
 
@@ -703,7 +971,22 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _perfil['bio'] = _bioCtrl.text.trim();
       _perfil['redes_sociales'] = redesPayload;
       _emitirPerfilActualizado();
+      await _persistirCacheAjustesLocal(pendienteSync: false);
       _notificar(res['mensaje'] ?? 'Perfil público actualizado');
+      setState(() => _editandoPublico = false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _perfil['avatar_url'] = _avatarCtrl.text.trim();
+      _perfil['tagline'] = _taglineCtrl.text.trim();
+      _perfil['bio'] = _bioCtrl.text.trim();
+      _perfil['redes_sociales'] = redesPayload;
+      _emitirPerfilActualizado();
+      await _encolarAccionOffline(
+        tipoAccion: 'perfil_publico',
+        endpoint: '/medico/perfil',
+        payload: payload,
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      _notificar('Sin conexión: perfil público guardado localmente. Se sincronizará al volver la red.', esOffline: true);
       setState(() => _editandoPublico = false);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar perfil público', esError: true);
@@ -716,8 +999,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       return;
     }
 
-    setState(() => _guardandoPersonales = true);
-    final res = await ApiService.guardarPerfilMedico({
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'seccion': 'personales',
       'nombre': _nombreCtrl.text.trim(),
@@ -726,23 +1008,43 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       'segundo_apellido': _segundoApellidoCtrl.text.trim(),
       'sexo': _sexoSel,
       'fecha_nacimiento': _fnacCtrl.text.trim(),
-    });
+    };
+
+    setState(() => _guardandoPersonales = true);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.guardarPerfilMedico(payload) : null;
+
     if (!mounted) return;
     setState(() => _guardandoPersonales = false);
 
     if (res is Map && res['status'] == 'success') {
+      _aplicarCambioPersonalesLocal();
+      await _persistirCacheAjustesLocal(pendienteSync: false);
       _notificar(res['mensaje'] ?? 'Datos personales actualizados');
-      _perfil['nombre'] = _nombreCtrl.text.trim();
-      _perfil['segundo_nombre'] = _segundoNombreCtrl.text.trim();
-      _perfil['apellido'] = _apellidoCtrl.text.trim();
-      _perfil['segundo_apellido'] = _segundoApellidoCtrl.text.trim();
-      _perfil['sexo'] = _sexoSel;
-      _perfil['fecha_nacimiento'] = _fnacCtrl.text.trim();
-      _emitirPerfilActualizado();
+      setState(() => _expandidoPersonales = false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _aplicarCambioPersonalesLocal();
+      await _encolarAccionOffline(
+        tipoAccion: 'perfil_personales',
+        endpoint: '/medico/perfil',
+        payload: payload,
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      _notificar('Sin conexión: datos personales guardados localmente.', esOffline: true);
       setState(() => _expandidoPersonales = false);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar datos personales', esError: true);
     }
+  }
+
+  void _aplicarCambioPersonalesLocal() {
+    _perfil['nombre'] = _nombreCtrl.text.trim();
+    _perfil['segundo_nombre'] = _segundoNombreCtrl.text.trim();
+    _perfil['apellido'] = _apellidoCtrl.text.trim();
+    _perfil['segundo_apellido'] = _segundoApellidoCtrl.text.trim();
+    _perfil['sexo'] = _sexoSel;
+    _perfil['fecha_nacimiento'] = _fnacCtrl.text.trim();
+    _emitirPerfilActualizado();
   }
 
   Future _guardarBloqueProfesionales() async {
@@ -752,8 +1054,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       return;
     }
 
-    setState(() => _guardandoProfesionales = true);
-    final res = await ApiService.guardarPerfilMedico({
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'seccion': 'profesionales',
       'ocupacion': _ocupacionCtrl.text.trim(),
@@ -761,22 +1062,42 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       'especialidad': _especialidadSel,
       'mpps': _mppsCtrl.text.trim(),
       'cmm': _cmmCtrl.text.trim(),
-    });
+    };
+
+    setState(() => _guardandoProfesionales = true);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.guardarPerfilMedico(payload) : null;
+
     if (!mounted) return;
     setState(() => _guardandoProfesionales = false);
 
     if (res is Map && res['status'] == 'success') {
+      _aplicarCambioProfesionalesLocal();
+      await _persistirCacheAjustesLocal(pendienteSync: false);
       _notificar(res['mensaje'] ?? 'Datos profesionales actualizados');
-      _perfil['ocupacion'] = _ocupacionCtrl.text.trim();
-      _perfil['universidad'] = _universidadCtrl.text.trim();
-      _perfil['especialidad'] = _especialidadSel;
-      _perfil['mpps'] = _mppsCtrl.text.trim();
-      _perfil['cmm'] = _cmmCtrl.text.trim();
-      _emitirPerfilActualizado();
+      setState(() => _expandidoProfesionales = false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _aplicarCambioProfesionalesLocal();
+      await _encolarAccionOffline(
+        tipoAccion: 'perfil_profesionales',
+        endpoint: '/medico/perfil',
+        payload: payload,
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      _notificar('Sin conexión: datos profesionales guardados localmente.', esOffline: true);
       setState(() => _expandidoProfesionales = false);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar datos profesionales', esError: true);
     }
+  }
+
+  void _aplicarCambioProfesionalesLocal() {
+    _perfil['ocupacion'] = _ocupacionCtrl.text.trim();
+    _perfil['universidad'] = _universidadCtrl.text.trim();
+    _perfil['especialidad'] = _especialidadSel;
+    _perfil['mpps'] = _mppsCtrl.text.trim();
+    _perfil['cmm'] = _cmmCtrl.text.trim();
+    _emitirPerfilActualizado();
   }
 
   Future _guardarBloqueFiscales() async {
@@ -798,8 +1119,7 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       return;
     }
 
-    setState(() => _guardandoFiscales = true);
-    final res = await ApiService.guardarPerfilMedico({
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'seccion': 'fiscales',
       'rif_tipo': _rifTipoSel,
@@ -810,28 +1130,48 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       'inicio_factura': inicioFacturaNum,
       'numero_control': inicioFacturaNum,
       'inicio_presupuesto': inicioPresupuestoNum,
-    });
+    };
+
+    setState(() => _guardandoFiscales = true);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.guardarPerfilMedico(payload) : null;
+
     if (!mounted) return;
     setState(() => _guardandoFiscales = false);
 
     if (res is Map && res['status'] == 'success') {
-      _rifNumCtrl.text = rifLimpio;
-      _inicioFacturaCtrl.text = inicioFacturaNum.toString();
-      _inicioPresupuestoCtrl.text = inicioPresupuestoNum.toString();
-      _perfil['rif_tipo'] = _rifTipoSel;
-      _perfil['rif_num'] = rifLimpio;
-      _perfil['pais_fiscal'] = _paisFiscalCtrl.text.trim();
-      _perfil['estado_fiscal'] = _estadoFiscalCtrl.text.trim();
-      _perfil['direccion_fiscal'] = _direccionFiscalCtrl.text.trim();
-      _perfil['inicio_factura'] = inicioFacturaNum;
-      _perfil['numero_control'] = inicioFacturaNum;
-      _perfil['inicio_presupuesto'] = inicioPresupuestoNum;
-      _emitirPerfilActualizado();
+      _aplicarCambioFiscalesLocal(rifLimpio, inicioFacturaNum, inicioPresupuestoNum);
+      await _persistirCacheAjustesLocal(pendienteSync: false);
       _notificar(res['mensaje'] ?? 'Datos fiscales y correlativos actualizados');
+      setState(() => _expandidoFiscales = false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _aplicarCambioFiscalesLocal(rifLimpio, inicioFacturaNum, inicioPresupuestoNum);
+      await _encolarAccionOffline(
+        tipoAccion: 'perfil_fiscales',
+        endpoint: '/medico/perfil',
+        payload: payload,
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      _notificar('Sin conexión: datos fiscales guardados localmente.', esOffline: true);
       setState(() => _expandidoFiscales = false);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar datos fiscales', esError: true);
     }
+  }
+
+  void _aplicarCambioFiscalesLocal(String rifLimpio, int inicioFacturaNum, int inicioPresupuestoNum) {
+    _rifNumCtrl.text = rifLimpio;
+    _inicioFacturaCtrl.text = inicioFacturaNum.toString();
+    _inicioPresupuestoCtrl.text = inicioPresupuestoNum.toString();
+    _perfil['rif_tipo'] = _rifTipoSel;
+    _perfil['rif_num'] = rifLimpio;
+    _perfil['pais_fiscal'] = _paisFiscalCtrl.text.trim();
+    _perfil['estado_fiscal'] = _estadoFiscalCtrl.text.trim();
+    _perfil['direccion_fiscal'] = _direccionFiscalCtrl.text.trim();
+    _perfil['inicio_factura'] = inicioFacturaNum;
+    _perfil['numero_control'] = inicioFacturaNum;
+    _perfil['inicio_presupuesto'] = inicioPresupuestoNum;
+    _emitirPerfilActualizado();
   }
 
   Future _guardarBloqueBancarios() async {
@@ -864,19 +1204,35 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       });
     }
 
-    setState(() => _guardandoBancarios = true);
-    final res = await ApiService.guardarPerfilMedico({
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'seccion': 'bancarios',
       'metodos_cobro': listaMetodos,
-    });
+    };
+
+    setState(() => _guardandoBancarios = true);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.guardarPerfilMedico(payload) : null;
+
     if (!mounted) return;
     setState(() => _guardandoBancarios = false);
 
     if (res is Map && res['status'] == 'success') {
       _perfil['metodos_cobro'] = listaMetodos;
       _emitirPerfilActualizado();
+      await _persistirCacheAjustesLocal(pendienteSync: false);
       _notificar(res['mensaje'] ?? 'Métodos de cobro guardados correctamente');
+      setState(() => _expandidoBancarios = false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _perfil['metodos_cobro'] = listaMetodos;
+      _emitirPerfilActualizado();
+      await _encolarAccionOffline(
+        tipoAccion: 'perfil_bancarios',
+        endpoint: '/medico/perfil',
+        payload: payload,
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      _notificar('Sin conexión: métodos de cobro guardados localmente.', esOffline: true);
       setState(() => _expandidoBancarios = false);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar métodos de cobro', esError: true);
@@ -906,19 +1262,35 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       }
     }
 
-    setState(() => _indiceSedeGuardando = index);
-    final res = await ApiService.guardarPerfilMedico({
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'seccion': 'sedes',
       'sedes': listaSedes,
-    });
+    };
+
+    setState(() => _indiceSedeGuardando = index);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.guardarPerfilMedico(payload) : null;
+
     if (!mounted) return;
     setState(() => _indiceSedeGuardando = -1);
 
     if (res is Map && res['status'] == 'success') {
       _perfil['sedes'] = listaSedes;
       _emitirPerfilActualizado();
+      await _persistirCacheAjustesLocal(pendienteSync: false);
       _notificar('Sede ${index + 1} guardada correctamente');
+      setState(() {});
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _perfil['sedes'] = listaSedes;
+      _emitirPerfilActualizado();
+      await _encolarAccionOffline(
+        tipoAccion: 'perfil_sedes',
+        endpoint: '/medico/perfil',
+        payload: payload,
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      _notificar('Sin conexión: Sede ${index + 1} guardada localmente.', esOffline: true);
       setState(() {});
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar sede', esError: true);
@@ -972,10 +1344,11 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       return;
     }
 
-    final payload = {
+    final diasClon = jsonDecode(jsonEncode(_diasSeleccionados));
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'nombre_calendario': _calNombreCtrl.text.trim(),
-      'dias_config': _diasSeleccionados,
+      'dias_config': diasClon,
       'duracion_bloque': _calDuracion,
       'cupos_por_bloque': int.tryParse(_calCuposCtrl.text.trim()) ?? 1,
       'appointment_buffer': _calAppointmentBuffer,
@@ -989,7 +1362,9 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     }
 
     setState(() => _guardandoCalendario = true);
-    final res = await ApiService.guardarCalendarioMedico(payload);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.guardarCalendarioMedico(payload) : null;
+
     if (!mounted) return;
     setState(() => _guardandoCalendario = false);
 
@@ -1000,19 +1375,61 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _editandoCalendarioExistente = false;
       _calendarioEditandoId = 0;
       await _cargarDatosAjustes(mostrarSpinner: false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      final calLocal = Map<String, dynamic>.from(payload);
+      if ((calLocal['id'] ?? 0) == 0) {
+        calLocal['id'] = DateTime.now().millisecondsSinceEpoch;
+      }
+      if (_editandoCalendarioExistente && _calendarios.isNotEmpty) {
+        _calendarios[0] = calLocal;
+      } else {
+        _calendarios = [calLocal];
+      }
+
+      await _encolarAccionOffline(
+        tipoAccion: 'guardar_calendario_medico',
+        endpoint: '/medico/calendarios',
+        payload: payload,
+      );
+      _emitirPerfilActualizado();
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+
+      _calNombreCtrl.clear();
+      _diasSeleccionados.clear();
+      setState(() {
+        _editandoCalendarioExistente = false;
+        _calendarioEditandoId = 0;
+      });
+      _notificar('Sin conexión: calendario guardado localmente. Se sincronizará al volver la señal.', esOffline: true);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al guardar calendario', esError: true);
     }
   }
 
   Future _eliminarCalendario(int calId) async {
-    final res = await ApiService.eliminarCalendarioMedico(calId, _medicoId);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.eliminarCalendarioMedico(calId, _medicoId) : null;
     if (!mounted) return;
+
     if (res is Map && res['status'] == 'success') {
       _notificar('Calendario eliminado');
       _editandoCalendarioExistente = false;
       _calendarioEditandoId = 0;
       await _cargarDatosAjustes(mostrarSpinner: false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _calendarios.removeWhere((c) => (int.tryParse((c['id'] ?? '0').toString()) ?? 0) == calId);
+      await _encolarAccionOffline(
+        tipoAccion: 'eliminar_calendario_medico',
+        endpoint: '/medico/calendarios/eliminar',
+        payload: {'id': calId, 'medico_id': _medicoId},
+      );
+      _emitirPerfilActualizado();
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      setState(() {
+        _editandoCalendarioExistente = false;
+        _calendarioEditandoId = 0;
+      });
+      _notificar('Sin conexión: eliminación de calendario encolada localmente.', esOffline: true);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al eliminar calendario', esError: true);
     }
@@ -1026,15 +1443,19 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       return;
     }
 
-    setState(() => _guardandoAsistente = true);
-    final res = await ApiService.crearAsistenteMedico({
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'nombre': _asisNombreCtrl.text.trim(),
       'apellido': _asisApellidoCtrl.text.trim(),
       'cedula': _asisCedulaCtrl.text.trim(),
       'whatsapp': _asisWhatsappCtrl.text.trim(),
       'email': _asisEmailCtrl.text.trim(),
-    });
+    };
+
+    setState(() => _guardandoAsistente = true);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.crearAsistenteMedico(payload) : null;
+
     if (!mounted) return;
     setState(() => _guardandoAsistente = false);
 
@@ -1046,17 +1467,49 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
       _asisWhatsappCtrl.clear();
       _asisEmailCtrl.clear();
       await _cargarDatosAjustes(mostrarSpinner: false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      final asisLocal = Map<String, dynamic>.from(payload);
+      asisLocal['user_id'] = DateTime.now().millisecondsSinceEpoch;
+      asisLocal['pendiente_sync'] = true;
+      _asistentes.add(asisLocal);
+
+      await _encolarAccionOffline(
+        tipoAccion: 'crear_asistente_medico',
+        endpoint: '/medico/asistentes',
+        payload: payload,
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+
+      _asisNombreCtrl.clear();
+      _asisApellidoCtrl.clear();
+      _asisCedulaCtrl.clear();
+      _asisWhatsappCtrl.clear();
+      _asisEmailCtrl.clear();
+      setState(() {});
+      _notificar('Sin conexión: asistente registrado localmente. Se sincronizará al volver la red.', esOffline: true);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al crear asistente', esError: true);
     }
   }
 
   Future _eliminarAsistente(int userId) async {
-    final res = await ApiService.eliminarAsistenteMedico(userId, _medicoId);
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    final res = hayRed ? await ApiService.eliminarAsistenteMedico(userId, _medicoId) : null;
     if (!mounted) return;
+
     if (res is Map && res['status'] == 'success') {
       _notificar('Asistente desvinculado');
       await _cargarDatosAjustes(mostrarSpinner: false);
+    } else if (!kIsWeb && (!hayRed || _esRespuestaErrorRed(res))) {
+      _asistentes.removeWhere((a) => (int.tryParse((a['user_id'] ?? '0').toString()) ?? 0) == userId);
+      await _encolarAccionOffline(
+        tipoAccion: 'eliminar_asistente_medico',
+        endpoint: '/medico/asistentes/eliminar',
+        payload: {'user_id': userId, 'medico_id': _medicoId},
+      );
+      await _persistirCacheAjustesLocal(pendienteSync: true);
+      setState(() {});
+      _notificar('Sin conexión: desvinculación de asistente encolada localmente.', esOffline: true);
     } else {
       _notificar((res is Map ? res['mensaje'] : null) ?? 'Error al eliminar asistente', esError: true);
     }
@@ -1114,6 +1567,41 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!kIsWeb && (!_estaOnline || _tieneCambiosPendientesSync))
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: !_estaOnline ? Colors.orange.shade50 : Colors.blue.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: !_estaOnline ? Colors.orange.shade300 : Colors.blue.shade300,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  !_estaOnline ? Icons.cloud_off_rounded : Icons.cloud_sync_rounded,
+                  color: !_estaOnline ? Colors.orange.shade800 : Colors.blue.shade800,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    !_estaOnline
+                        ? 'Modo sin conexión • Los cambios que guardes se almacenan en el dispositivo y se sincronizarán automáticamente al volver internet.'
+                        : 'Tienes ajustes guardados localmente pendientes por sincronizar con el servidor.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: !_estaOnline ? Colors.orange.shade900 : Colors.blue.shade900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
         Row(
           children: [
             Icon(Icons.settings_outlined, color: tema.primary, size: 22),
@@ -1148,13 +1636,14 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
         FirmaMedicoCard(
           medicoId: _medicoId,
           perfil: Map<String, dynamic>.from(_perfil),
-          onFirmaActualizada: (url) {
+          onFirmaActualizada: (url) async {
             final nuevaUrl = (url ?? '').toString().trim();
             if ((_perfil['firma_url'] ?? '').toString().trim() == nuevaUrl) return;
             setState(() {
               _perfil['firma_url'] = nuevaUrl;
             });
             _emitirPerfilActualizado();
+            await _persistirCacheAjustesLocal(pendienteSync: _tieneCambiosPendientesSync);
           },
         ),
         const SizedBox(height: 20),
@@ -1198,6 +1687,8 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
     ImageProvider? imagenProvider;
     if (_avatarBytesLocal != null) {
       imagenProvider = MemoryImage(_avatarBytesLocal!);
+    } else if (!kIsWeb && _avatarLocalPath != null && _avatarLocalPath!.isNotEmpty) {
+      imagenProvider = FileImage(File(_avatarLocalPath!));
     } else if (avatarUrl.isNotEmpty) {
       imagenProvider = NetworkImage(avatarUrl);
     }
@@ -2539,7 +3030,31 @@ class _AjustesMedicoTabState extends State<AjustesMedicoTab> {
                   backgroundColor: tema.primary.withValues(alpha: 0.12),
                   child: Icon(Icons.person_outline, color: tema.primary),
                 ),
-                title: Text('${asis['nombre'] ?? ''} ${asis['apellido'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '${asis['nombre'] ?? ''} ${asis['apellido'] ?? ''}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    if (asis['pendiente_sync'] == true) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.orange.shade300),
+                        ),
+                        child: Text(
+                          'Pendiente sync',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.orange.shade900),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
                 subtitle: Text('Cédula: ${asis['cedula'] ?? ''} • WhatsApp: ${asis['whatsapp'] ?? ''}'),
                 trailing: IconButton(
                   icon: const Icon(Icons.delete_outline, color: Colors.red),

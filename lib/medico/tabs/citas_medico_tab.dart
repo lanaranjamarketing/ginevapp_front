@@ -1,6 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../../core/api_service.dart';
+import '../../core/connectivity_service.dart';
+import '../../core/offline_database_service.dart';
+import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
 
 class CitasMedicoTab extends StatefulWidget {
@@ -21,6 +27,7 @@ class CitasMedicoTab extends StatefulWidget {
 
 class _CitasMedicoTabState extends State<CitasMedicoTab> {
   bool _cargando = true;
+  bool _modoOffline = false;
   bool _guardandoCita = false;
   bool _cargandoHorarios = false;
   bool _mostrarFormularioCita = false;
@@ -28,16 +35,16 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   DateTime? _diaEditando;
   bool _diaEditandoLabora = true;
   int _diaEditandoCuposMax = 8;
-  final Set<String> _bloquesBloqueadosDia = <String>{};
+  final Set<String> _bloquesBloqueadosDia = {};
 
-  List _citas = [];
-  List _pacientes = [];
-  List _calendarios = [];
-  List<String> _bloquesDisponibles = [];
+  List<dynamic> _citas = [];
+  List<dynamic> _pacientes = [];
+  List<dynamic> _calendarios = [];
+  List<dynamic> _bloquesDisponibles = [];
 
-  final Map<String, Set<String>> _bloqueosPorFecha = <String, Set<String>>{};
-  final Map<String, bool> _laboraPorFecha = <String, bool>{};
-  final Map<String, int> _cuposOverridePorFecha = <String, int>{};
+  final Map<String, dynamic> _bloqueosPorFecha = {};
+  final Map<String, dynamic> _laboraPorFecha = {};
+  final Map<String, dynamic> _cuposOverridePorFecha = {};
 
   final _busquedaCtrl = TextEditingController();
   final _fechaFiltroCtrl = TextEditingController();
@@ -61,6 +68,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   int? _pacienteSeleccionadoId;
   DateTime _fechaNuevaCita = DateTime.now();
   String? _bloqueSeleccionado;
+  int _ultimoPendientesSync = 0;
 
   static const Map<int, String> _diasEspCorto = {
     DateTime.monday: 'Lun',
@@ -88,10 +96,29 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     return int.tryParse((widget.usuario['id'] ?? '0').toString()) ?? 0;
   }
 
+  String get _claveCacheCitas => 'citas_medico_$_medicoId';
+  String get _claveCachePacientes => 'pacientes_medico_$_medicoId';
+  String get _claveCacheCalendarios => 'calendarios_medico_$_medicoId';
+
+  void _onEstadoSyncCambiado() {
+    if (!mounted || kIsWeb) return;
+    final sync = OfflineSyncService.instance;
+    if (!sync.sincronizando && sync.pendientesCount < _ultimoPendientesSync) {
+      _ultimoPendientesSync = sync.pendientesCount;
+      unawaited(_cargarDatosIniciales());
+    } else {
+      _ultimoPendientesSync = sync.pendientesCount;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _mostrarFormularioCita = widget.abrirAgendarInicial;
+    if (!kIsWeb) {
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      OfflineSyncService.instance.addListener(_onEstadoSyncCambiado);
+    }
     _cargarDatosIniciales();
     if (_mostrarFormularioCita) {
       _cargarDisponibilidad(_fechaNuevaCita);
@@ -100,6 +127,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
 
   @override
   void dispose() {
+    if (!kIsWeb) {
+      OfflineSyncService.instance.removeListener(_onEstadoSyncCambiado);
+    }
     _busquedaCtrl.dispose();
     _fechaFiltroCtrl.dispose();
     _procedimientoCtrl.dispose();
@@ -139,52 +169,205 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     );
   }
 
-  Future _cargarDatosIniciales() async {
-    setState(() => _cargando = true);
-    final results = await Future.wait([
-      ApiService.obtenerCitasMedico(
-        medicoId: _medicoId,
-        fecha: _fechaFiltroCtrl.text.trim(),
-        search: _busquedaCtrl.text.trim(),
-      ),
-      ApiService.obtenerPacientesMedico(
-        medicoId: _medicoId,
-        limit: 'todos',
-      ),
-      ApiService.obtenerCalendariosMedico(_medicoId),
-    ]);
+  Future<void> _cargarDesdeCacheLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      final snapCitas = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_citas',
+        columnaClave: 'clave',
+        valorClave: _claveCacheCitas,
+      );
+      final snapPac = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_citas',
+        columnaClave: 'clave',
+        valorClave: _claveCachePacientes,
+      );
+      final snapCal = await OfflineDatabaseService.instance.obtenerSnapshotPorClave(
+        tabla: 'cache_citas',
+        columnaClave: 'clave',
+        valorClave: _claveCacheCalendarios,
+      );
+      if (!mounted) return;
+
+      bool huboDatos = false;
+      if (snapCitas != null && snapCitas['datos_json'] != null) {
+        final decodedCitas = jsonDecode(snapCitas['datos_json'].toString());
+        if (decodedCitas is List && decodedCitas.isNotEmpty) {
+          _citas = List<dynamic>.from(decodedCitas);
+          huboDatos = true;
+        }
+      }
+      if (snapPac != null && snapPac['datos_json'] != null) {
+        final decodedPac = jsonDecode(snapPac['datos_json'].toString());
+        if (decodedPac is List && decodedPac.isNotEmpty) {
+          _pacientes = List<dynamic>.from(decodedPac);
+          if (_pacienteSeleccionadoId == null && _pacientes.isNotEmpty) {
+            _pacienteSeleccionadoId = int.tryParse(
+              (_pacientes.first['user_id'] ?? _pacientes.first['id'] ?? '').toString(),
+            );
+          }
+          huboDatos = true;
+        }
+      }
+      if (snapCal != null && snapCal['datos_json'] != null) {
+        final decodedCal = jsonDecode(snapCal['datos_json'].toString());
+        if (decodedCal is List && decodedCal.isNotEmpty) {
+          _calendarios = List<dynamic>.from(decodedCal);
+          huboDatos = true;
+        }
+      }
+
+      if (huboDatos) {
+        setState(() {
+          _cargando = false;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistirSnapshotCitasLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      final limpia = _citas
+          .whereType()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_citas',
+        registro: {
+          'clave': _claveCacheCitas,
+          'usuario_id': _medicoId,
+          'rol': 'medico_citas',
+          'datos_json': jsonEncode(limpia),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _persistirSnapshotPacientesLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      final limpia = _pacientes
+          .whereType()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_citas',
+        registro: {
+          'clave': _claveCachePacientes,
+          'usuario_id': _medicoId,
+          'rol': 'medico_pacientes',
+          'datos_json': jsonEncode(limpia),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _persistirSnapshotCalendariosLocal() async {
+    if (kIsWeb || _medicoId <= 0) return;
+    try {
+      final limpia = _calendarios
+          .whereType()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      await OfflineDatabaseService.instance.guardarSnapshotGenerico(
+        tabla: 'cache_citas',
+        registro: {
+          'clave': _claveCacheCalendarios,
+          'usuario_id': _medicoId,
+          'rol': 'medico_calendarios',
+          'datos_json': jsonEncode(limpia),
+          'ultima_actualizacion': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _cargarDatosIniciales() async {
+    if (_citas.isEmpty) {
+      setState(() => _cargando = true);
+    }
+
+    await _cargarDesdeCacheLocal();
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed) {
+      if (!mounted) return;
+      setState(() {
+        _modoOffline = !kIsWeb;
+        _cargando = false;
+      });
+      return;
+    }
+
+    dynamic resCitas;
+    dynamic resPac;
+    dynamic resCal;
+    bool falloRed = false;
+
+    try {
+      final results = await Future.wait([
+        ApiService.obtenerCitasMedico(
+          medicoId: _medicoId,
+          fecha: _fechaFiltroCtrl.text.trim(),
+          search: _busquedaCtrl.text.trim(),
+        ),
+        ApiService.obtenerPacientesMedico(
+          medicoId: _medicoId,
+          limit: 'todos',
+        ),
+        ApiService.obtenerCalendariosMedico(_medicoId),
+      ]);
+      resCitas = results[0];
+      resPac = results[1];
+      resCal = results[2];
+    } catch (_) {
+      falloRed = true;
+    }
 
     if (!mounted) return;
 
-    final resCitas = results[0];
-    final resPac = results[1];
-    final resCal = results[2];
+    final citasOk = resCitas is Map && resCitas['status'] == 'success';
+    final pacOk = resPac is Map && resPac['status'] == 'success' && resPac['data'] is List;
+    final calOk = resCal is Map && resCal['status'] == 'success';
 
-    if (resCitas is Map && resCitas['status'] == 'success') {
+    if (citasOk) {
       final rawData = resCitas['data'] ?? resCitas['citas'] ?? [];
       if (rawData is List) {
-        _citas = List.from(rawData);
+        _citas = List<dynamic>.from(rawData);
+        await _persistirSnapshotCitasLocal();
       }
+    } else {
+      falloRed = true;
     }
 
-    if (resPac is Map && resPac['status'] == 'success' && resPac['data'] is List) {
-      _pacientes = List.from(resPac['data']);
+    if (pacOk) {
+      _pacientes = List<dynamic>.from(resPac['data']);
       if (_pacienteSeleccionadoId == null && _pacientes.isNotEmpty) {
-        _pacienteSeleccionadoId = int.tryParse((_pacientes.first['user_id'] ?? _pacientes.first['id'] ?? '').toString());
+        _pacienteSeleccionadoId = int.tryParse(
+          (_pacientes.first['user_id'] ?? _pacientes.first['id'] ?? '').toString(),
+        );
       }
+      await _persistirSnapshotPacientesLocal();
     }
 
-    if (resCal is Map && resCal['status'] == 'success') {
+    if (calOk) {
       final rawCal = resCal['data'] ?? resCal['calendarios'] ?? [];
       if (rawCal is List) {
-        _calendarios = List.from(rawCal);
+        _calendarios = List<dynamic>.from(rawCal);
+        await _persistirSnapshotCalendariosLocal();
       }
     }
 
-    setState(() => _cargando = false);
+    setState(() {
+      _modoOffline = !kIsWeb && falloRed;
+      _cargando = false;
+    });
   }
 
-  Map? _configuracionDiaEnCalendario(DateTime fecha) {
+  Map<String, dynamic>? _configuracionDiaEnCalendario(DateTime fecha) {
     if (_calendarios.isEmpty) return null;
     final diaEn = _diasInglesFull[fecha.weekday] ?? '';
     final diaEs = (_diasEspCorto[fecha.weekday] ?? '').toLowerCase();
@@ -199,7 +382,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         for (final entry in diasConf.entries) {
           final k = entry.key.toString().toLowerCase();
           if (k == diaEn.toLowerCase() || k == diaEs) {
-            final conf = entry.value is Map ? Map.from(entry.value) : {};
+            final conf = entry.value is Map
+                ? Map<String, dynamic>.from(entry.value as Map)
+                : <String, dynamic>{};
             conf['duracion_bloque'] = cal['duracion_bloque'] ?? 30;
             conf['cupos_por_bloque'] = cal['cupos_por_bloque'] ?? 1;
             return conf;
@@ -246,7 +431,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
 
     final fechaIso = _formatearFechaIso(fecha);
     if (_cuposOverridePorFecha.containsKey(fechaIso)) {
-      return _cuposOverridePorFecha[fechaIso]!;
+      return _cuposOverridePorFecha[fechaIso] as int;
     }
 
     final conf = _configuracionDiaEnCalendario(fecha);
@@ -288,7 +473,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       return libres < 0 ? 0 : libres;
     }
 
-    final bloqueos = _bloqueosPorFecha[fechaIso]?.length ?? 0;
+    final bloqueos = (_bloqueosPorFecha[fechaIso] as Set?)?.length ?? 0;
     final libres = totales - registradas - bloqueos;
     return libres < 0 ? 0 : libres;
   }
@@ -304,7 +489,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   List<String> _bloquesBaseDelDia(DateTime fecha) {
     final fechaIso = _formatearFechaIso(fecha);
     final conf = _configuracionDiaEnCalendario(fecha);
-    final Set<String> bloques = <String>{};
+    final Set<String> bloques = {};
 
     if (conf != null && (conf['modalidad'] ?? 'bloques').toString() != 'orden_llegada') {
       final inicio = (conf['hora_inicio'] ?? '08:00').toString();
@@ -342,8 +527,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       ]);
     }
 
-    if (_bloqueosPorFecha.containsKey(fechaIso)) {
-      bloques.addAll(_bloqueosPorFecha[fechaIso]!);
+    if (_bloqueosPorFecha[fechaIso] is Set) {
+      bloques.addAll((_bloqueosPorFecha[fechaIso] as Set).map((e) => e.toString()));
     }
     final lista = bloques.toList()..sort();
     return lista;
@@ -352,6 +537,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   void _abrirEditorDia(DateTime fecha) {
     final fechaIso = _formatearFechaIso(fecha);
     final cuposActuales = _cuposTotalesEnFecha(fecha);
+    final Set<String> bloqueosActuales = _bloqueosPorFecha[fechaIso] is Set
+        ? (_bloqueosPorFecha[fechaIso] as Set).map((e) => e.toString()).toSet()
+        : <String>{};
     setState(() {
       _diaEditando = fecha;
       _diaEditandoLabora = _medicoLaboraEnFecha(fecha);
@@ -359,37 +547,73 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       _cuposDiaEditCtrl.text = _diaEditandoCuposMax.toString();
       _bloquesBloqueadosDia
         ..clear()
-        ..addAll(_bloqueosPorFecha[fechaIso] ?? <String>{});
+        ..addAll(bloqueosActuales);
     });
   }
 
-  Future _guardarEdicionDia() async {
+  Future<void> _guardarEdicionDia() async {
     final dia = _diaEditando;
     if (dia == null) return;
     final fechaIso = _formatearFechaIso(dia);
     final esOrdenLlegada = _esOrdenLlegadaEnFecha(dia);
     final nuevosCupos = int.tryParse(_cuposDiaEditCtrl.text.trim()) ?? _diaEditandoCuposMax;
+    final bloqueadosCopia = Set<String>.from(_bloquesBloqueadosDia);
 
     setState(() {
       _laboraPorFecha[fechaIso] = _diaEditandoLabora;
       if (esOrdenLlegada) {
         _cuposOverridePorFecha[fechaIso] = nuevosCupos < 0 ? 0 : nuevosCupos;
       } else {
-        _bloqueosPorFecha[fechaIso] = Set<String>.from(_bloquesBloqueadosDia);
+        _bloqueosPorFecha[fechaIso] = bloqueadosCopia;
       }
       _diaEditando = null;
     });
 
-    await ApiService.actualizarDiaCalendarioMedico({
+    final payload = <String, dynamic>{
       'medico_id': _medicoId,
       'fecha': fechaIso,
       'labora': _diaEditandoLabora,
       'modalidad': esOrdenLlegada ? 'orden_llegada' : 'bloques',
       'cupos_dia': esOrdenLlegada ? (nuevosCupos < 0 ? 0 : nuevosCupos) : null,
-      'bloques_bloqueados': esOrdenLlegada ? [] : _bloquesBloqueadosDia.toList(),
-    });
+      'bloques_bloqueados': esOrdenLlegada ? <String>[] : bloqueadosCopia.toList(),
+    };
 
-    _notificar('Configuración del día $fechaIso actualizada');
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'actualizar_dia_calendario',
+        endpoint: '/calendarios/dia',
+        metodo: 'PUT',
+        payload: payload,
+      );
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      setState(() => _modoOffline = true);
+      _notificar('Sin conexión: cambio del día $fechaIso guardado offline para sincronizar');
+    } else {
+      dynamic res;
+      try {
+        res = await ApiService.actualizarDiaCalendarioMedico(payload);
+      } catch (_) {
+        res = null;
+      }
+
+      if (res is Map && res['status'] == 'success') {
+        _notificar('Configuración del día $fechaIso actualizada');
+      } else if (!kIsWeb) {
+        await OfflineSyncService.instance.encolarOperacion(
+          tipoAccion: 'actualizar_dia_calendario',
+          endpoint: '/calendarios/dia',
+          metodo: 'PUT',
+          payload: payload,
+        );
+        _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+        setState(() => _modoOffline = true);
+        _notificar('Sin conexión: cambio del día $fechaIso guardado offline para sincronizar');
+      } else {
+        _notificar('Configuración del día $fechaIso actualizada localmente');
+      }
+    }
+
     if (_formatearFechaIso(_fechaNuevaCita) == fechaIso) {
       await _cargarDisponibilidad(_fechaNuevaCita);
     }
@@ -404,7 +628,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     });
   }
 
-  Future _cargarDisponibilidad(DateTime fecha) async {
+  Future<void> _cargarDisponibilidad(DateTime fecha) async {
     setState(() {
       _cargandoHorarios = true;
       _bloquesDisponibles = [];
@@ -412,7 +636,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     });
 
     final fechaIso = _formatearFechaIso(fecha);
-    final bloqueadosDia = _bloqueosPorFecha[fechaIso] ?? <String>{};
+    final Set<String> bloqueadosDia = _bloqueosPorFecha[fechaIso] is Set
+        ? (_bloqueosPorFecha[fechaIso] as Set).map((e) => e.toString()).toSet()
+        : <String>{};
 
     if (!_medicoLaboraEnFecha(fecha)) {
       setState(() {
@@ -434,10 +660,18 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       return;
     }
 
-    final res = await ApiService.obtenerDisponibilidadCalendario(
-      medicoId: _medicoId,
-      fecha: fechaIso,
-    );
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    dynamic res;
+    if (hayRed) {
+      try {
+        res = await ApiService.obtenerDisponibilidadCalendario(
+          medicoId: _medicoId,
+          fecha: fechaIso,
+        );
+      } catch (_) {
+        res = null;
+      }
+    }
 
     if (!mounted) return;
 
@@ -463,7 +697,17 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       slots.addAll(_bloquesBaseDelDia(fecha));
     }
 
-    final filtrados = slots.where((h) => !bloqueadosDia.contains(h)).toList();
+    final horasOcupadasLocal = _citas
+        .where((c) =>
+            c is Map &&
+            (c['fecha_cita'] ?? '').toString().startsWith(fechaIso) &&
+            _normalizarEstado(c['estado_cita'] ?? c['estado']).toLowerCase() != 'cancelada')
+        .map((c) => _formatearHoraSinSegundos((c as Map)['hora_cita']))
+        .toSet();
+
+    final filtrados = slots
+        .where((h) => !bloqueadosDia.contains(h) && !horasOcupadasLocal.contains(h))
+        .toList();
 
     setState(() {
       _bloquesDisponibles = filtrados;
@@ -475,7 +719,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     });
   }
 
-  Future _seleccionarFechaNuevaCita() async {
+  Future<void> _seleccionarFechaNuevaCita() async {
     final picked = await showDatePicker(
       context: context,
       initialDate: _fechaNuevaCita,
@@ -487,7 +731,52 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     await _cargarDisponibilidad(picked);
   }
 
-  Future _guardarNuevaCita() async {
+  Map<String, dynamic>? _buscarPacientePorId(int id) {
+    for (final p in _pacientes) {
+      if (p is Map) {
+        final pid = int.tryParse((p['user_id'] ?? p['id'] ?? '0').toString()) ?? 0;
+        if (pid == id) return Map<String, dynamic>.from(p);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _guardarCitaEnColaLocal(String uuidOp, Map<String, dynamic> payload) async {
+    await OfflineSyncService.instance.encolarOperacion(
+      tipoAccion: 'crear_cita',
+      endpoint: '/citas',
+      metodo: 'POST',
+      payload: payload,
+    );
+    _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+
+    final pac = _buscarPacientePorId(_pacienteSeleccionadoId!) ?? {};
+    final citaOptimista = <String, dynamic>{
+      'id': -DateTime.now().millisecondsSinceEpoch,
+      'uuid_operacion': uuidOp,
+      'medico_id': _medicoId,
+      'paciente_id': _pacienteSeleccionadoId,
+      'paciente_nombre': pac['nombre'] ?? 'Paciente',
+      'paciente_apellido': pac['apellido'] ?? '',
+      'cedula': pac['cedula'] ?? '',
+      'whatsapp': pac['whatsapp'] ?? '',
+      'fecha_cita': payload['fecha_cita'],
+      'hora_cita': payload['hora_cita'],
+      'procedimiento': payload['procedimiento'],
+      'estado_cita': 'Reservada',
+      'pendiente_sync': 1,
+    };
+
+    setState(() {
+      _citas = [citaOptimista, ..._citas];
+      _mostrarFormularioCita = false;
+      _modoOffline = true;
+    });
+    await _persistirSnapshotCitasLocal();
+    _notificar('Sin conexión: cita guardada offline y encolada para sincronizar');
+  }
+
+  Future<void> _guardarNuevaCita() async {
     if (_pacienteSeleccionadoId == null || _pacienteSeleccionadoId! <= 0) {
       _notificar('Selecciona o registra primero un paciente', esError: true);
       return;
@@ -505,7 +794,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     }
 
     final hora = (_bloqueSeleccionado ?? _horaManualCtrl.text).trim();
-    final bloqueadosDia = _bloqueosPorFecha[fechaIso] ?? <String>{};
+    final Set<String> bloqueadosDia = _bloqueosPorFecha[fechaIso] is Set
+        ? (_bloqueosPorFecha[fechaIso] as Set).map((e) => e.toString()).toSet()
+        : <String>{};
 
     if (!_esOrdenLlegadaEnFecha(_fechaNuevaCita) && bloqueadosDia.contains(hora)) {
       _notificar('Ese bloque horario está bloqueado para el día seleccionado', esError: true);
@@ -517,25 +808,131 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       return;
     }
 
-    setState(() => _guardandoCita = true);
-    final res = await ApiService.crearCitaMedico({
+    final proc = _procedimientoCtrl.text.trim().isEmpty
+        ? 'Consulta Ginecológica'
+        : _procedimientoCtrl.text.trim();
+
+    final uuidOp = 'cita_${_medicoId}_${_pacienteSeleccionadoId}_${DateTime.now().millisecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'uuid_operacion': uuidOp,
       'medico_id': _medicoId,
       'paciente_id': _pacienteSeleccionadoId,
       'fecha_cita': fechaIso,
       'hora_cita': hora,
-      'procedimiento': _procedimientoCtrl.text.trim().isEmpty
-          ? 'Consulta Ginecológica'
-          : _procedimientoCtrl.text.trim(),
+      'procedimiento': proc,
       'estado_cita': 'Reservada',
-    });
+    };
+
+    setState(() => _guardandoCita = true);
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed && !kIsWeb) {
+      setState(() => _guardandoCita = false);
+      await _guardarCitaEnColaLocal(uuidOp, payload);
+      return;
+    }
+
+    dynamic res;
+    try {
+      res = await ApiService.crearCitaMedico(payload);
+    } catch (_) {
+      res = null;
+    }
+    if (!mounted) return;
     setState(() => _guardandoCita = false);
 
     if (res is Map && res['status'] == 'success') {
-      _notificar(res['mensaje'] ?? 'Cita agendada correctamente');
-      setState(() => _mostrarFormularioCita = false);
+      _notificar((res['mensaje'] ?? 'Cita agendada correctamente').toString());
+      setState(() {
+        _mostrarFormularioCita = false;
+        _modoOffline = false;
+      });
       await _cargarDatosIniciales();
+    } else if (!kIsWeb && (res == null || (res is Map && (res['mensaje'] ?? '').toString().contains('Error de conexión')))) {
+      await _guardarCitaEnColaLocal(uuidOp, payload);
     } else {
-      _notificar((res is Map ? res['mensaje'] : null) ?? 'No se pudo agendar la cita', esError: true);
+      _notificar(((res is Map ? res['mensaje'] : null) ?? 'No se pudo agendar la cita').toString(), esError: true);
+    }
+  }
+
+  Future<void> _cambiarEstadoCitaRapido(Map<String, dynamic> cita, String nuevoEstado) async {
+    final citaId = int.tryParse((cita['id'] ?? cita['cita_id'] ?? '0').toString()) ?? 0;
+
+    setState(() {
+      for (int i = 0; i < _citas.length; i++) {
+        final item = _citas[i];
+        if (item is Map &&
+            item['id'] == cita['id'] &&
+            item['fecha_cita'] == cita['fecha_cita'] &&
+            item['hora_cita'] == cita['hora_cita']) {
+          final copia = Map<String, dynamic>.from(item);
+          copia['estado_cita'] = nuevoEstado;
+          copia['estado'] = nuevoEstado;
+          if (!kIsWeb) copia['pendiente_sync'] = 1;
+          _citas[i] = copia;
+          break;
+        }
+      }
+    });
+    await _persistirSnapshotCitasLocal();
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (hayRed && citaId > 0) {
+      dynamic res;
+      try {
+        res = await ApiService.actualizarEstadoCitaMedico(
+          citaId: citaId,
+          medicoId: _medicoId,
+          estadoCita: nuevoEstado,
+          fechaCita: cita['fecha_cita']?.toString(),
+          horaCita: cita['hora_cita']?.toString(),
+        );
+      } catch (_) {
+        res = null;
+      }
+
+      if (res is Map && res['status'] == 'success') {
+        if (mounted) {
+          setState(() {
+            for (int i = 0; i < _citas.length; i++) {
+              final item = _citas[i];
+              if (item is Map && item['id'] == cita['id']) {
+                final copia = Map<String, dynamic>.from(item);
+                copia['pendiente_sync'] = 0;
+                _citas[i] = copia;
+                break;
+              }
+            }
+          });
+          await _persistirSnapshotCitasLocal();
+        }
+        _notificar('Estatus actualizado a "$nuevoEstado"');
+        return;
+      }
+    }
+
+    if (!kIsWeb) {
+      final uuidOp = 'cita_estado_${citaId}_${DateTime.now().millisecondsSinceEpoch}';
+      await OfflineSyncService.instance.encolarOperacion(
+        tipoAccion: 'actualizar_estado_cita',
+        endpoint: '/citas',
+        metodo: 'PUT',
+        payload: {
+          'uuid_operacion': uuidOp,
+          'id': citaId,
+          'cita_id': citaId,
+          'medico_id': _medicoId,
+          'paciente_id': cita['paciente_id'],
+          'fecha_cita': cita['fecha_cita'],
+          'hora_cita': cita['hora_cita'],
+          'estado_cita': nuevoEstado,
+          'estado': nuevoEstado,
+        },
+      );
+      _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
+      _notificar('Estatus "$nuevoEstado" guardado offline para sincronizar');
+    } else {
+      _notificar('Estatus actualizado a "$nuevoEstado"');
     }
   }
 
@@ -718,7 +1115,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     return lower == 'completada' || lower == 'cancelada' || lower == 'no asistió' || lower == 'no asistio';
   }
 
-  List get _citasFiltradas {
+  List<dynamic> get _citasFiltradas {
     final q = _busquedaCtrl.text.trim().toLowerCase();
     final fechaQ = _fechaFiltroCtrl.text.trim();
 
@@ -773,31 +1170,80 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     }
   }
 
-  Widget _construirBadgeEstatusFijo(String estado, Color colorEst) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: colorEst.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colorEst.withValues(alpha: 0.35)),
-      ),
-      child: Text(
-        estado.toUpperCase(),
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          color: colorEst,
-          fontSize: 11,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 0.3,
+  Widget _construirSelectorEstatusCita(Map<String, dynamic> cita, String estado, Color colorEst) {
+    final esPendienteSync = cita['pendiente_sync'] == 1 || cita['pendiente_sync'] == true;
+    const estadosDisponibles = [
+      'Reservada',
+      'Confirmada',
+      'En Espera',
+      'En Consulta',
+      'Completada',
+      'Cancelada',
+      'No Asistió',
+    ];
+    final valorActual = estadosDisponibles.contains(estado) ? estado : 'Reservada';
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PopupMenuButton<String>(
+          tooltip: 'Cambiar estatus de la cita',
+          onSelected: (nuevoEst) {
+            if (nuevoEst != valorActual) {
+              _cambiarEstadoCitaRapido(cita, nuevoEst);
+            }
+          },
+          itemBuilder: (_) => estadosDisponibles
+              .map((est) => PopupMenuItem<String>(
+                    value: est,
+                    child: Text(
+                      est,
+                      style: TextStyle(
+                        fontWeight: est == valorActual ? FontWeight.bold : FontWeight.normal,
+                      ),
+                    ),
+                  ))
+              .toList(),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: colorEst.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: colorEst.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  valorActual.toUpperCase(),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: colorEst,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.arrow_drop_down, size: 15, color: colorEst),
+              ],
+            ),
+          ),
         ),
-        overflow: TextOverflow.ellipsis,
-      ),
+        if (esPendienteSync) ...[
+          const SizedBox(width: 4),
+          Tooltip(
+            message: 'Pendiente por sincronizar al recuperar red',
+            child: Icon(Icons.cloud_upload_outlined, size: 16, color: Colors.amber.shade800),
+          ),
+        ],
+      ],
     );
   }
 
   void _abrirHistoriaDesdeCita(Map<String, dynamic> cita) {
     final montoUsd = _obtenerMontoNumericoUsd(cita);
-    final citaConMonto = <String, dynamic>{
+    final citaConMonto = {
       ...cita,
       'total_usd': montoUsd,
       'monto_usd': montoUsd,
@@ -813,7 +1259,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final esMovil = anchoPantalla < 768;
     final visibles = _citasFiltradas;
 
-    final opcionesEstado = const [
+    const opcionesEstado = [
       DropdownMenuItem(value: 'activas', child: Text('Próximas / Activas', overflow: TextOverflow.ellipsis)),
       DropdownMenuItem(value: 'historial', child: Text('Historial / Cerradas', overflow: TextOverflow.ellipsis)),
       DropdownMenuItem(value: 'todas', child: Text('Todas las citas', overflow: TextOverflow.ellipsis)),
@@ -837,7 +1283,30 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // CABECERA: TÍTULO + BOTÓN AGENDAR CITA
+          if (!kIsWeb && _modoOffline) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.amber.shade300),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.cloud_off_rounded, size: 18, color: Colors.amber.shade900),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Modo sin conexión · Mostrando citas guardadas hasta la última actualización.',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.amber.shade900),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           if (esMovil) ...[
             Row(
               children: [
@@ -914,23 +1383,19 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             ),
           const SizedBox(height: 16),
 
-          // SLIDER DESLIZABLE DE DÍAS DEL CALENDARIO (CENTRADO EN HOY)
           _construirSliderDiasCalendario(tema),
           const SizedBox(height: 16),
 
-          // PANEL DE EDICIÓN DE DÍA Y CUPOS / BLOQUES
           if (_diaEditando != null) ...[
             _construirPanelEdicionDiaYBloqueos(tema),
             const SizedBox(height: 18),
           ],
 
-          // FORMULARIO AGENDAR CITA
           if (_mostrarFormularioCita) ...[
             _construirFormularioAgendarCita(tema, esEscritorio),
             const SizedBox(height: 20),
           ],
 
-          // FILTROS DE BÚSQUEDA, FECHA Y ESTADO (UNIFORMADOS EN MÓVIL Y ESCRITORIO)
           if (esMovil) ...[
             TextField(
               controller: _busquedaCtrl,
@@ -1066,7 +1531,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             ),
           const SizedBox(height: 20),
 
-          // LISTADO DE CITAS
           if (_cargando)
             Center(
               child: Padding(
@@ -1354,7 +1818,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                                         value: labora ? ocupacion : 0.0,
                                         minHeight: 5,
                                         backgroundColor: Colors.grey.shade200,
-                                        valueColor: AlwaysStoppedAnimation<Color>(colorEstadoDia),
+                                        valueColor: AlwaysStoppedAnimation(colorEstadoDia),
                                       ),
                                     ),
                                   ],
@@ -1656,7 +2120,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                     fillColor: tema.surface,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
-                  items: _pacientes.map<DropdownMenuItem<int>>((p) {
+                  items: _pacientes.map((p) {
                     final id = int.tryParse((p['user_id'] ?? p['id'] ?? '0').toString()) ?? 0;
                     final nombreFull = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.trim();
                     final ced = (p['cedula'] ?? '').toString();
@@ -1709,7 +2173,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     items: _bloquesDisponibles
-                        .map((b) => DropdownMenuItem<String>(value: b, child: Text(b)))
+                        .map((b) => DropdownMenuItem<String>(value: b.toString(), child: Text(b.toString())))
                         .toList(),
                     onChanged: (val) {
                       setState(() {
@@ -1780,7 +2244,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     );
   }
 
-  Widget _construirTablaEscritorio(AppThemeController tema, List citas) {
+  Widget _construirTablaEscritorio(AppThemeController tema, List<dynamic> citas) {
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
@@ -1795,7 +2259,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
           3: FlexColumnWidth(1.25),
           4: FlexColumnWidth(1.55),
           5: FlexColumnWidth(0.95),
-          6: FlexColumnWidth(1.45),
+          6: FlexColumnWidth(1.55),
           7: FlexColumnWidth(1.15),
         },
         defaultVerticalAlignment: TableCellVerticalAlignment.middle,
@@ -1860,7 +2324,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: _construirBadgeEstatusFijo(estado, colorEst),
+                    child: _construirSelectorEstatusCita(cita, estado, colorEst),
                   ),
                 ),
                 Padding(
@@ -1903,7 +2367,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     );
   }
 
-  Widget _construirTarjetasMovil(AppThemeController tema, List citas) {
+  Widget _construirTarjetasMovil(AppThemeController tema, List<dynamic> citas) {
     return Column(
       children: citas.map((raw) {
         final cita = Map<String, dynamic>.from(raw as Map);
@@ -1935,7 +2399,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  _construirBadgeEstatusFijo(estado, colorEst),
+                  _construirSelectorEstatusCita(cita, estado, colorEst),
                 ],
               ),
               const SizedBox(height: 6),

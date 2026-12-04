@@ -5,6 +5,9 @@ import 'core/api_service.dart';
 import 'core/theme_service.dart';
 import 'core/splash_screen.dart';
 import 'core/role_router.dart';
+import 'core/connectivity_service.dart';
+import 'core/offline_database_service.dart';
+import 'core/offline_sync_service.dart';
 import 'auth/login_screen.dart';
 import 'publico/medico_biolink_screen.dart';
 import 'publico/registro_medico_screen.dart';
@@ -12,7 +15,17 @@ import 'publico/registro_medico_screen.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   usePathUrlStrategy();
-  await AppThemeController.instance.cargarTemaDesdeApi();
+
+  if (!kIsWeb) {
+    await OfflineDatabaseService.instance.inicializar();
+    await ConnectivityService.instance.inicializar();
+    await OfflineSyncService.instance.inicializar();
+  }
+
+  try {
+    await AppThemeController.instance.cargarTemaDesdeApi();
+  } catch (_) {}
+
   final sesion = await ApiService.obtenerUsuarioGuardado();
   runApp(GinevApp(usuarioInicial: sesion));
 }
