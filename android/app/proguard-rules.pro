@@ -1,3 +1,5 @@
+﻿-keep class com.github.dart_lang.jni.** { *; }
 -keep class com.llfbandit.record.** { *; }
--dontwarn com.llfbandit.record.**
 -keep class android.content.Context { *; }
+-dontwarn com.github.dart_lang.jni.**
+-dontwarn com.llfbandit.record.**

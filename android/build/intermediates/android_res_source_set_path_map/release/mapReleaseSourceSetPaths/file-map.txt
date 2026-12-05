@@ -1,0 +1,9 @@
+com.example.gievapp_front-pngs-0 C:\Users\Superuser\Desktop\ginevapp front\gievapp_front\android\build\generated\res\pngs\release
+com.example.gievapp_front-updated_navigation_xml-1 C:\Users\Superuser\Desktop\ginevapp front\gievapp_front\android\build\generated\updated_navigation_xml\release
+com.example.gievapp_front-packageReleaseResources-2 C:\Users\Superuser\Desktop\ginevapp front\gievapp_front\android\build\intermediates\incremental\release\packageReleaseResources\merged.dir
+com.example.gievapp_front-packageReleaseResources-3 C:\Users\Superuser\Desktop\ginevapp front\gievapp_front\android\build\intermediates\incremental\release\packageReleaseResources\stripped.dir
+com.example.gievapp_front-merged-not-compiled-resources-4 C:\Users\Superuser\Desktop\ginevapp front\gievapp_front\android\build\intermediates\merged-not-compiled-resources\release
+com.example.gievapp_front-release-5 C:\Users\Superuser\Desktop\ginevapp front\gievapp_front\android\build\intermediates\merged_res\release\mergeReleaseResources
+com.example.gievapp_front-main-6 C:\Users\Superuser\Desktop\ginevapp front\gievapp_front\android\src\main\res
+com.example.gievapp_front-release-7 C:\Users\Superuser\Desktop\ginevapp front\gievapp_front\android\src\release\res
+gradleHome-0 C:\Users\Superuser\.gradle

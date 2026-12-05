@@ -2,11 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:gievapp_front/native_audio_recorder.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 class VoiceDictationManager extends ChangeNotifier {
@@ -14,7 +12,7 @@ class VoiceDictationManager extends ChangeNotifier {
   static final VoiceDictationManager instance = VoiceDictationManager._();
 
   final SpeechToText _speech = SpeechToText();
-  final AudioRecorder _recorder = AudioRecorder();
+  final NativeAudioRecorder _recorder = NativeAudioRecorder();
 
   bool _speechInitialized = false;
   String? _activeFieldKey;
@@ -191,26 +189,7 @@ class VoiceDictationManager extends ChangeNotifier {
         await eliminarArchivoAudio(existingOfflineAudioPath);
       }
 
-      final baseDir = await getApplicationDocumentsDirectory();
-      final audiosDir = Directory(p.join(baseDir.path, 'ginevapp_offline', 'audios_voz'));
-      if (!await audiosDir.exists()) {
-        await audiosDir.create(recursive: true);
-      }
-
-      final safeKey = fieldKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-      final filePath = p.join(
-        audiosDir.path,
-        'voz_${safeKey}_${DateTime.now().millisecondsSinceEpoch}.m4a',
-      );
-
-      await _recorder.start(
-        const RecordConfig(
-          encoder: AudioEncoder.aacLc,
-          bitRate: 128000,
-          sampleRate: 44100,
-        ),
-        path: filePath,
-      );
+      final filePath = await _recorder.start(fieldKey: fieldKey);
 
       _currentRecordingPath = filePath;
       _isRecordingOffline = true;
