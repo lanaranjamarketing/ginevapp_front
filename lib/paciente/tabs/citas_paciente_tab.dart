@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_service.dart';
 import '../../core/connectivity_service.dart';
+import '../../core/local_file_storage_service.dart';
 import '../../core/offline_database_service.dart';
 import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
@@ -76,16 +78,35 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
 
   String _claveCacheHistorias(int pacienteId) => 'historias_paciente_$pacienteId';
 
+  Map<String, dynamic> _normalizarMapaCitaParaCache(Map raw) {
+    final map = Map<String, dynamic>.from(raw);
+    final examenesRaw = map['examenes'];
+    final examenesNorm = [];
+    if (examenesRaw is List) {
+      for (final ex in examenesRaw) {
+        if (ex is Map) {
+          examenesNorm.add(Map<String, dynamic>.from(ex));
+        }
+      }
+    }
+    map['examenes'] = examenesNorm;
+    return map;
+  }
+
   Future<void> _guardarCacheCitasLocal(int pacienteId, List citas) async {
     if (kIsWeb || pacienteId <= 0) return;
     try {
+      final normalizadas = citas
+          .whereType<Map>()
+          .map(_normalizarMapaCitaParaCache)
+          .toList();
       await OfflineDatabaseService.instance.guardarSnapshotGenerico(
         tabla: 'cache_citas',
         registro: {
           'clave': _claveCacheCitas(pacienteId),
           'usuario_id': pacienteId,
           'rol': 'paciente',
-          'datos_json': jsonEncode(citas),
+          'datos_json': jsonEncode(normalizadas),
           'ultima_actualizacion': DateTime.now().toIso8601String(),
         },
       );
@@ -104,8 +125,8 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
         final decoded = jsonDecode(snap['datos_json'].toString());
         if (decoded is List) {
           return decoded
-              .whereType()
-              .map((e) => Map<String, dynamic>.from(e))
+              .whereType<Map>()
+              .map(_normalizarMapaCitaParaCache)
               .toList();
         }
       }
@@ -174,6 +195,40 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     return DateTime.tryParse(s);
   }
 
+  String _formatearFechaDDMMYYYY(dynamic raw) {
+    final f = _parseFecha(raw);
+    if (f != null) {
+      final d = f.day.toString().padLeft(2, '0');
+      final m = f.month.toString().padLeft(2, '0');
+      final y = f.year.toString().padLeft(4, '0');
+      return '$d/$m/$y';
+    }
+    final s = (raw ?? '').toString().trim();
+    return s.isEmpty ? '--/--/----' : s;
+  }
+
+  String _capitalizarPalabra(String texto) {
+    final t = texto.trim();
+    if (t.isEmpty) return '';
+    return t[0].toUpperCase() + t.substring(1);
+  }
+
+  List<String> _extraerListaServicios(Map cita) {
+    final raw = (cita['procedimiento'] ?? cita['servicio'] ?? '').toString().trim();
+    if (raw.isEmpty) return ['Consulta Médica'];
+    final separador = raw.contains('+') ? '+' : ',';
+    final items = raw
+        .split(separador)
+        .map((s) => _capitalizarPalabra(s))
+        .where((s) => s.isNotEmpty)
+        .toList();
+    return items.isEmpty ? ['Consulta Médica'] : items;
+  }
+
+  String _formatearServiciosTexto(Map cita) {
+    return _extraerListaServicios(cita).join(' + ');
+  }
+
   bool _esCitaFinanciada(Map cita) {
     if (cita['es_financiada'] == 1 ||
         cita['es_financiada'] == true ||
@@ -215,16 +270,39 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
   }
 
   String _nombreMedico(Map cita) {
-    final combinado = (cita['medico_nombre'] ?? '').toString().trim();
-    if (combinado.isNotEmpty) {
-      return combinado.toLowerCase().startsWith('dr')
-          ? combinado
-          : 'Dr(a). $combinado';
+    final sexo = (cita['medico_sexo'] ?? '').toString().trim().toLowerCase();
+    final prefijo = sexo == 'femenino' || sexo == 'f'
+        ? 'Dra.'
+        : (sexo == 'masculino' || sexo == 'm' ? 'Dr.' : 'Dr(a).');
+
+    final completoBackend = (cita['medico_nombre_completo'] ?? '').toString().trim();
+    if (completoBackend.isNotEmpty) {
+      return completoBackend.toLowerCase().startsWith('dr')
+          ? completoBackend
+          : '$prefijo $completoBackend';
     }
-    final nom = (cita['m_nom'] ?? '').toString().trim();
-    final ape = (cita['m_ape'] ?? cita['medico_apellido'] ?? '').toString().trim();
-    final full = '$nom $ape'.trim();
-    return full.isEmpty ? 'Especialista asignado' : 'Dr(a). $full';
+
+    final nomRaw = (cita['medico_nombre'] ?? cita['m_nom'] ?? '').toString().trim();
+    final apeRaw = (cita['medico_apellido'] ?? cita['m_ape'] ?? '').toString().trim();
+
+    if (nomRaw.isNotEmpty && apeRaw.isNotEmpty) {
+      final primerNom = nomRaw.split(RegExp(r'\s+')).first;
+      final primerApe = apeRaw.split(RegExp(r'\s+')).first;
+      final nombreConApellido = '$primerNom $primerApe'.trim();
+      return nombreConApellido.toLowerCase().startsWith('dr')
+          ? nombreConApellido
+          : '$prefijo $nombreConApellido';
+    }
+
+    if (nomRaw.isNotEmpty) {
+      return nomRaw.toLowerCase().startsWith('dr') ? nomRaw : '$prefijo $nomRaw';
+    }
+
+    if (apeRaw.isNotEmpty) {
+      return '$prefijo $apeRaw';
+    }
+
+    return 'Especialista asignado';
   }
 
   void _aplicarListaCitasEnEstado(List lista, {required bool offline}) {
@@ -300,11 +378,11 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
 
     if (res is Map && res['status'] == 'success') {
       final rawList = res['data'] ?? res['citas'];
-      final lista = <Map<String, dynamic>>[];
+      final lista = [];
       if (rawList is List) {
         for (final item in rawList) {
           if (item is Map) {
-            lista.add(Map<String, dynamic>.from(item));
+            lista.add(_normalizarMapaCitaParaCache(item));
           }
         }
       }
@@ -427,7 +505,7 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
                     border: Border.all(color: const Color(0xFFF59E0B)),
                   ),
                   child: Text(
-                    'Cita con financiamiento activo: puedes reprogramar a partir del ${_claveFecha(fechaMinima)} para cubrir tu plan de cuotas.',
+                    'Cita con financiamiento activo: puedes reprogramar a partir del ${_formatearFechaDDMMYYYY(fechaMinima)} para cubrir tu plan de cuotas.',
                     style: const TextStyle(fontSize: 12, color: Color(0xFF92400E)),
                   ),
                 ),
@@ -435,7 +513,7 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 icon: const Icon(Icons.calendar_today, size: 16),
-                label: Text('Fecha: ${_claveFecha(nuevaFecha)}'),
+                label: Text('Fecha: ${_formatearFechaDDMMYYYY(nuevaFecha)}'),
                 onPressed: () async {
                   final picked = await showDatePicker(
                     context: ctx,
@@ -600,7 +678,91 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     _cargarCitas();
   }
 
-  Future<void> _verResumenCita(Map cita) async {
+  String _resolverUrlAbsoluta(String rawUrl) {
+    final limpio = rawUrl.trim();
+    if (limpio.isEmpty) return '';
+    if (limpio.startsWith('http://') || limpio.startsWith('https://')) {
+      return limpio;
+    }
+    final base = ApiService.baseUrl.replaceAll(RegExp(r'/$'), '');
+    if (limpio.startsWith('/api/') && base.endsWith('/api')) {
+      return '${base.substring(0, base.length - 4)}$limpio';
+    }
+    if (limpio.startsWith('/')) {
+      return '$base$limpio';
+    }
+    return '$base/$limpio';
+  }
+
+  Future<void> _abrirRecursoExternoOLocal({
+    required String rawUrl,
+    required String claveCache,
+    required String nombreArchivoFallback,
+    required String mensajeErrorVacio,
+  }) async {
+    final url = _resolverUrlAbsoluta(rawUrl);
+    if (url.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(mensajeErrorVacio)),
+      );
+      return;
+    }
+
+    if (!kIsWeb) {
+      final hayRed = await ConnectivityService.instance.verificarConexionReal();
+      if (!hayRed) {
+        final rutaLocal = await LocalFileStorageService.instance
+            .obtenerRutaLocalSiExiste(url);
+        if (rutaLocal != null) {
+          await LocalFileStorageService.instance.abrirArchivoLocal(rutaLocal);
+          return;
+        }
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sin conexión: este documento aún no ha sido descargado en el teléfono.'),
+          ),
+        );
+        return;
+      }
+
+      await LocalFileStorageService.instance.descargarYGuardarArchivo(
+        pacienteId: _resolverPacienteId(),
+        urlRemota: url,
+        tipoDocumento: claveCache.startsWith('examen_') ? 'examen' : 'archivo',
+        referenciaId: claveCache,
+      );
+    }
+
+    final uri = Uri.tryParse(url);
+    if (uri != null) {
+      final lanzado = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!lanzado && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo abrir el documento en el navegador.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _verInformeGenerado(Map cita) async {
+    final historiaId = int.tryParse((cita['historia_id'] ?? 0).toString()) ?? 0;
+    final urlPdfRaw = (cita['url_informe_pdf'] ?? cita['pdf_url'] ?? '').toString().trim();
+
+    if (historiaId > 0 || urlPdfRaw.isNotEmpty) {
+      final urlFinal = urlPdfRaw.isNotEmpty ? urlPdfRaw : '/api/historias/pdf?id=$historiaId';
+      final idClave = historiaId > 0 ? historiaId : (cita['id'] ?? 0);
+      await _abrirRecursoExternoOLocal(
+        rawUrl: urlFinal,
+        claveCache: 'informe_historia_$idClave',
+        nombreArchivoFallback: 'informe_consulta_$idClave.pdf',
+        mensajeErrorVacio: 'El informe médico PDF aún no está disponible.',
+      );
+      return;
+    }
+
+    // Fallback: consultar historias si no venía vinculada directamente en la cita
     final pacienteId = _resolverPacienteId();
     List? listaHistorias;
 
@@ -622,16 +784,34 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
 
     Map? historiaMatch;
     if (listaHistorias != null) {
+      final citaIdStr = (cita['id'] ?? '').toString();
       final medicoIdCita = (cita['medico_id'] ?? '').toString();
       final fechaCita = (cita['fecha_cita'] ?? cita['fecha'] ?? '').toString();
       for (final h in listaHistorias) {
+        final byCita = citaIdStr.isNotEmpty && (h['cita_id'] ?? '').toString() == citaIdStr;
         final mMatch = medicoIdCita.isEmpty || (h['medico_id'] ?? '').toString() == medicoIdCita;
         final fMatch = fechaCita.isEmpty ||
             (h['fecha_registro'] ?? h['fecha'] ?? '').toString().startsWith(fechaCita);
-        if (mMatch && fMatch) {
+        if (byCita || (mMatch && fMatch)) {
           historiaMatch = Map.from(h);
           break;
         }
+      }
+    }
+
+    if (historiaMatch != null) {
+      final hidMatch = int.tryParse((historiaMatch['id'] ?? 0).toString()) ?? 0;
+      final pdfMatch =
+          (historiaMatch['url_informe_pdf'] ?? historiaMatch['pdf_path'] ?? '').toString().trim();
+      if (hidMatch > 0 || pdfMatch.isNotEmpty) {
+        final urlFinal = pdfMatch.isNotEmpty ? pdfMatch : '/api/historias/pdf?id=$hidMatch';
+        await _abrirRecursoExternoOLocal(
+          rawUrl: urlFinal,
+          claveCache: 'informe_historia_$hidMatch',
+          nombreArchivoFallback: 'informe_consulta_$hidMatch.pdf',
+          mensajeErrorVacio: 'El informe médico PDF aún no está disponible.',
+        );
+        return;
       }
     }
 
@@ -639,17 +819,19 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Resumen de Consulta'),
+        title: const Text('Informe de Consulta'),
         content: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Fecha: ${(cita['fecha_cita'] ?? cita['fecha'] ?? '')} · ${(cita['hora_cita'] ?? '')}'),
+              Text(
+                'Fecha: ${_formatearFechaDDMMYYYY(cita['fecha_cita'] ?? cita['fecha'])} · ${(cita['hora_cita'] ?? '')}',
+              ),
               const SizedBox(height: 6),
               Text('Especialista: ${_nombreMedico(cita)}'),
               const SizedBox(height: 6),
-              Text('Procedimiento: ${(cita['procedimiento'] ?? cita['servicio'] ?? 'Consulta médica')}'),
+              Text('Servicios: ${_formatearServiciosTexto(cita)}'),
               const Divider(height: 20),
               if (historiaMatch != null) ...[
                 const Text('Diagnóstico:', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -661,9 +843,55 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
                 const Text('Observaciones:', style: TextStyle(fontWeight: FontWeight.bold)),
                 Text((historiaMatch['notas'] ?? 'Sin notas adicionales').toString()),
               ] else
-                const Text('No hay notas clínicas detalladas registradas para esta consulta.'),
+                const Text(
+                  'Aún no se ha generado un informe médico para esta consulta.',
+                ),
             ],
           ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _verExamenAsociado(Map examen) async {
+    final archivoUrl = (examen['archivo_url'] ?? examen['archivo_adjunto_url'] ?? '').toString().trim();
+    final resultado = (examen['resultado'] ?? '').toString().trim();
+    final nombreEx = (examen['nombre'] ?? examen['tipo_examen'] ?? 'Examen médico').toString();
+    final estatusEx = (examen['estatus'] ?? examen['estado_examen'] ?? 'Pendiente').toString();
+
+    if (archivoUrl.isNotEmpty) {
+      final exId = examen['id'] ?? nombreEx.hashCode;
+      await _abrirRecursoExternoOLocal(
+        rawUrl: archivoUrl,
+        claveCache: 'examen_resultado_$exId',
+        nombreArchivoFallback: 'resultado_examen_$exId.pdf',
+        mensajeErrorVacio: 'El archivo del examen no está disponible.',
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(nombreEx),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Estatus: $estatusEx', style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 10),
+            const Text('Resultado / Observación:', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(
+              resultado.isNotEmpty
+                  ? resultado
+                  : 'Este examen aún no tiene un archivo o resultado cargado.',
+            ),
+          ],
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar')),
@@ -780,7 +1008,7 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final esMovil = constraints.maxWidth < 620;
+        final esMovil = constraints.maxWidth < 780;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1063,14 +1291,14 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
             ),
             child: citasDiaSeleccionado.isEmpty
                 ? Text(
-                    'Día seleccionado (${_claveFecha(_diaSeleccionado)}): no tienes citas programadas.',
+                    'Día seleccionado (${_formatearFechaDDMMYYYY(_diaSeleccionado)}): no tienes citas programadas.',
                     style: TextStyle(fontSize: 13, color: tema.textSecondary),
                   )
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Citas del ${_claveFecha(_diaSeleccionado)} (${citasDiaSeleccionado.length}):',
+                        'Citas del ${_formatearFechaDDMMYYYY(_diaSeleccionado)} (${citasDiaSeleccionado.length}):',
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
@@ -1083,8 +1311,7 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
                           final mapCita = item as Map;
                           final hora = (mapCita['hora_cita'] ?? '').toString();
                           final doc = _nombreMedico(mapCita);
-                          final proc = (mapCita['procedimiento'] ?? mapCita['servicio'] ?? 'Consulta')
-                              .toString();
+                          final proc = _formatearServiciosTexto(mapCita);
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 2),
                             child: Text(
@@ -1124,12 +1351,12 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
       children: List<Widget>.from(
         futuras.map((item) {
           final c = item as Map;
-          final fechaStr = (c['fecha_cita'] ?? c['fecha'] ?? '').toString();
+          final fechaStr = _formatearFechaDDMMYYYY(c['fecha_cita'] ?? c['fecha']);
           final horaStr = (c['hora_cita'] ?? '').toString();
           final horaCorta = horaStr.length >= 5 ? horaStr.substring(0, 5) : horaStr;
           final medico = _nombreMedico(c);
           final esp = (c['medico_especialidad'] ?? c['especialidad'] ?? '').toString();
-          final proc = (c['procedimiento'] ?? c['servicio'] ?? 'Consulta médica').toString();
+          final proc = _formatearServiciosTexto(c);
           final monto =
               double.tryParse((c['total_usd'] ?? c['precio'] ?? c['monto_usd'] ?? 0).toString()) ??
                   0.0;
@@ -1292,7 +1519,11 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
         children: [
           OutlinedButton.icon(
             icon: const Icon(Icons.date_range, size: 16),
-            label: Text(_filtroDesde == null ? 'Desde' : 'Desde: ${_claveFecha(_filtroDesde!)}'),
+            label: Text(
+              _filtroDesde == null
+                  ? 'Desde'
+                  : 'Desde: ${_formatearFechaDDMMYYYY(_filtroDesde!)}',
+            ),
             onPressed: () async {
               final d = await showDatePicker(
                 context: context,
@@ -1305,7 +1536,11 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
           ),
           OutlinedButton.icon(
             icon: const Icon(Icons.date_range, size: 16),
-            label: Text(_filtroHasta == null ? 'Hasta' : 'Hasta: ${_claveFecha(_filtroHasta!)}'),
+            label: Text(
+              _filtroHasta == null
+                  ? 'Hasta'
+                  : 'Hasta: ${_formatearFechaDDMMYYYY(_filtroHasta!)}',
+            ),
             onPressed: () async {
               final d = await showDatePicker(
                 context: context,
@@ -1339,6 +1574,144 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     );
   }
 
+  Widget _construirBadgeEstatusCita(AppThemeController tema, String estadoRaw) {
+    final norm = estadoRaw.trim().toLowerCase();
+    Color bg = tema.primary.withValues(alpha: 0.12);
+    Color fg = tema.primary;
+
+    if (norm.contains('complet')) {
+      bg = const Color(0xFFD1FAE5);
+      fg = const Color(0xFF065F46);
+    } else if (norm.contains('cancel')) {
+      bg = const Color(0xFFFEE2E2);
+      fg = const Color(0xFF991B1B);
+    } else if (norm.contains('asist')) {
+      bg = const Color(0xFFFEF3C7);
+      fg = const Color(0xFF92400E);
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        _capitalizarPalabra(estadoRaw),
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
+  Widget _construirBloqueExamenes(AppThemeController tema, Map cita) {
+    final rawExamenes = cita['examenes'];
+    final listaExamenes = [];
+    if (rawExamenes is List) {
+      for (final item in rawExamenes) {
+        if (item is Map) {
+          listaExamenes.add(item);
+        }
+      }
+    }
+
+    if (listaExamenes.isEmpty) {
+      return Text(
+        'Sin exámenes asociados',
+        style: TextStyle(fontSize: 12, color: tema.textSecondary, fontStyle: FontStyle.italic),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: List<Widget>.from(
+        listaExamenes.map((ex) {
+          final nombre = (ex['nombre'] ?? ex['tipo_examen'] ?? 'Examen').toString().trim();
+          final estatusRaw = (ex['estatus'] ?? ex['estado_examen'] ?? 'Pendiente').toString().trim();
+          final esCompletado = estatusRaw.toLowerCase().contains('complet') ||
+              estatusRaw.toLowerCase().contains('realizad') ||
+              estatusRaw.toLowerCase().contains('procesad');
+
+          final urlArchivo =
+              (ex['archivo_url'] ?? ex['archivo_adjunto_url'] ?? '').toString().trim();
+          final resultadoTxt = (ex['resultado'] ?? '').toString().trim();
+          final tieneResultado = urlArchivo.isNotEmpty || resultadoTxt.isNotEmpty || esCompletado;
+
+          final badgeBg = esCompletado ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7);
+          final badgeFg = esCompletado ? const Color(0xFF065F46) : const Color(0xFF92400E);
+          final estatusLabel = esCompletado ? 'Completado' : 'Pendiente';
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: tema.surface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: tema.borderSoft),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _capitalizarPalabra(nombre),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: tema.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          estatusLabel,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: badgeFg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  height: 28,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: tieneResultado ? tema.primary : tema.textSecondary,
+                      side: BorderSide(
+                        color: tieneResultado ? tema.primary : tema.borderSoft,
+                      ),
+                    ),
+                    onPressed: tieneResultado ? () => _verExamenAsociado(ex) : null,
+                    icon: const Icon(Icons.visibility_outlined, size: 14),
+                    label: const Text('Ver', style: TextStyle(fontSize: 11.5)),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
   Widget _construirListaCitasPasadas(AppThemeController tema, bool esMovil) {
     final pasadas = _citasPasadasFiltradas;
     if (pasadas.isEmpty) {
@@ -1358,73 +1731,100 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     }
 
     return Column(
-      children: List<Widget>.from(
-        pasadas.map((item) {
-          final c = item as Map;
-          final fechaStr = (c['fecha_cita'] ?? c['fecha'] ?? '').toString();
-          final horaStr = (c['hora_cita'] ?? '').toString();
-          final horaCorta = horaStr.length >= 5 ? horaStr.substring(0, 5) : horaStr;
-          final medico = _nombreMedico(c);
-          final proc = (c['procedimiento'] ?? c['servicio'] ?? 'Consulta médica').toString();
-          final estado =
-              (c['estado_nombre'] ?? c['estado_cita'] ?? c['estado'] ?? 'completada').toString();
-
-          return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(16),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!esMovil)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
-              color: tema.background,
-              borderRadius: BorderRadius.circular(10),
+              color: tema.surface,
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(color: tema.borderSoft),
             ),
-            child: esMovil
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '$fechaStr · $horaCorta',
-                            style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: tema.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              estado,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: tema.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(medico, style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary)),
-                      Text(proc, style: TextStyle(fontSize: 13, color: tema.textSecondary)),
-                      const SizedBox(height: 10),
-                      OutlinedButton(
-                        onPressed: () => _verResumenCita(c),
-                        child: const Text('Ver Resumen', style: TextStyle(fontSize: 12)),
-                      ),
-                    ],
-                  )
-                : Row(
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: Column(
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    'Fecha y Hora',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.textSecondary),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    'Especialista y Servicios',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.textSecondary),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    'Resumen (Diagnóstico)',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.textSecondary),
+                  ),
+                ),
+                Expanded(
+                  flex: 4,
+                  child: Text(
+                    'Exámenes Asociados',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.textSecondary),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'Informe',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.textSecondary),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ...List<Widget>.from(
+          pasadas.map((item) {
+            final c = item as Map;
+            final fechaStr = _formatearFechaDDMMYYYY(c['fecha_cita'] ?? c['fecha']);
+            final horaStr = (c['hora_cita'] ?? '').toString();
+            final horaCorta = horaStr.length >= 5 ? horaStr.substring(0, 5) : horaStr;
+            final medico = _nombreMedico(c);
+            final serviciosLista = _extraerListaServicios(c);
+            final estado =
+                (c['estado_nombre'] ?? c['estado_cita'] ?? c['estado'] ?? 'completada').toString();
+            final diagnostico = (c['diagnostico'] ?? '').toString().trim();
+            final historiaId = int.tryParse((c['historia_id'] ?? 0).toString()) ?? 0;
+            final urlInforme = (c['url_informe_pdf'] ?? c['pdf_url'] ?? '').toString().trim();
+            final tieneInforme = historiaId > 0 || urlInforme.isNotEmpty;
+
+            if (esMovil) {
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: tema.background,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: tema.borderSoft),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               fechaStr,
-                              style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary),
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: tema.textPrimary,
+                              ),
                             ),
                             Text(
                               horaCorta,
@@ -1432,45 +1832,213 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
                             ),
                           ],
                         ),
+                        _construirBadgeEstatusCita(tema, estado),
+                      ],
+                    ),
+                    const Divider(height: 18),
+                    Text(
+                      medico,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: tema.textPrimary,
                       ),
-                      Expanded(
-                        flex: 3,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              medico,
-                              style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary),
-                            ),
-                            Text(proc, style: TextStyle(fontSize: 13, color: tema.textSecondary)),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: tema.primary.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          estado,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: tema.primary,
+                    ),
+                    const SizedBox(height: 4),
+                    ...List<Widget>.from(
+                      serviciosLista.map(
+                        (s) => Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            '• $s',
+                            style: TextStyle(fontSize: 12.5, color: tema.textSecondary),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      OutlinedButton(
-                        onPressed: () => _verResumenCita(c),
-                        child: const Text('Ver Resumen', style: TextStyle(fontSize: 12)),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Resumen de la Consulta (Diagnóstico)',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: tema.textSecondary,
                       ),
-                    ],
+                    ),
+                    const SizedBox(height: 3),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: tema.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: tema.borderSoft),
+                      ),
+                      child: Text(
+                        diagnostico.isNotEmpty
+                            ? diagnostico
+                            : 'Sin diagnóstico registrado para esta consulta.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: diagnostico.isNotEmpty ? tema.textPrimary : tema.textSecondary,
+                          fontStyle: diagnostico.isNotEmpty ? FontStyle.normal : FontStyle.italic,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Exámenes Asociados',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: tema.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    _construirBloqueExamenes(tema, c),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: tieneInforme ? tema.primary : tema.surface,
+                          foregroundColor: tieneInforme ? Colors.white : tema.textPrimary,
+                          elevation: 0,
+                          side: BorderSide(color: tema.borderSoft),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        onPressed: () => _verInformeGenerado(c),
+                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                        label: const Text(
+                          'Ver Informe Generado',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: tema.background,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: tema.borderSoft),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Columna 1: Fecha DD/MM/YYYY y hora debajo
+                  Expanded(
+                    flex: 2,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            fechaStr,
+                            style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            horaCorta,
+                            style: TextStyle(fontSize: 12, color: tema.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-          );
-        }),
-      ),
+                  // Columna 2: Nombre y Apellido del especialista + Servicios
+                  Expanded(
+                    flex: 3,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            medico,
+                            style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary),
+                          ),
+                          const SizedBox(height: 4),
+                          ...List<Widget>.from(
+                            serviciosLista.map(
+                              (s) => Padding(
+                                padding: const EdgeInsets.only(bottom: 2),
+                                child: Text(
+                                  '• $s',
+                                  style: TextStyle(fontSize: 12.5, color: tema.textSecondary),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // Columna 3: Resumen de la Consulta (Diagnóstico)
+                  Expanded(
+                    flex: 3,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Text(
+                        diagnostico.isNotEmpty
+                            ? diagnostico
+                            : 'Sin diagnóstico registrado',
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: diagnostico.isNotEmpty ? tema.textPrimary : tema.textSecondary,
+                          fontStyle: diagnostico.isNotEmpty ? FontStyle.normal : FontStyle.italic,
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Columna 4: Exámenes Asociados con estatus y botón Ver
+                  Expanded(
+                    flex: 4,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: _construirBloqueExamenes(tema, c),
+                    ),
+                  ),
+                  // Columna 5: Estatus y Ver Informe Generado
+                  Expanded(
+                    flex: 2,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _construirBadgeEstatusCita(tema, estado),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            foregroundColor: tema.primary,
+                            side: BorderSide(color: tema.primary),
+                          ),
+                          onPressed: () => _verInformeGenerado(c),
+                          icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
+                          label: const Text(
+                            'Ver Informe',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ),
+      ],
     );
   }
 }
