@@ -33,6 +33,100 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
   bool _cargando = true;
   List _pacientes = [];
 
+  static const List _codigosPais = [
+    {'codigo': '58', 'pais': 'Venezuela', 'bandera': '🇻🇪'},
+    {'codigo': '57', 'pais': 'Colombia', 'bandera': '🇨🇴'},
+    {'codigo': '34', 'pais': 'España', 'bandera': '🇪🇸'},
+    {'codigo': '1', 'pais': 'Estados Unidos', 'bandera': '🇺🇸'},
+    {'codigo': '52', 'pais': 'México', 'bandera': '🇲🇽'},
+    {'codigo': '54', 'pais': 'Argentina', 'bandera': '🇦🇷'},
+    {'codigo': '56', 'pais': 'Chile', 'bandera': '🇨🇱'},
+    {'codigo': '51', 'pais': 'Perú', 'bandera': '🇵🇪'},
+    {'codigo': '593', 'pais': 'Ecuador', 'bandera': '🇪🇨'},
+    {'codigo': '507', 'pais': 'Panamá', 'bandera': '🇵🇦'},
+  ];
+
+  static const Map _estadosPorPais = {
+    'Venezuela': [
+      'Amazonas',
+      'Anzoátegui',
+      'Apure',
+      'Aragua',
+      'Barinas',
+      'Bolívar',
+      'Carabobo',
+      'Cojedes',
+      'Delta Amacuro',
+      'Distrito Capital',
+      'Falcón',
+      'Guárico',
+      'La Guaira',
+      'Lara',
+      'Mérida',
+      'Miranda',
+      'Monagas',
+      'Nueva Esparta',
+      'Portuguesa',
+      'Sucre',
+      'Táchira',
+      'Trujillo',
+      'Yaracuy',
+      'Zulia',
+    ],
+    'Colombia': [
+      'Antioquia',
+      'Atlántico',
+      'Bogotá D.C.',
+      'Bolívar',
+      'Boyacá',
+      'Caldas',
+      'Cundinamarca',
+      'Huila',
+      'Magdalena',
+      'Meta',
+      'Nariño',
+      'Norte de Santander',
+      'Quindío',
+      'Risaralda',
+      'Santander',
+      'Tolima',
+      'Valle del Cauca',
+    ],
+    'España': [
+      'Andalucía',
+      'Aragón',
+      'Asturias',
+      'Baleares',
+      'Canarias',
+      'Cantabria',
+      'Castilla-La Mancha',
+      'Castilla y León',
+      'Cataluña',
+      'Comunidad Valenciana',
+      'Extremadura',
+      'Galicia',
+      'La Rioja',
+      'Madrid',
+      'Murcia',
+      'Navarra',
+      'País Vasco',
+    ],
+    'Estados Unidos': [
+      'California',
+      'Florida',
+      'Georgia',
+      'Illinois',
+      'Massachusetts',
+      'New Jersey',
+      'New York',
+      'North Carolina',
+      'Pennsylvania',
+      'Texas',
+      'Virginia',
+      'Washington',
+    ],
+  };
+
   int get _masterId {
     final uid = int.tryParse((widget.usuario['user_id'] ?? '0').toString()) ?? 0;
     if (uid > 0) return uid;
@@ -51,7 +145,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     super.dispose();
   }
 
-  Future<void> _cargarPacientes() async {
+  Future _cargarPacientes() async {
     if (mounted) setState(() => _cargando = true);
     try {
       final res = await ApiService.obtenerUsuariosMaster(
@@ -115,21 +209,53 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     return '🌎';
   }
 
-  List<String> get _paisesDisponibles {
-    final setPaises = <String>{};
-    for (final item in _pacientes) {
-      if (item is Map) {
-        setPaises.add(_detectarPais(item));
+  String _normalizarWhatsapp(String codigoPais, String numeroLocal) {
+    final cod = codigoPais.replaceAll(RegExp(r'[^0-9]'), '');
+    var numLimpio = numeroLocal.replaceAll(RegExp(r'[^0-9]'), '');
+    if (numLimpio.startsWith('0')) {
+      numLimpio = numLimpio.substring(1);
+    }
+    if (cod.isNotEmpty && numLimpio.startsWith(cod) && numLimpio.length > 9) {
+      return numLimpio;
+    }
+    return '$cod$numLimpio';
+  }
+
+  Map _descomponerWhatsapp(String rawWa) {
+    final limpio = rawWa.replaceAll(RegExp(r'[^0-9]'), '');
+    if (limpio.isEmpty) {
+      return {'codigo': '58', 'numero': ''};
+    }
+    final ordenados = List.from(_codigosPais)
+      ..sort((a, b) => (b['codigo'] ?? '').toString().length.compareTo((a['codigo'] ?? '').toString().length));
+
+    for (final item in ordenados) {
+      final c = (item['codigo'] ?? '').toString();
+      if (limpio.startsWith(c) && limpio.length > c.length + 5) {
+        return {'codigo': c, 'numero': limpio.substring(c.length)};
       }
     }
-    final list = setPaises.toList()..sort();
+    return {'codigo': '58', 'numero': limpio};
+  }
+
+  List get _paisesDisponibles {
+    final listaPaises = [];
+    for (final item in _pacientes) {
+      if (item is Map) {
+        final pais = _detectarPais(item);
+        if (!listaPaises.contains(pais)) {
+          listaPaises.add(pais);
+        }
+      }
+    }
+    final list = listaPaises.map((e) => e.toString()).toList()..sort();
     return list;
   }
 
   List get _pacientesFiltradosYOrdenados {
     final q = _busquedaCtrl.text.trim().toLowerCase();
 
-    final filtrados = _pacientes.whereType().where((p) {
+    final filtrados = _pacientes.where((item) => item is Map).map((item) => item as Map).where((p) {
       if (_filtroEstatus.isNotEmpty) {
         final est = (p['estatus'] ?? 'activo').toString().toLowerCase();
         if (est != _filtroEstatus) return false;
@@ -223,7 +349,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     );
   }
 
-  Future<void> _exportarCsv() async {
+  Future _exportarCsv() async {
     final datos = _pacientesFiltradosYOrdenados;
     if (datos.isEmpty) {
       _notificar('No hay pacientes filtrados para exportar.', esError: true);
@@ -283,7 +409,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     _notificar('CSV exportado (${datos.length} pacientes).');
   }
 
-  Future<void> _exportarPdfHorizontal() async {
+  Future _exportarPdfHorizontal() async {
     final datos = _pacientesFiltradosYOrdenados;
     if (datos.isEmpty) {
       _notificar('No hay pacientes filtrados para exportar.', esError: true);
@@ -311,13 +437,13 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     final fechaGen =
         '${ahora.day.toString().padLeft(2, '0')}/${ahora.month.toString().padLeft(2, '0')}/${ahora.year} ${ahora.hour.toString().padLeft(2, '0')}:${ahora.minute.toString().padLeft(2, '0')}';
 
-    final objetos = <String>[];
+    final objetos = [];
     objetos.add('<< /Type /Catalog /Pages 2 0 R >>');
     objetos.add('');
     objetos.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
     objetos.add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
 
-    final pageIds = <int>[];
+    final pageIds = [];
 
     for (int pag = 0; pag < totalPaginas; pag++) {
       final inicio = pag * filasPorPagina;
@@ -406,7 +532,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
 
     final pdfBuffer = StringBuffer();
     pdfBuffer.writeln('%PDF-1.4');
-    final offsets = <int>[0];
+    final offsets = [0];
 
     for (int i = 0; i < objetos.length; i++) {
       offsets.add(pdfBuffer.length);
@@ -438,7 +564,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     _notificar('PDF Horizontal exportado (${datos.length} pacientes).');
   }
 
-  Future<void> _cambiarEstatus(Map pac, String nuevoEstatus) async {
+  Future _cambiarEstatus(Map pac, String nuevoEstatus) async {
     final id = int.tryParse((pac['id'] ?? '0').toString()) ?? 0;
     if (id <= 0) return;
 
@@ -461,10 +587,10 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     }
   }
 
-  Future<void> _confirmarEliminar(Map pac) async {
+  Future _confirmarEliminar(Map pac) async {
     final tema = AppThemeController.instance;
     final nombre = '${pac['nombre'] ?? ''} ${pac['apellido'] ?? ''}'.trim();
-    final confirmar = await showDialog<bool>(
+    final confirmar = await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: tema.surface,
@@ -508,22 +634,49 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     final tema = AppThemeController.instance;
     final esEdicion = paciente != null;
 
-    String tipoId = (paciente?['tipo_identificacion'] ?? 'V').toString();
+    String tipoId = (paciente?['tipo_identificacion'] ?? 'V').toString().toUpperCase();
     if (!['V', 'E', 'J', 'P'].contains(tipoId)) tipoId = 'V';
+
     String sexo = (paciente?['sexo'] ?? 'Femenino').toString();
     if (!['Femenino', 'Masculino'].contains(sexo)) sexo = 'Femenino';
-    String estatus = (paciente?['estatus'] ?? 'activo').toString();
+
+    String estatus = (paciente?['estatus'] ?? 'activo').toString().toLowerCase();
     if (!['activo', 'pendiente', 'suspendido', 'inactivo'].contains(estatus)) estatus = 'activo';
+
+    final waDescompuesto = _descomponerWhatsapp((paciente?['whatsapp'] ?? '').toString());
+    String codigoPais = (waDescompuesto['codigo'] ?? '58').toString();
 
     final cedulaCtrl = TextEditingController(text: (paciente?['cedula'] ?? '').toString());
     final nombreCtrl = TextEditingController(text: (paciente?['nombre'] ?? '').toString());
     final apellidoCtrl = TextEditingController(text: (paciente?['apellido'] ?? '').toString());
-    final edadCtrl = TextEditingController(text: (paciente?['edad'] ?? '').toString());
-    final whatsappCtrl = TextEditingController(text: (paciente?['whatsapp'] ?? '').toString());
+    final edadCtrl = TextEditingController(
+      text: (paciente?['edad'] ?? '').toString() == '0' ? '' : (paciente?['edad'] ?? '').toString(),
+    );
+    final whatsappCtrl = TextEditingController(text: (waDescompuesto['numero'] ?? '').toString());
     final emailCtrl = TextEditingController(text: (paciente?['email'] ?? '').toString());
-    final paisCtrl = TextEditingController(text: (paciente?['pais'] ?? 'Venezuela').toString());
-    final estadoCtrl = TextEditingController(text: (paciente?['estado'] ?? '').toString());
     final dirCtrl = TextEditingController(text: (paciente?['direccion_detalle'] ?? '').toString());
+
+    final paisesCatalogo = [
+      'Venezuela',
+      'Colombia',
+      'España',
+      'Estados Unidos',
+      'México',
+      'Argentina',
+      'Chile',
+      'Perú',
+      'Ecuador',
+      'Panamá',
+    ];
+
+    String paisSeleccionado = (paciente?['pais'] ?? 'Venezuela').toString().trim();
+    if (paisSeleccionado.isEmpty) paisSeleccionado = 'Venezuela';
+    if (!paisesCatalogo.contains(paisSeleccionado)) {
+      paisesCatalogo.insert(0, paisSeleccionado);
+    }
+
+    String estadoSeleccionado = (paciente?['estado'] ?? '').toString().trim();
+    final estadoLibreCtrl = TextEditingController(text: estadoSeleccionado);
 
     bool guardando = false;
 
@@ -533,6 +686,17 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
+            final rawEstados = _estadosPorPais[paisSeleccionado];
+            final estadosDisponibles = rawEstados is List
+                ? rawEstados.map((e) => e.toString()).toList()
+                : [];
+
+            if (estadoSeleccionado.isNotEmpty &&
+                estadosDisponibles.isNotEmpty &&
+                !estadosDisponibles.contains(estadoSeleccionado)) {
+              estadosDisponibles.insert(0, estadoSeleccionado);
+            }
+
             return AlertDialog(
               backgroundColor: tema.surface,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -553,11 +717,13 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                 ],
               ),
               content: SizedBox(
-                width: 540,
+                width: 560,
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      // 1. Identificación y Edad
                       Row(
                         children: [
                           SizedBox(
@@ -575,8 +741,12 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                           Expanded(
                             child: TextField(
                               controller: cedulaCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'Cédula / Pasaporte *', border: OutlineInputBorder()),
+                              keyboardType: TextInputType.text,
+                              textCapitalization: TextCapitalization.characters,
+                              decoration: const InputDecoration(
+                                labelText: 'Cédula / Pasaporte *',
+                                border: OutlineInputBorder(),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -585,17 +755,23 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                             child: TextField(
                               controller: edadCtrl,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'Edad', border: OutlineInputBorder()),
+                              decoration: const InputDecoration(
+                                labelText: 'Edad',
+                                border: OutlineInputBorder(),
+                              ),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
+
+                      // 2. Nombre y Apellido
                       Row(
                         children: [
                           Expanded(
                             child: TextField(
                               controller: nombreCtrl,
+                              textCapitalization: TextCapitalization.words,
                               decoration: const InputDecoration(labelText: 'Nombre *', border: OutlineInputBorder()),
                             ),
                           ),
@@ -603,19 +779,42 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                           Expanded(
                             child: TextField(
                               controller: apellidoCtrl,
+                              textCapitalization: TextCapitalization.words,
                               decoration: const InputDecoration(labelText: 'Apellido *', border: OutlineInputBorder()),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
+
+                      // 3. WhatsApp con Prefijo Internacional y Correo
                       Row(
                         children: [
+                          SizedBox(
+                            width: 118,
+                            child: DropdownButtonFormField<String>(
+                              value: codigoPais,
+                              decoration: const InputDecoration(labelText: 'Prefijo', border: OutlineInputBorder()),
+                              items: _codigosPais
+                                  .map(
+                                    (c) => DropdownMenuItem(
+                                      value: (c['codigo'] ?? '58').toString(),
+                                      child: Text('${c['bandera']} +${c['codigo']}'),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) => setModalState(() => codigoPais = v ?? '58'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: TextField(
                               controller: whatsappCtrl,
                               keyboardType: TextInputType.phone,
-                              decoration: const InputDecoration(labelText: 'WhatsApp (58412...) *', border: OutlineInputBorder()),
+                              decoration: const InputDecoration(
+                                labelText: 'WhatsApp (412...) *',
+                                border: OutlineInputBorder(),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -623,12 +822,17 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                             child: TextField(
                               controller: emailCtrl,
                               keyboardType: TextInputType.emailAddress,
-                              decoration: const InputDecoration(labelText: 'Correo Electrónico', border: OutlineInputBorder()),
+                              decoration: const InputDecoration(
+                                labelText: 'Correo Electrónico',
+                                border: OutlineInputBorder(),
+                              ),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
+
+                      // 4. Género y Estatus Cuenta
                       Row(
                         children: [
                           Expanded(
@@ -658,27 +862,70 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                         ],
                       ),
                       const SizedBox(height: 12),
+
+                      // 5. País y Estado / Región
                       Row(
                         children: [
                           Expanded(
-                            child: TextField(
-                              controller: paisCtrl,
+                            child: DropdownButtonFormField<String>(
+                              value: paisSeleccionado,
                               decoration: const InputDecoration(labelText: 'País', border: OutlineInputBorder()),
+                              items: paisesCatalogo
+                                  .map((p) => DropdownMenuItem(value: p, child: Text('${_banderaPais(p)} $p')))
+                                  .toList(),
+                              onChanged: (v) {
+                                final nuevoPais = v ?? 'Venezuela';
+                                setModalState(() {
+                                  paisSeleccionado = nuevoPais;
+                                  estadoSeleccionado = '';
+                                  estadoLibreCtrl.clear();
+                                  for (final c in _codigosPais) {
+                                    if ((c['pais'] ?? '').toString().toLowerCase() == nuevoPais.toLowerCase()) {
+                                      codigoPais = (c['codigo'] ?? codigoPais).toString();
+                                      break;
+                                    }
+                                  }
+                                });
+                              },
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: TextField(
-                              controller: estadoCtrl,
-                              decoration: const InputDecoration(labelText: 'Estado / Región', border: OutlineInputBorder()),
-                            ),
+                            child: estadosDisponibles.isNotEmpty
+                                ? DropdownButtonFormField<String>(
+                                    value: estadoSeleccionado.isEmpty ? null : estadoSeleccionado,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Estado / Región',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    items: [
+                                      const DropdownMenuItem(value: '', child: Text('Seleccionar estado...')),
+                                      ...estadosDisponibles.map(
+                                        (e) => DropdownMenuItem(value: e.toString(), child: Text(e.toString())),
+                                      ),
+                                    ],
+                                    onChanged: (v) => setModalState(() => estadoSeleccionado = v ?? ''),
+                                  )
+                                : TextField(
+                                    controller: estadoLibreCtrl,
+                                    textCapitalization: TextCapitalization.words,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Estado / Región',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
+
+                      // 6. Dirección de habitación
                       TextField(
                         controller: dirCtrl,
-                        decoration: const InputDecoration(labelText: 'Dirección de habitación', border: OutlineInputBorder()),
+                        decoration: const InputDecoration(
+                          labelText: 'Dirección de habitación',
+                          border: OutlineInputBorder(),
+                        ),
                       ),
                     ],
                   ),
@@ -698,27 +945,49 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                   onPressed: guardando
                       ? null
                       : () async {
-                          if (nombreCtrl.text.trim().isEmpty ||
-                              cedulaCtrl.text.trim().isEmpty ||
+                          final cedulaLimpia = cedulaCtrl.text.trim();
+                          final nombreLimpio = nombreCtrl.text.trim();
+                          final apellidoLimpio = apellidoCtrl.text.trim();
+                          final waNormalizado = _normalizarWhatsapp(codigoPais, whatsappCtrl.text.trim());
+                          final emailLimpio = emailCtrl.text.trim();
+                          final estadoFinal = estadosDisponibles.isNotEmpty
+                              ? estadoSeleccionado.trim()
+                              : estadoLibreCtrl.text.trim();
+
+                          if (cedulaLimpia.isEmpty ||
+                              nombreLimpio.isEmpty ||
+                              apellidoLimpio.isEmpty ||
                               whatsappCtrl.text.trim().isEmpty) {
-                            _notificar('Cédula, nombre y WhatsApp son obligatorios.', esError: true);
+                            _notificar('Cédula, nombre, apellido y WhatsApp son obligatorios.', esError: true);
                             return;
                           }
+
+                          if (waNormalizado.length < 10) {
+                            _notificar('Ingresa un número de WhatsApp válido.', esError: true);
+                            return;
+                          }
+
+                          if (emailLimpio.isNotEmpty &&
+                              !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(emailLimpio)) {
+                            _notificar('El correo electrónico no tiene un formato válido.', esError: true);
+                            return;
+                          }
+
                           setModalState(() => guardando = true);
 
                           final payload = {
                             if (esEdicion) 'id': paciente['id'],
                             'rol_medico': 'gm_paciente',
                             'tipo_identificacion': tipoId,
-                            'cedula': cedulaCtrl.text.trim(),
+                            'cedula': cedulaLimpia,
                             'edad': int.tryParse(edadCtrl.text.trim()) ?? 0,
                             'sexo': sexo,
-                            'nombre': nombreCtrl.text.trim(),
-                            'apellido': apellidoCtrl.text.trim(),
-                            'whatsapp': whatsappCtrl.text.trim(),
-                            'email': emailCtrl.text.trim(),
-                            'pais': paisCtrl.text.trim(),
-                            'estado': estadoCtrl.text.trim(),
+                            'nombre': nombreLimpio,
+                            'apellido': apellidoLimpio,
+                            'whatsapp': waNormalizado,
+                            'email': emailLimpio,
+                            'pais': paisSeleccionado,
+                            'estado': estadoFinal,
                             'direccion_detalle': dirCtrl.text.trim(),
                             'estatus': estatus,
                           };
@@ -740,7 +1009,11 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                           }
                         },
                   icon: guardando
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
                       : const Icon(Icons.save, size: 18),
                   label: Text(esEdicion ? 'Guardar Cambios' : 'Registrar Paciente'),
                 ),
@@ -784,7 +1057,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     final tema = AppThemeController.instance;
     final esEscritorio = MediaQuery.of(context).size.width >= 900;
 
-    final pacientesMaps = _pacientes.whereType().toList();
+    final pacientesMaps = _pacientes.where((p) => p is Map).map((p) => p as Map).toList();
     final activosCount = pacientesMaps.where((p) => (p['estatus'] ?? 'activo') == 'activo').length;
     final pendientesCount = pacientesMaps.where((p) => (p['estatus'] ?? '') == 'pendiente').length;
     final suspendidosCount = pacientesMaps.where((p) => (p['estatus'] ?? '') == 'suspendido').length;
@@ -932,7 +1205,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                       items: [
                         const DropdownMenuItem(value: '', child: Text('Todos los países')),
                         ..._paisesDisponibles.map(
-                          (p) => DropdownMenuItem(value: p, child: Text('${_banderaPais(p)} $p')),
+                          (p) => DropdownMenuItem(value: p.toString(), child: Text('${_banderaPais(p.toString())} $p')),
                         ),
                       ],
                       onChanged: (v) => setState(() {
