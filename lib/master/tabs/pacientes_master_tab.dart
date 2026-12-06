@@ -209,6 +209,41 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     return '🌎';
   }
 
+  String _normalizarTextoComparacion(String input) {
+    const acentos = 'áéíóúÁÉÍÓÚñÑüÜ';
+    const sinAcentos = 'aeiouAEIOUnNuU';
+    var out = input.trim().toLowerCase();
+    for (int i = 0; i < acentos.length; i++) {
+      out = out.replaceAll(acentos[i], sinAcentos[i]);
+    }
+    return out;
+  }
+
+  String _resolverEstadoCoincidente(String estadoApi, List<String> catalogoEstados) {
+    final limpio = estadoApi.trim();
+    if (limpio.isEmpty) return '';
+    if (catalogoEstados.isEmpty) return limpio;
+
+    final normApi = _normalizarTextoComparacion(limpio);
+    if (normApi.contains('vargas') || normApi.contains('guaira')) {
+      for (final item in catalogoEstados) {
+        if (_normalizarTextoComparacion(item).contains('guaira')) return item;
+      }
+    }
+    if (normApi.contains('distrito') || normApi.contains('capital') || normApi.contains('caracas')) {
+      for (final item in catalogoEstados) {
+        if (_normalizarTextoComparacion(item).contains('distrito capital')) return item;
+      }
+    }
+    for (final item in catalogoEstados) {
+      final normItem = _normalizarTextoComparacion(item);
+      if (normItem == normApi || normItem.contains(normApi) || normApi.contains(normItem)) {
+        return item;
+      }
+    }
+    return limpio;
+  }
+
   String _normalizarWhatsapp(String codigoPais, String numeroLocal) {
     final cod = codigoPais.replaceAll(RegExp(r'[^0-9]'), '');
     var numLimpio = numeroLocal.replaceAll(RegExp(r'[^0-9]'), '');
@@ -679,6 +714,9 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     final estadoLibreCtrl = TextEditingController(text: estadoSeleccionado);
 
     bool guardando = false;
+    bool buscandoCedula = false;
+    String? mensajeConsultaCedula;
+    bool consultaEsAlerta = false;
 
     showDialog(
       context: context,
@@ -689,12 +727,92 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
             final rawEstados = _estadosPorPais[paisSeleccionado];
             final estadosDisponibles = rawEstados is List
                 ? rawEstados.map((e) => e.toString()).toList()
-                : [];
+                : <String>[];
 
             if (estadoSeleccionado.isNotEmpty &&
                 estadosDisponibles.isNotEmpty &&
                 !estadosDisponibles.contains(estadoSeleccionado)) {
               estadosDisponibles.insert(0, estadoSeleccionado);
+            }
+
+            Future<void> ejecutarBusquedaCedula() async {
+              final cedLimpia = cedulaCtrl.text.replaceAll(RegExp(r'[^0-9A-Za-z]'), '').trim();
+              if (cedLimpia.isEmpty) {
+                setModalState(() {
+                  mensajeConsultaCedula = 'Ingresa el número de cédula antes de buscar.';
+                  consultaEsAlerta = true;
+                });
+                return;
+              }
+
+              setModalState(() {
+                buscandoCedula = true;
+                mensajeConsultaCedula = null;
+                consultaEsAlerta = false;
+              });
+
+              final res = await ApiService.consultarCedulaMaster(
+                masterId: _masterId,
+                nacionalidad: tipoId,
+                cedula: cedLimpia,
+              );
+
+              if (!ctx.mounted) return;
+
+              if (res is Map && res['status'] == 'success') {
+                final existe = res['existe'] == true;
+                final datos = res['datos'] is Map ? Map<String, dynamic>.from(res['datos']) : <String, dynamic>{};
+
+                if (existe) {
+                  final nomExistente = '${datos['nombre'] ?? ''} ${datos['apellido'] ?? ''}'.trim();
+                  setModalState(() {
+                    buscandoCedula = false;
+                    mensajeConsultaCedula =
+                        'Este documento ya está registrado en la plataforma${nomExistente.isNotEmpty ? ' ($nomExistente)' : ''}.';
+                    consultaEsAlerta = true;
+                  });
+                  return;
+                }
+
+                final nomApi = (datos['nombre'] ?? '').toString().trim();
+                final apeApi = (datos['apellido'] ?? '').toString().trim();
+                final estApi = (datos['estado'] ?? '').toString().trim();
+                final dirApi = (datos['direccion_detalle'] ?? datos['direccion'] ?? '').toString().trim();
+
+                if (nomApi.isNotEmpty) nombreCtrl.text = nomApi;
+                if (apeApi.isNotEmpty) apellidoCtrl.text = apeApi;
+                if (dirApi.isNotEmpty) dirCtrl.text = dirApi;
+
+                setModalState(() {
+                  buscandoCedula = false;
+                  if (estApi.isNotEmpty) {
+                    if (paisSeleccionado != 'Venezuela') {
+                      paisSeleccionado = 'Venezuela';
+                      codigoPais = '58';
+                    }
+                    final rawVzla = _estadosPorPais['Venezuela'];
+                    final listaVzla = rawVzla is List ? rawVzla.map((e) => e.toString()).toList() : <String>[];
+                    final estCoincidente = _resolverEstadoCoincidente(estApi, listaVzla);
+                    estadoSeleccionado = estCoincidente;
+                    estadoLibreCtrl.text = estCoincidente;
+                  }
+                  if (nomApi.isNotEmpty || apeApi.isNotEmpty) {
+                    mensajeConsultaCedula = 'Datos obtenidos correctamente. Completa WhatsApp y correo para registrar.';
+                    consultaEsAlerta = false;
+                  } else {
+                    mensajeConsultaCedula =
+                        (res['mensaje'] ?? 'No se encontraron datos automáticos; ingrésalos manualmente.').toString();
+                    consultaEsAlerta = true;
+                  }
+                });
+              } else {
+                setModalState(() {
+                  buscandoCedula = false;
+                  mensajeConsultaCedula =
+                      (res is Map ? res['mensaje'] : null)?.toString() ?? 'No se pudo consultar la cédula.';
+                  consultaEsAlerta = true;
+                });
+              }
             }
 
             return AlertDialog(
@@ -723,11 +841,11 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // 1. Identificación y Edad
+                      // 1. Identificación + Botón Buscar + Edad
                       Row(
                         children: [
                           SizedBox(
-                            width: 95,
+                            width: 86,
                             child: DropdownButtonFormField<String>(
                               value: tipoId,
                               decoration: const InputDecoration(labelText: 'Tipo', border: OutlineInputBorder()),
@@ -737,21 +855,46 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                               onChanged: (v) => setModalState(() => tipoId = v ?? 'V'),
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: TextField(
                               controller: cedulaCtrl,
                               keyboardType: TextInputType.text,
                               textCapitalization: TextCapitalization.characters,
+                              onSubmitted: (_) => buscandoCedula ? null : ejecutarBusquedaCedula(),
                               decoration: const InputDecoration(
                                 labelText: 'Cédula / Pasaporte *',
                                 border: OutlineInputBorder(),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 8),
                           SizedBox(
-                            width: 95,
+                            height: 54,
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: tema.primary,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                              onPressed: (buscandoCedula || guardando) ? null : ejecutarBusquedaCedula,
+                              icon: buscandoCedula
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    )
+                                  : const Icon(Icons.search, size: 19),
+                              label: Text(
+                                buscandoCedula ? 'Buscando' : 'Buscar',
+                                style: const TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 86,
                             child: TextField(
                               controller: edadCtrl,
                               keyboardType: TextInputType.number,
@@ -763,6 +906,40 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                           ),
                         ],
                       ),
+
+                      if (mensajeConsultaCedula != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: consultaEsAlerta ? Colors.amber.shade50 : Colors.green.shade50,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: consultaEsAlerta ? Colors.amber.shade300 : Colors.green.shade300,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                consultaEsAlerta ? Icons.info_outline : Icons.check_circle_outline,
+                                size: 17,
+                                color: consultaEsAlerta ? Colors.amber.shade900 : Colors.green.shade800,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  mensajeConsultaCedula!,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: consultaEsAlerta ? Colors.amber.shade900 : Colors.green.shade900,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
 
                       // 2. Nombre y Apellido
