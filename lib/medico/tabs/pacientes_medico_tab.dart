@@ -29,6 +29,10 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
   bool _modoOffline = false;
   bool _guardando = false;
   bool _mostrarFormularioAgregar = false;
+  bool _consultandoCedula = false;
+  bool _datosCedulaPrecargados = false;
+  String _ultimaCedulaConsultada = '';
+  Timer? _debounceCedula;
 
   List<dynamic> _pacientes = [];
   List<dynamic> _pacientesCacheBase = [];
@@ -61,7 +65,6 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
   void _onEstadoSyncCambiado() {
     if (!mounted || kIsWeb) return;
     final sync = OfflineSyncService.instance;
-    // Si terminó una sincronización y bajaron los pendientes, recargamos desde el servidor
     if (!sync.sincronizando && sync.pendientesCount < _ultimoPendientesSync) {
       _ultimoPendientesSync = sync.pendientesCount;
       unawaited(_cargarPacientes());
@@ -83,6 +86,7 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
 
   @override
   void dispose() {
+    _debounceCedula?.cancel();
     if (!kIsWeb) {
       OfflineSyncService.instance.removeListener(_onEstadoSyncCambiado);
     }
@@ -94,6 +98,112 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
     _emailCtrl.dispose();
     _edadCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCedulaChanged(String valor) {
+    _debounceCedula?.cancel();
+    if (_datosCedulaPrecargados) {
+      setState(() => _datosCedulaPrecargados = false);
+    }
+    if (_tipoId != 'V' && _tipoId != 'E') return;
+    final digitos = valor.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digitos.length < 6) return;
+
+    _debounceCedula = Timer(const Duration(milliseconds: 700), () {
+      _consultarCedulaAutomatica();
+    });
+  }
+
+  Future<void> _consultarCedulaAutomatica({bool forzar = false}) async {
+    if (_tipoId != 'V' && _tipoId != 'E') return;
+    final digitos = _cedulaCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digitos.length < 5) return;
+
+    final claveConsulta = '$_tipoId-$digitos';
+    if (!forzar && claveConsulta == _ultimaCedulaConsultada) return;
+    if (_consultandoCedula) return;
+
+    final hayRed = kIsWeb ? true : await ConnectivityService.instance.verificarConexionReal();
+    if (!hayRed || !mounted) return;
+
+    setState(() {
+      _consultandoCedula = true;
+      _ultimaCedulaConsultada = claveConsulta;
+    });
+
+    dynamic res;
+    try {
+      res = await ApiService.consultarCedulaVenezuela(
+        tipoIdentificacion: _tipoId,
+        cedula: digitos,
+      );
+    } catch (_) {
+      res = null;
+    }
+
+    if (!mounted) return;
+    setState(() => _consultandoCedula = false);
+
+    if (res is! Map) return;
+
+    if (res['ya_existe'] == true) {
+      _notificar(
+        (res['mensaje'] ?? 'Este número de cédula ya se encuentra registrado en el sistema.').toString(),
+        esError: true,
+      );
+      return;
+    }
+
+    if (res['encontrado'] == true) {
+      final rawDatos = res['data'] is Map
+          ? res['data'] as Map
+          : (res['datos'] is Map ? res['datos'] as Map : res);
+
+      final pNombre = (rawDatos['nombre'] ?? rawDatos['primer_nombre'] ?? '').toString().trim();
+      final sNombre = (rawDatos['segundo_nombre'] ?? '').toString().trim();
+      final pApellido = (rawDatos['apellido'] ?? rawDatos['primer_apellido'] ?? '').toString().trim();
+      final sApellido = (rawDatos['segundo_apellido'] ?? '').toString().trim();
+      final sexoApi = (rawDatos['sexo'] ?? '').toString().trim();
+      final fnacApi = (rawDatos['fecha_nacimiento'] ?? '').toString().trim();
+      final emailApi = (rawDatos['email'] ?? '').toString().trim();
+
+      final nombreCompleto = [pNombre, sNombre].where((e) => e.isNotEmpty).join(' ');
+      final apellidoCompleto = [pApellido, sApellido].where((e) => e.isNotEmpty).join(' ');
+
+      if (nombreCompleto.isNotEmpty) _nombreCtrl.text = nombreCompleto;
+      if (apellidoCompleto.isNotEmpty) _apellidoCtrl.text = apellidoCompleto;
+      if (emailApi.isNotEmpty && _emailCtrl.text.trim().isEmpty) {
+        _emailCtrl.text = emailApi;
+      }
+
+      if (sexoApi.toLowerCase().startsWith('m')) {
+        _sexo = 'Masculino';
+      } else if (sexoApi.toLowerCase().startsWith('f')) {
+        _sexo = 'Femenino';
+      }
+
+      if (fnacApi.isNotEmpty && _edadCtrl.text.trim().isEmpty) {
+        final dt = DateTime.tryParse(fnacApi);
+        if (dt != null) {
+          final hoy = DateTime.now();
+          int edadCalc = hoy.year - dt.year;
+          if (hoy.month < dt.month || (hoy.month == dt.month && hoy.day < dt.day)) {
+            edadCalc--;
+          }
+          if (edadCalc > 0 && edadCalc < 120) {
+            _edadCtrl.text = edadCalc.toString();
+          }
+        }
+      }
+
+      setState(() {
+        _datosCedulaPrecargados = nombreCompleto.isNotEmpty || apellidoCompleto.isNotEmpty;
+      });
+    } else if (forzar) {
+      _notificar(
+        (res['mensaje'] ?? 'No se encontraron datos automáticos para esta cédula.').toString(),
+      );
+    }
   }
 
   List<dynamic> _aplicarFiltrosLocales(List<dynamic> fuente) {
@@ -270,6 +380,7 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
   }
 
   void _limpiarFormularioPaciente() {
+    _debounceCedula?.cancel();
     _tipoId = 'V';
     _cedulaCtrl.clear();
     _nombreCtrl.clear();
@@ -278,6 +389,8 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
     _emailCtrl.clear();
     _edadCtrl.clear();
     _sexo = 'Femenino';
+    _datosCedulaPrecargados = false;
+    _ultimaCedulaConsultada = '';
   }
 
   Future<void> _guardarEnColaLocal(String uuidOp, Map<String, dynamic> payload) async {
@@ -752,9 +865,35 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Registrar Nuevo Paciente',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: tema.primaryDark),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Registrar Nuevo Paciente',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: tema.primaryDark),
+                ),
+              ),
+              if (_datosCedulaPrecargados)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: tema.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: tema.primary.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.verified_user_outlined, size: 15, color: tema.primary),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Datos precargados',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: tema.primary),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
           const Divider(height: 22),
           Wrap(
@@ -777,18 +916,47 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
                     DropdownMenuItem(value: 'J', child: Text('J')),
                     DropdownMenuItem(value: 'P', child: Text('P')),
                   ],
-                  onChanged: (v) => setState(() => _tipoId = v ?? 'V'),
+                  onChanged: (v) {
+                    setState(() {
+                      _tipoId = v ?? 'V';
+                      _ultimaCedulaConsultada = '';
+                    });
+                    if (_tipoId == 'V' || _tipoId == 'E') {
+                      _consultarCedulaAutomatica();
+                    }
+                  },
                 ),
               ),
               SizedBox(
-                width: esEscritorio ? 180 : double.infinity,
+                width: esEscritorio ? 210 : double.infinity,
                 child: TextField(
                   controller: _cedulaCtrl,
+                  onChanged: _onCedulaChanged,
+                  onSubmitted: (_) => _consultarCedulaAutomatica(forzar: true),
                   decoration: InputDecoration(
                     labelText: 'Cédula / Identificación *',
                     filled: true,
                     fillColor: tema.surface,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    suffixIcon: (_tipoId == 'V' || _tipoId == 'E')
+                        ? (_consultandoCedula
+                            ? Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: tema.primary,
+                                  ),
+                                ),
+                              )
+                            : IconButton(
+                                tooltip: 'Consultar cédula',
+                                icon: Icon(Icons.search_rounded, color: tema.primary, size: 20),
+                                onPressed: () => _consultarCedulaAutomatica(forzar: true),
+                              ))
+                        : null,
                   ),
                 ),
               ),
@@ -1012,7 +1180,7 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
                         icon: const Icon(Icons.visibility_outlined, size: 17),
                         onPressed: () => widget.onNavegarModulo?.call(
                           4,
-                          paciente: Map.from(pac),
+                          paciente: Map<String, dynamic>.from(pac),
                           soloVerHistorial: true,
                         ),
                       ),
@@ -1087,7 +1255,7 @@ class _PacientesMedicoTabState extends State<PacientesMedicoTab> {
                     ),
                     onPressed: () => widget.onNavegarModulo?.call(
                       4,
-                      paciente: Map.from(pac),
+                      paciente: Map<String, dynamic>.from(pac),
                       soloVerHistorial: true,
                     ),
                     icon: const Icon(Icons.visibility_outlined, size: 17),
