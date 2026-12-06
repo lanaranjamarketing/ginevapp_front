@@ -14,6 +14,8 @@ class RegistroScreen extends StatefulWidget {
 class _RegistroScreenState extends State<RegistroScreen> {
   int _pasoActual = 1;
   bool _cargando = false;
+  bool _consultandoCedula = false;
+  bool _datosPrecargados = false;
 
   // Paso 1: Identificación y WhatsApp
   String _tipoId = 'V';
@@ -95,19 +97,104 @@ class _RegistroScreenState extends State<RegistroScreen> {
     super.dispose();
   }
 
-  void _avanzarAPaso2() {
+  DateTime? _parsearFechaApi(String raw) {
+    final limpio = raw.trim();
+    if (limpio.isEmpty) return null;
+
+    // Formato ISO: YYYY-MM-DD
+    final isoMatch = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(limpio);
+    if (isoMatch != null) {
+      final y = int.tryParse(isoMatch.group(1)!);
+      final m = int.tryParse(isoMatch.group(2)!);
+      final d = int.tryParse(isoMatch.group(3)!);
+      if (y != null && m != null && d != null && y >= 1920 && y <= DateTime.now().year) {
+        return DateTime(y, m, d);
+      }
+    }
+
+    // Formato DD/MM/YYYY o DD-MM-YYYY
+    final latMatch = RegExp(r'^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})').firstMatch(limpio);
+    if (latMatch != null) {
+      final d = int.tryParse(latMatch.group(1)!);
+      final m = int.tryParse(latMatch.group(2)!);
+      final y = int.tryParse(latMatch.group(3)!);
+      if (y != null && m != null && d != null && y >= 1920 && y <= DateTime.now().year) {
+        return DateTime(y, m, d);
+      }
+    }
+
+    return null;
+  }
+
+  Future<void> _avanzarAPaso2() async {
     final telSoloDigitos = _telefonoCtrl.text
         .replaceAll(RegExp(r'[^0-9]'), '')
         .replaceFirst(RegExp(r'^0+'), '');
 
-    if (_cedulaCtrl.text.trim().isEmpty || telSoloDigitos.length < 7) {
+    final cedulaIngresada = _cedulaCtrl.text.trim();
+
+    if (cedulaIngresada.isEmpty || telSoloDigitos.length < 7) {
       _mostrarAlerta(
         'Ingrese un número de identificación y un WhatsApp válido',
         esError: true,
       );
       return;
     }
-    setState(() => _pasoActual = 2);
+
+    // Consultar automáticamente si es cédula venezolana (V o E)
+    if (_tipoId == 'V' || _tipoId == 'E') {
+      final cedulaNumerica = cedulaIngresada.replaceAll(RegExp(r'[^0-9]'), '');
+      if (cedulaNumerica.length >= 5) {
+        setState(() => _consultandoCedula = true);
+        final res = await ApiService.consultarCedulaVenezuela(
+          tipoIdentificacion: _tipoId,
+          cedula: cedulaNumerica,
+        );
+        if (!mounted) return;
+        setState(() => _consultandoCedula = false);
+
+        if (res is Map && res['encontrado'] == true) {
+          final rawDatos = res['datos'] is Map ? res['datos'] as Map : res;
+          final pNombre = (rawDatos['nombre'] ?? rawDatos['primer_nombre'] ?? '').toString().trim();
+          final sNombre = (rawDatos['segundo_nombre'] ?? '').toString().trim();
+          final pApellido = (rawDatos['apellido'] ?? rawDatos['primer_apellido'] ?? '').toString().trim();
+          final sApellido = (rawDatos['segundo_apellido'] ?? '').toString().trim();
+          final sexoApi = (rawDatos['sexo'] ?? '').toString().trim();
+          final fnacApi = (rawDatos['fecha_nacimiento'] ?? '').toString().trim();
+          final emailApi = (rawDatos['email'] ?? '').toString().trim();
+
+          if (pNombre.isNotEmpty) _nombreCtrl.text = pNombre;
+          if (sNombre.isNotEmpty) _segundoNombreCtrl.text = sNombre;
+          if (pApellido.isNotEmpty) _apellidoCtrl.text = pApellido;
+          if (sApellido.isNotEmpty) _segundoApellidoCtrl.text = sApellido;
+          if (emailApi.isNotEmpty && _emailCtrl.text.trim().isEmpty) {
+            _emailCtrl.text = emailApi;
+          }
+
+          if (sexoApi.toLowerCase().startsWith('m')) {
+            _sexo = 'Masculino';
+          } else if (sexoApi.toLowerCase().startsWith('f')) {
+            _sexo = 'Femenino';
+          }
+
+          final fechaParsed = _parsearFechaApi(fnacApi);
+          if (fechaParsed != null) {
+            _fechaNacimiento = fechaParsed;
+          }
+
+          setState(() {
+            _datosPrecargados = pNombre.isNotEmpty || pApellido.isNotEmpty;
+            _pasoActual = 2;
+          });
+          return;
+        }
+      }
+    }
+
+    setState(() {
+      _datosPrecargados = false;
+      _pasoActual = 2;
+    });
   }
 
   Future _enviarCodigoRegistro() async {
@@ -179,7 +266,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
     final tema = AppThemeController.instance;
     final seleccionada = await showDatePicker(
       context: context,
-      initialDate: DateTime(1995, 1, 1),
+      initialDate: _fechaNacimiento ?? DateTime(1995, 1, 1),
       firstDate: DateTime(1920),
       lastDate: DateTime.now(),
       builder: (context, child) {
@@ -386,11 +473,14 @@ class _RegistroScreenState extends State<RegistroScreen> {
             DropdownMenuItem(value: 'P', child: Text('Pasaporte (P)')),
             DropdownMenuItem(value: 'J', child: Text('Jurídico / RIF (J)')),
           ],
-          onChanged: (v) => setState(() => _tipoId = v ?? 'V'),
+          onChanged: _consultandoCedula
+              ? null
+              : (v) => setState(() => _tipoId = v ?? 'V'),
         ),
         const SizedBox(height: 14),
         TextField(
           controller: _cedulaCtrl,
+          enabled: !_consultandoCedula,
           decoration: _decoracionCampo(
             tema,
             label: 'Número de Identificación',
@@ -416,11 +506,14 @@ class _RegistroScreenState extends State<RegistroScreen> {
                     ),
                   ))
               .toList(),
-          onChanged: (v) => setState(() => _paisSeleccionadoId = v ?? 'VE'),
+          onChanged: _consultandoCedula
+              ? null
+              : (v) => setState(() => _paisSeleccionadoId = v ?? 'VE'),
         ),
         const SizedBox(height: 14),
         TextField(
           controller: _telefonoCtrl,
+          enabled: !_consultandoCedula,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           onChanged: (_) => setState(() {}),
@@ -454,11 +547,30 @@ class _RegistroScreenState extends State<RegistroScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
             ),
-            onPressed: _avanzarAPaso2,
-            child: const Text(
-              'Siguiente',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
+            onPressed: _consultandoCedula ? null : _avanzarAPaso2,
+            child: _consultandoCedula
+                ? const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      ),
+                      SizedBox(width: 10),
+                      Text(
+                        'Consultando identidad...',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  )
+                : const Text(
+                    'Siguiente',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
           ),
         ),
       ],
@@ -481,6 +593,33 @@ class _RegistroScreenState extends State<RegistroScreen> {
             color: tema.textPrimary,
           ),
         ),
+        if (_datosPrecargados) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: tema.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tema.primary.withValues(alpha: 0.25)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.verified_user_outlined, size: 18, color: tema.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Datos precargados automáticamente. Verifica o completa los campos restantes.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: tema.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         Row(
           children: [

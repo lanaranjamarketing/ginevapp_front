@@ -57,6 +57,31 @@ class ApiService {
     }
   }
 
+  static Future consultarCedulaVenezuela({
+    required String tipoIdentificacion,
+    required String cedula,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/publico/consultar-cedula'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'tipo_identificacion': tipoIdentificacion.trim(),
+              'cedula': cedula.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {
+        'status': 'success',
+        'encontrado': false,
+        'mensaje': 'Complete sus datos personales manualmente.',
+      };
+    }
+  }
+
   static Future registroEnviarOtp(String cedula, String whatsapp) async {
     try {
       final response = await http.post(
