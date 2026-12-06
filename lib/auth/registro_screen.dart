@@ -153,8 +153,19 @@ class _RegistroScreenState extends State<RegistroScreen> {
         if (!mounted) return;
         setState(() => _consultandoCedula = false);
 
+        if (res is Map && res['ya_existe'] == true) {
+          _mostrarAlerta(
+            (res['mensaje'] ?? 'Este número de cédula ya se encuentra registrado.').toString(),
+            esError: true,
+          );
+          return;
+        }
+
         if (res is Map && res['encontrado'] == true) {
-          final rawDatos = res['datos'] is Map ? res['datos'] as Map : res;
+          final rawDatos = res['data'] is Map
+              ? res['data'] as Map
+              : (res['datos'] is Map ? res['datos'] as Map : res);
+
           final pNombre = (rawDatos['nombre'] ?? rawDatos['primer_nombre'] ?? '').toString().trim();
           final sNombre = (rawDatos['segundo_nombre'] ?? '').toString().trim();
           final pApellido = (rawDatos['apellido'] ?? rawDatos['primer_apellido'] ?? '').toString().trim();
