@@ -1013,6 +1013,29 @@ class ApiService {
     }
   }
 
+  static Future consultarCedulaMaster({
+    required int masterId,
+    required String nacionalidad,
+    required String cedula,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/master/consultar-cedula'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'master_id': masterId,
+              'nacionalidad': nacionalidad.trim().toUpperCase(),
+              'cedula': cedula.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error al consultar cédula: $e'};
+    }
+  }
+
   static Future obtenerUsuariosMaster({
     required int masterId,
     String rol = '',
