@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../../core/web_utils.dart';
 import '../../core/api_service.dart';
 import '../../core/theme_service.dart';
@@ -53,6 +54,7 @@ class HistoriaClinicaForm extends StatefulWidget {
 class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
   int _pasoActual = 1;
   bool _guardando = false;
+  late final DateTime _inicioAtencionConsulta;
 
   late final TextEditingController _pesoCtrl;
   late final TextEditingController _estaturaCtrl;
@@ -112,6 +114,16 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
 
   int get _pacienteId {
     return int.tryParse((widget.paciente['user_id'] ?? widget.paciente['id'] ?? '0').toString()) ?? 0;
+  }
+
+  String _formatearFechaHoraSql(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final h = dt.hour.toString().padLeft(2, '0');
+    final min = dt.minute.toString().padLeft(2, '0');
+    final s = dt.second.toString().padLeft(2, '0');
+    return '$y-$m-$d $h:$min:$s';
   }
 
   String _colorAHex(Color c) {
@@ -180,9 +192,25 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     return 0.0;
   }
 
+  Future<void> _notificarInicioAtencionBackend() async {
+    if (widget.citaId <= 0 || widget.medicoId <= 0) return;
+    try {
+      await http.post(
+        Uri.parse('${ApiService.baseUrl}/citas/iniciar-atencion'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'cita_id': widget.citaId,
+          'medico_id': widget.medicoId,
+          'paciente_id': _pacienteId,
+        }),
+      );
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
+    _inicioAtencionConsulta = DateTime.now();
     _pesoCtrl = TextEditingController(text: (widget.paciente['peso'] ?? '').toString());
     _estaturaCtrl = TextEditingController(text: (widget.paciente['estatura'] ?? '').toString());
 
@@ -190,6 +218,7 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     _montoCtrl = TextEditingController(text: montoInicial.toStringAsFixed(2));
 
     if (kIsWeb || ConnectivityService.instance.isOnline) {
+      unawaited(_notificarInicioAtencionBackend());
       _precargarUltimoAntecedente();
       _precargarMontoServiciosCita();
     }
@@ -518,6 +547,10 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
     final colorPrimarioHex = _colorAHex(tema.primary);
     final colorSecundarioHex = _colorAHex(tema.primaryDark);
 
+    final finAtencionConsulta = DateTime.now();
+    final duracionSegundos = finAtencionConsulta.difference(_inicioAtencionConsulta).inSeconds;
+    final duracionFinalSeg = duracionSegundos > 0 ? duracionSegundos : 1;
+
     final montoUsd = double.tryParse(_montoCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
     final examenesPayload = [];
     final archivosPayload = [];
@@ -543,6 +576,10 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       'medico_id': widget.medicoId,
       'paciente_id': _pacienteId,
       'cita_id': widget.citaId,
+      'inicio_atencion': _formatearFechaHoraSql(_inicioAtencionConsulta),
+      'fin_atencion': _formatearFechaHoraSql(finAtencionConsulta),
+      'duracion_segundos': duracionFinalSeg,
+      'tiempo_segundos': duracionFinalSeg,
       'color_primario': colorPrimarioHex,
       'color_secundario': colorSecundarioHex,
       'peso_actual': _pesoCtrl.text.trim(),
