@@ -17,6 +17,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   bool _cargando = true;
   bool _guardandoOperativos = false;
   bool _guardandoIa = false;
+  bool _probandoIa = false;
   bool _precargandoVe = false;
   bool _subiendoIcono = false;
   Uint8List? _iconoBytesLocal;
@@ -49,14 +50,17 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   bool _modoMantenimiento = false;
 
   // Parámetros de Inteligencia Artificial (Gemini & Groq)
-  bool _iaActiva = true;
-  String _proveedorTranscripcion = 'groq';
+  bool _iaRefinamientoActivo = true;
+  bool _geminiConfigurada = false;
+  bool _groqConfigurada = false;
   final _geminiApiKeyCtrl = TextEditingController();
   final _geminiModeloCtrl = TextEditingController(text: 'gemini-2.5-flash');
   final _groqApiKeyCtrl = TextEditingController();
   final _groqModeloCtrl = TextEditingController(text: 'whisper-large-v3-turbo');
   bool _mostrarGeminiKey = false;
   bool _mostrarGroqKey = false;
+  String? _resultadoPruebaIa;
+  bool _pruebaIaExitosa = false;
 
   int get _masterId {
     final uid = int.tryParse((widget.usuario['user_id'] ?? '0').toString()) ?? 0;
@@ -121,14 +125,18 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
       _aprobacionManualMedicos = (cfg['aprobacion_manual_medicos'] ?? '1').toString() != '0';
       _modoMantenimiento = (cfg['modo_mantenimiento'] ?? '0').toString() == '1';
 
-      // Carga de configuración IA
-      _iaActiva = (cfg['ia_activa'] ?? '1').toString() != '0';
-      final prov = (cfg['ia_proveedor_transcripcion'] ?? 'groq').toString().trim();
-      _proveedorTranscripcion = ['groq', 'gemini'].contains(prov) ? prov : 'groq';
-      _geminiApiKeyCtrl.text = (cfg['gemini_api_key'] ?? '').toString();
+      // Carga de configuración IA desde backend (con soporte enmascarado)
+      _iaRefinamientoActivo = (cfg['ia_refinamiento_activo'] ?? cfg['ia_activa'] ?? '1').toString() != '0';
+      _geminiConfigurada = cfg['gemini_api_key_configurada'] == true ||
+          (cfg['gemini_api_key'] ?? '').toString().trim().isNotEmpty;
+      _groqConfigurada = cfg['groq_api_key_configurada'] == true ||
+          (cfg['groq_api_key'] ?? '').toString().trim().isNotEmpty;
+
+      _geminiApiKeyCtrl.text = (cfg['gemini_api_key_masked'] ?? cfg['gemini_api_key'] ?? '').toString();
       final gMod = (cfg['gemini_modelo'] ?? '').toString().trim();
       _geminiModeloCtrl.text = gMod.isNotEmpty ? gMod : 'gemini-2.5-flash';
-      _groqApiKeyCtrl.text = (cfg['groq_api_key'] ?? '').toString();
+
+      _groqApiKeyCtrl.text = (cfg['groq_api_key_masked'] ?? cfg['groq_api_key'] ?? '').toString();
       final grMod = (cfg['groq_modelo'] ?? '').toString().trim();
       _groqModeloCtrl.text = grMod.isNotEmpty ? grMod : 'whisper-large-v3-turbo';
     }
@@ -495,8 +503,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   Future<void> _guardarConfiguracionIa() async {
     setState(() => _guardandoIa = true);
     final payload = {
-      'ia_activa': _iaActiva ? '1' : '0',
-      'ia_proveedor_transcripcion': _proveedorTranscripcion,
+      'ia_refinamiento_activo': _iaRefinamientoActivo ? '1' : '0',
       'gemini_api_key': _geminiApiKeyCtrl.text.trim(),
       'gemini_modelo': _geminiModeloCtrl.text.trim().isNotEmpty
           ? _geminiModeloCtrl.text.trim()
@@ -506,11 +513,22 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
           ? _groqModeloCtrl.text.trim()
           : 'whisper-large-v3-turbo',
     };
-    final res = await ApiService.guardarAjustesOperativosMaster(_masterId, payload);
+
+    final res = await ApiService.guardarClavesIaMaster(_masterId, payload);
     if (!mounted) return;
     setState(() => _guardandoIa = false);
 
     if (res is Map && res['status'] == 'success') {
+      setState(() {
+        _geminiConfigurada = res['gemini_api_key_configurada'] == true;
+        _groqConfigurada = res['groq_api_key_configurada'] == true;
+        final gemMasked = (res['gemini_api_key_masked'] ?? '').toString();
+        final groqMasked = (res['groq_api_key_masked'] ?? '').toString();
+        if (gemMasked.isNotEmpty) _geminiApiKeyCtrl.text = gemMasked;
+        if (groqMasked.isNotEmpty) _groqApiKeyCtrl.text = groqMasked;
+        _mostrarGeminiKey = false;
+        _mostrarGroqKey = false;
+      });
       _mostrarSnack((res['mensaje'] ?? 'Credenciales de Inteligencia Artificial guardadas.').toString());
     } else {
       _mostrarSnack(
@@ -518,6 +536,35 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
         esError: true,
       );
     }
+  }
+
+  Future<void> _probarConexionIa() async {
+    setState(() {
+      _probandoIa = true;
+      _resultadoPruebaIa = null;
+    });
+
+    final payload = {
+      'gemini_api_key': _geminiApiKeyCtrl.text.trim(),
+      'gemini_modelo': _geminiModeloCtrl.text.trim().isNotEmpty
+          ? _geminiModeloCtrl.text.trim()
+          : 'gemini-2.5-flash',
+      'groq_api_key': _groqApiKeyCtrl.text.trim(),
+    };
+
+    final res = await ApiService.probarClavesIaMaster(_masterId, payload);
+    if (!mounted) return;
+
+    final ok = res is Map && res['status'] == 'success';
+    final msg = (res is Map ? (res['mensaje'] ?? 'Prueba finalizada.') : 'Error al probar conexión.').toString();
+
+    setState(() {
+      _probandoIa = false;
+      _pruebaIaExitosa = ok;
+      _resultadoPruebaIa = msg;
+    });
+
+    _mostrarSnack(msg, esError: !ok);
   }
 
   void _mostrarSnack(String mensaje, {bool esError = false}) {
@@ -579,8 +626,8 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   }
 
   Widget _construirBloqueInteligenciaArtificial(AppThemeController tema, bool esEscritorio) {
-    final geminiConfigurada = _geminiApiKeyCtrl.text.trim().isNotEmpty;
-    final groqConfigurada = _groqApiKeyCtrl.text.trim().isNotEmpty;
+    final tieneGemini = _geminiConfigurada || _geminiApiKeyCtrl.text.trim().isNotEmpty;
+    final tieneGroq = _groqConfigurada || _groqApiKeyCtrl.text.trim().isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -610,36 +657,59 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Inteligencia Artificial (Gemini & Groq)',
+                        'Inteligencia Artificial (Google Gemini & Groq)',
                         style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.textPrimary),
                       ),
                       Text(
-                        'Gestiona las API Keys desde la base de datos sin editar código ni variables de entorno.',
+                        'Configura las API Keys de Google AI Studio y Groq en la base de datos.',
                         style: TextStyle(fontSize: 12, color: tema.textSecondary),
                       ),
                     ],
                   ),
                 ],
               ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: tema.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                onPressed: _guardandoIa ? null : _guardarConfiguracionIa,
-                icon: _guardandoIa
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.vpn_key_outlined, size: 18),
-                label: Text(
-                  _guardandoIa ? 'Guardando IA...' : 'Guardar Claves IA',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: tema.primary,
+                      side: BorderSide(color: tema.primary),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: (_probandoIa || _guardandoIa) ? null : _probarConexionIa,
+                    icon: _probandoIa
+                        ? SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: tema.primary),
+                          )
+                        : const Icon(Icons.wifi_tethering_rounded, size: 18),
+                    label: Text(_probandoIa ? 'Probando...' : 'Probar Conexión'),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tema.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: (_guardandoIa || _probandoIa) ? null : _guardarConfiguracionIa,
+                    icon: _guardandoIa
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.vpn_key_outlined, size: 18),
+                    label: Text(
+                      _guardandoIa ? 'Guardando IA...' : 'Guardar Claves IA',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -651,21 +721,57 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
             children: [
               _badgeConteo(
                 tema,
-                geminiConfigurada ? 'Gemini API: Configurada' : 'Gemini API: Sin clave',
-                destacar: geminiConfigurada,
+                tieneGemini ? 'Gemini API: Configurada' : 'Gemini API: Sin clave',
+                destacar: tieneGemini,
               ),
               _badgeConteo(
                 tema,
-                groqConfigurada ? 'Groq Whisper: Configurada' : 'Groq Whisper: Sin clave',
-                destacar: groqConfigurada,
+                tieneGroq ? 'Groq Whisper: Configurada' : 'Groq Whisper: Sin clave',
+                destacar: tieneGroq,
               ),
               _badgeConteo(
                 tema,
-                'Motor de voz activo: ${_proveedorTranscripcion.toUpperCase()}',
-                destacar: _iaActiva,
+                _iaRefinamientoActivo ? 'Refinamiento Clínico: Activo' : 'Refinamiento Clínico: Pausado',
+                destacar: _iaRefinamientoActivo,
               ),
             ],
           ),
+
+          if (_resultadoPruebaIa != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _pruebaIaExitosa
+                    ? Colors.green.withValues(alpha: 0.1)
+                    : Colors.red.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _pruebaIaExitosa ? Colors.green.shade400 : Colors.red.shade400,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _pruebaIaExitosa ? Icons.check_circle_outline : Icons.error_outline,
+                    color: _pruebaIaExitosa ? Colors.green.shade700 : Colors.red.shade700,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _resultadoPruebaIa!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: _pruebaIaExitosa ? Colors.green.shade900 : Colors.red.shade900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
 
           Container(
@@ -677,13 +783,13 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
             ),
             child: SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Habilitar Funciones de Inteligencia Artificial en la Plataforma'),
+              title: const Text('Activar Refinamiento Clínico Automático con Gemini'),
               subtitle: const Text(
-                'Activa el dictado por voz médico, refinamiento clínico y extracción inteligente de documentos.',
+                'Estructura la transcripción de voz en redacción médica profesional y habilita la lectura de exámenes.',
               ),
-              value: _iaActiva,
+              value: _iaRefinamientoActivo,
               activeTrackColor: tema.primary,
-              onChanged: (v) => setState(() => _iaActiva = v),
+              onChanged: (v) => setState(() => _iaRefinamientoActivo = v),
             ),
           ),
           const SizedBox(height: 14),
@@ -708,6 +814,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   }
 
   Widget _construirTarjetaGemini(AppThemeController tema) {
+    final esEnmascarada = _geminiApiKeyCtrl.text.contains('••••');
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -724,7 +831,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Google Gemini (Análisis Clínico y PDF)',
+                  'Google Gemini API (Google AI Studio)',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: tema.textPrimary),
                 ),
               ),
@@ -732,18 +839,24 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Refinamiento de historias médicas, sugerencias clínicas y parsing de informes.',
+            'Refinamiento de historias clínicas, resumen de pacientes y extracción de laboratorios.',
             style: TextStyle(fontSize: 12, color: tema.textSecondary),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _geminiApiKeyCtrl,
-            obscureText: !_mostrarGeminiKey,
+            obscureText: !_mostrarGeminiKey && !esEnmascarada,
+            onTap: () {
+              if (_geminiApiKeyCtrl.text.contains('••••')) {
+                _geminiApiKeyCtrl.clear();
+                setState(() => _mostrarGeminiKey = true);
+              }
+            },
             onChanged: (_) => setState(() {}),
             decoration: _decoracionInput(
               tema,
               'Gemini API Key (AIza...)',
-              hint: 'Pega aquí tu clave de Google AI Studio',
+              hint: 'Pega aquí tu clave de aistudio.google.com',
               suffixIcon: IconButton(
                 tooltip: _mostrarGeminiKey ? 'Ocultar clave' : 'Mostrar clave',
                 icon: Icon(
@@ -769,6 +882,7 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
   }
 
   Widget _construirTarjetaGroq(AppThemeController tema) {
+    final esEnmascarada = _groqApiKeyCtrl.text.contains('••••');
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -799,7 +913,13 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
           const SizedBox(height: 12),
           TextField(
             controller: _groqApiKeyCtrl,
-            obscureText: !_mostrarGroqKey,
+            obscureText: !_mostrarGroqKey && !esEnmascarada,
+            onTap: () {
+              if (_groqApiKeyCtrl.text.contains('••••')) {
+                _groqApiKeyCtrl.clear();
+                setState(() => _mostrarGroqKey = true);
+              }
+            },
             onChanged: (_) => setState(() {}),
             decoration: _decoracionInput(
               tema,
@@ -816,35 +936,13 @@ class _AjustesMasterTabState extends State<AjustesMasterTab> {
             ),
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  controller: _groqModeloCtrl,
-                  decoration: _decoracionInput(
-                    tema,
-                    'Modelo Whisper',
-                    hint: 'whisper-large-v3-turbo',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _proveedorTranscripcion,
-                  decoration: _decoracionInput(tema, 'Motor Voz'),
-                  items: const [
-                    DropdownMenuItem(value: 'groq', child: Text('Groq')),
-                    DropdownMenuItem(value: 'gemini', child: Text('Gemini')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _proveedorTranscripcion = v);
-                  },
-                ),
-              ),
-            ],
+          TextField(
+            controller: _groqModeloCtrl,
+            decoration: _decoracionInput(
+              tema,
+              'Modelo Whisper',
+              hint: 'whisper-large-v3-turbo',
+            ),
           ),
         ],
       ),
