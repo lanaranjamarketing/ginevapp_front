@@ -1079,6 +1079,36 @@ class ApiService {
     }
   }
 
+  static Future guardarClavesIaMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/ia'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future probarClavesIaMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/ia/probar'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
   static Future guardarTemaMaster(int masterId, Map datos) async {
     try {
       final payload = Map.from(datos);
