@@ -704,6 +704,40 @@ class ApiService {
     }
   }
 
+  static Future<String> refinarTextoClinico({
+    required String texto,
+    required String campo,
+  }) async {
+    final limpio = texto.trim();
+    if (limpio.isEmpty) return texto;
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/refinar-texto-clinico'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode({
+              'texto': limpio,
+              'campo': campo,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final data = jsonDecode(response.body);
+        if (data is Map && data['status'] == 'success') {
+          final refinado = (data['texto'] ?? '').toString().trim();
+          if (refinado.isNotEmpty) return refinado;
+        }
+      }
+    } catch (_) {
+      // Si falla la red o hay timeout, conserva el texto transcrito original
+    }
+    return texto;
+  }
+
   static Future guardarHistoriaCompletaMedico({
     required Map datos,
     List? archivosExamenes,

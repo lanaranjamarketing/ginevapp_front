@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../api_service.dart';
 import '../connectivity_service.dart';
 import '../voice_dictation_manager.dart';
 
@@ -39,6 +40,8 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
   final ConnectivityService _connectivity = ConnectivityService.instance;
 
   String? _offlineAudioPath;
+  bool _refinandoConIa = false;
+  String _textoAntesDeDictar = '';
 
   @override
   void initState() {
@@ -111,7 +114,15 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
           (_offlineAudioPath ?? '');
 
   Future<void> _onMicPressed() async {
-    if (!widget.enabled) return;
+    if (!widget.enabled || _refinandoConIa) return;
+
+    final bool estabaEscuchandoOnline =
+        _safeActiveFieldKey() == widget.fieldKey &&
+        _safeBool(() => _manager.isListeningOnline);
+
+    if (!estabaEscuchandoOnline && _connectivity.isOnline) {
+      _textoAntesDeDictar = widget.controller.text;
+    }
 
     try {
       final resultado = await _manager.toggleMicForField(
@@ -143,8 +154,32 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
         });
         widget.onOfflineAudioChanged?.call(resultado.toString());
       }
+
+      // Al cerrar el dictado online, refinar ortografía y terminología clínica con Gemini
+      if (estabaEscuchandoOnline && _connectivity.isOnline && mounted) {
+        final textoActual = widget.controller.text.trim();
+        if (textoActual.isNotEmpty && textoActual != _textoAntesDeDictar.trim()) {
+          setState(() => _refinandoConIa = true);
+          final textoRefinado = await ApiService.refinarTextoClinico(
+            texto: textoActual,
+            campo: widget.fieldKey,
+          );
+          if (!mounted) return;
+          setState(() => _refinandoConIa = false);
+
+          if (textoRefinado.trim().isNotEmpty &&
+              textoRefinado.trim() != widget.controller.text.trim()) {
+            widget.controller.value = TextEditingValue(
+              text: textoRefinado,
+              selection: TextSelection.collapsed(offset: textoRefinado.length),
+            );
+            widget.onChanged?.call(textoRefinado);
+          }
+        }
+      }
     } catch (e) {
       if (!mounted) return;
+      setState(() => _refinandoConIa = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Error al iniciar dictado/grabación: $e'),
@@ -222,7 +257,7 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
             : (sinConexion
                 ? 'Grabar nota de voz offline'
                 : 'Dictar por voz en tiempo real'),
-        onPressed: _onMicPressed,
+        onPressed: _refinandoConIa ? null : _onMicPressed,
         icon: Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
@@ -262,6 +297,34 @@ class _CampoTextoConVozState extends State<CampoTextoConVoz> {
           enabled: widget.enabled,
           onChanged: widget.onChanged,
         ),
+        if (_refinandoConIa)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Refinando ortografía y términos médicos con IA...',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontStyle: FontStyle.italic,
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (escuchandoOnline)
           Padding(
             padding: const EdgeInsets.only(top: 6, left: 4),
