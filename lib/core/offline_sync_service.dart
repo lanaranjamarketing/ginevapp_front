@@ -149,6 +149,20 @@ class OfflineSyncService extends ChangeNotifier {
       datos ?? payload ?? {},
     );
 
+    final medPayload = int.tryParse((baseDatos['medico_id'] ?? '0').toString()) ?? 0;
+    if (medPayload <= 0 && medicoId > 0) {
+      baseDatos['medico_id'] = medicoId;
+    }
+
+    final pacPayload = int.tryParse((baseDatos['paciente_id'] ?? '0').toString()) ?? 0;
+    if (pacPayload == 0 && pacienteId != 0) {
+      baseDatos['paciente_id'] = pacienteId;
+    }
+
+    if (citaId != null && citaId > 0 && (baseDatos['cita_id'] == null)) {
+      baseDatos['cita_id'] = citaId;
+    }
+
     final uuidLocal =
         'hist_${medicoId}_${pacienteId}_${DateTime.now().microsecondsSinceEpoch}';
     baseDatos['client_uuid'] = uuidLocal;
@@ -317,6 +331,14 @@ class OfflineSyncService extends ChangeNotifier {
 
     final actual = (payload[fieldKey] ?? '').toString().trim();
     payload[fieldKey] = actual.isEmpty ? limpio : '$actual\n$limpio';
+
+    final keyLower = fieldKey.toLowerCase();
+    if (keyLower != 'diagnostico' &&
+        (keyLower.contains('diagnostico') || keyLower.contains('diagnóstico'))) {
+      final diagActual = (payload['diagnostico'] ?? '').toString().trim();
+      payload['diagnostico'] =
+          diagActual.isEmpty ? limpio : '$diagActual\n$limpio';
+    }
   }
 
   Future _procesarAudiosDeHistoria({
@@ -583,6 +605,13 @@ class OfflineSyncService extends ChangeNotifier {
           datosHistoria['uuid_offline'] = uuidLocal;
           datosHistoria['client_uuid'] = datosHistoria['client_uuid'] ?? uuidLocal;
 
+          final medFila = int.tryParse((fila['medico_id'] ?? '0').toString()) ?? 0;
+          final medPayload =
+              int.tryParse((datosHistoria['medico_id'] ?? '0').toString()) ?? 0;
+          if (medPayload <= 0 && medFila > 0) {
+            datosHistoria['medico_id'] = medFila;
+          }
+
           final pacFila = int.tryParse((fila['paciente_id'] ?? '0').toString()) ?? 0;
           final pacPayload =
               int.tryParse((datosHistoria['paciente_id'] ?? '0').toString()) ?? 0;
@@ -590,6 +619,12 @@ class OfflineSyncService extends ChangeNotifier {
               _reconciliarPacienteId(pacPayload != 0 ? pacPayload : pacFila);
           if (pacReconciliado > 0) {
             datosHistoria['paciente_id'] = pacReconciliado;
+          } else if (pacFila > 0) {
+            datosHistoria['paciente_id'] = pacFila;
+          }
+
+          if (datosHistoria['cita_id'] == null && fila['cita_id'] != null) {
+            datosHistoria['cita_id'] = fila['cita_id'];
           }
 
           // PASO A: Transcribir audios locales vía API e inyectarlos en datosHistoria
@@ -672,7 +707,9 @@ class OfflineSyncService extends ChangeNotifier {
               uuidHistoriaLocal: uuidLocal,
               historiaIdServidor: historiaIdServidor,
               pacienteId: pacReconciliado > 0 ? pacReconciliado : pacFila,
-              medicoId: int.tryParse((fila['medico_id'] ?? '0').toString()) ?? 0,
+              medicoId: medFila > 0
+                  ? medFila
+                  : (int.tryParse((datosHistoria['medico_id'] ?? '0').toString()) ?? 0),
             );
 
             sincronizados++;
