@@ -209,40 +209,41 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     return '🌎';
   }
 
-  int? _calcularEdadDesdeFechaApi(String raw) {
+  DateTime? _parsearFechaApi(String raw) {
     final limpio = raw.trim();
-    if (limpio.isEmpty) return null;
+    if (limpio.isEmpty || limpio == '0000-00-00' || limpio == 'null') return null;
 
-    DateTime? nac;
     final isoMatch = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(limpio);
     if (isoMatch != null) {
       final y = int.tryParse(isoMatch.group(1)!);
       final m = int.tryParse(isoMatch.group(2)!);
       final d = int.tryParse(isoMatch.group(3)!);
       if (y != null && m != null && d != null && y >= 1920 && y <= DateTime.now().year) {
-        nac = DateTime(y, m, d);
+        return DateTime(y, m, d);
       }
     }
 
-    if (nac == null) {
-      final latMatch = RegExp(r'^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})').firstMatch(limpio);
-      if (latMatch != null) {
-        final d = int.tryParse(latMatch.group(1)!);
-        final m = int.tryParse(latMatch.group(2)!);
-        final y = int.tryParse(latMatch.group(3)!);
-        if (y != null && m != null && d != null && y >= 1920 && y <= DateTime.now().year) {
-          nac = DateTime(y, m, d);
-        }
+    final latMatch = RegExp(r'^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})').firstMatch(limpio);
+    if (latMatch != null) {
+      final d = int.tryParse(latMatch.group(1)!);
+      final m = int.tryParse(latMatch.group(2)!);
+      final y = int.tryParse(latMatch.group(3)!);
+      if (y != null && m != null && d != null && y >= 1920 && y <= DateTime.now().year) {
+        return DateTime(y, m, d);
       }
     }
 
-    if (nac == null) return null;
+    return null;
+  }
+
+  int _calcularEdad(DateTime? fechaNac) {
+    if (fechaNac == null) return 0;
     final hoy = DateTime.now();
-    var edad = hoy.year - nac.year;
-    if (hoy.month < nac.month || (hoy.month == nac.month && hoy.day < nac.day)) {
+    var edad = hoy.year - fechaNac.year;
+    if (hoy.month < fechaNac.month || (hoy.month == fechaNac.month && hoy.day < fechaNac.day)) {
       edad--;
     }
-    return edad >= 0 ? edad : null;
+    return edad >= 0 ? edad : 0;
   }
 
   String _normalizarWhatsapp(String codigoPais, String numeroLocal) {
@@ -307,7 +308,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
       if (_filtroCitas == 'sin_citas' && tieneCita) return false;
 
       if (q.isNotEmpty) {
-        final nom = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.toLowerCase();
+        final nom = '${p['nombre'] ?? ''} ${p['segundo_nombre'] ?? ''} ${p['apellido'] ?? ''} ${p['segundo_apellido'] ?? ''}'.toLowerCase();
         final ced = '${p['tipo_identificacion'] ?? ''}${p['cedula'] ?? ''}'.toLowerCase();
         final wa = (p['whatsapp'] ?? '').toString().toLowerCase();
         final em = (p['email'] ?? '').toString().toLowerCase();
@@ -399,14 +400,17 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
 
     final buffer = StringBuffer();
     buffer.writeln(
-      'ID;Identificacion;Nombre;Apellido;Edad;Genero;WhatsApp;Correo;Pais;Estado;Total Citas;Fecha Ultima Cita;Estatus',
+      'ID;Identificacion;Nombre;Segundo Nombre;Apellido;Segundo Apellido;Fecha Nacimiento;Edad;Genero;WhatsApp;Correo;Pais;Estado;Total Citas;Fecha Ultima Cita;Estatus',
     );
 
     for (final p in datos) {
       final uid = (p['user_id'] ?? p['id'] ?? '').toString();
       final doc = '${p['tipo_identificacion'] ?? 'V'}-${p['cedula'] ?? ''}';
       final nom = (p['nombre'] ?? '').toString();
+      final sNom = (p['segundo_nombre'] ?? '').toString();
       final ape = (p['apellido'] ?? '').toString();
+      final sApe = (p['segundo_apellido'] ?? '').toString();
+      final fNac = (p['fecha_nacimiento'] ?? '').toString();
       final edad = (p['edad'] ?? '').toString();
       final sexo = (p['sexo'] ?? '').toString();
       final wa = (p['whatsapp'] ?? '').toString();
@@ -421,7 +425,10 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
         escapar(uid),
         escapar(doc),
         escapar(nom),
+        escapar(sNom),
         escapar(ape),
+        escapar(sApe),
+        escapar(fNac),
         escapar(edad),
         escapar(sexo),
         escapar(wa),
@@ -666,12 +673,41 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     }
   }
 
+  InputDecoration _decoracionModal(
+    AppThemeController tema, {
+    required String label,
+    String? hint,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: tema.surface,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      labelStyle: TextStyle(color: tema.textSecondary, fontSize: 13),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: tema.borderSoft),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: tema.primary, width: 1.6),
+      ),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+      ),
+    );
+  }
+
   void _abrirModalPaciente({Map? paciente}) {
     final tema = AppThemeController.instance;
     final esEdicion = paciente != null;
 
     String tipoId = (paciente?['tipo_identificacion'] ?? 'V').toString().toUpperCase();
-    if (!['V', 'E', 'J', 'P'].contains(tipoId)) tipoId = 'V';
+    if (!['V', 'E', 'P', 'J'].contains(tipoId)) tipoId = 'V';
 
     String sexo = (paciente?['sexo'] ?? 'Femenino').toString();
     if (!['Femenino', 'Masculino'].contains(sexo)) sexo = 'Femenino';
@@ -684,13 +720,15 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
 
     final cedulaCtrl = TextEditingController(text: (paciente?['cedula'] ?? '').toString());
     final nombreCtrl = TextEditingController(text: (paciente?['nombre'] ?? '').toString());
+    final segundoNombreCtrl = TextEditingController(text: (paciente?['segundo_nombre'] ?? '').toString());
     final apellidoCtrl = TextEditingController(text: (paciente?['apellido'] ?? '').toString());
-    final edadCtrl = TextEditingController(
-      text: (paciente?['edad'] ?? '').toString() == '0' ? '' : (paciente?['edad'] ?? '').toString(),
-    );
+    final segundoApellidoCtrl = TextEditingController(text: (paciente?['segundo_apellido'] ?? '').toString());
     final whatsappCtrl = TextEditingController(text: (waDescompuesto['numero'] ?? '').toString());
     final emailCtrl = TextEditingController(text: (paciente?['email'] ?? '').toString());
     final dirCtrl = TextEditingController(text: (paciente?['direccion_detalle'] ?? '').toString());
+
+    DateTime? fechaNacimiento = _parsearFechaApi((paciente?['fecha_nacimiento'] ?? '').toString());
+    final int edadInicial = int.tryParse((paciente?['edad'] ?? '0').toString()) ?? 0;
 
     final paisesCatalogo = [
       'Venezuela',
@@ -734,6 +772,35 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                 estadosDisponibles.isNotEmpty &&
                 !estadosDisponibles.contains(estadoSeleccionado)) {
               estadosDisponibles.insert(0, estadoSeleccionado);
+            }
+
+            final edadCalculada = fechaNacimiento != null ? _calcularEdad(fechaNacimiento) : edadInicial;
+            final textoFechaNac = fechaNacimiento == null
+                ? 'Seleccionar fecha'
+                : '${fechaNacimiento!.day.toString().padLeft(2, '0')}/${fechaNacimiento!.month.toString().padLeft(2, '0')}/${fechaNacimiento!.year} ($edadCalculada años)';
+
+            Future<void> seleccionarFecha() async {
+              final seleccionada = await showDatePicker(
+                context: ctx,
+                initialDate: fechaNacimiento ?? DateTime(1995, 1, 1),
+                firstDate: DateTime(1920),
+                lastDate: DateTime.now(),
+                builder: (context, child) {
+                  return Theme(
+                    data: Theme.of(context).copyWith(
+                      colorScheme: ColorScheme.light(
+                        primary: tema.primary,
+                        onPrimary: Colors.white,
+                        onSurface: tema.textPrimary,
+                      ),
+                    ),
+                    child: child!,
+                  );
+                },
+              );
+              if (seleccionada != null) {
+                setModalState(() => fechaNacimiento = seleccionada);
+              }
             }
 
             Future<void> consultarCedulaWeb() async {
@@ -799,22 +866,21 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                 final fnacApi = (rawDatos['fecha_nacimiento'] ?? '').toString().trim();
                 final emailApi = (rawDatos['email'] ?? '').toString().trim();
 
-                final nombresUnidos = [pNombre, sNombre].where((e) => e.isNotEmpty).join(' ');
-                final apellidosUnidos = [pApellido, sApellido].where((e) => e.isNotEmpty).join(' ');
-
-                if (nombresUnidos.isNotEmpty) nombreCtrl.text = nombresUnidos;
-                if (apellidosUnidos.isNotEmpty) apellidoCtrl.text = apellidosUnidos;
+                if (pNombre.isNotEmpty) nombreCtrl.text = pNombre;
+                if (sNombre.isNotEmpty) segundoNombreCtrl.text = sNombre;
+                if (pApellido.isNotEmpty) apellidoCtrl.text = pApellido;
+                if (sApellido.isNotEmpty) segundoApellidoCtrl.text = sApellido;
                 if (emailApi.isNotEmpty && emailCtrl.text.trim().isEmpty) {
                   emailCtrl.text = emailApi;
                 }
 
-                final edadCalculada = _calcularEdadDesdeFechaApi(fnacApi);
-                if (edadCalculada != null && edadCalculada > 0) {
-                  edadCtrl.text = edadCalculada.toString();
-                }
+                final fechaParsed = _parsearFechaApi(fnacApi);
 
                 setModalState(() {
                   consultandoCedula = false;
+                  if (fechaParsed != null) {
+                    fechaNacimiento = fechaParsed;
+                  }
                   if (sexoApi.toLowerCase().startsWith('m')) {
                     sexo = 'Masculino';
                   } else if (sexoApi.toLowerCase().startsWith('f')) {
@@ -822,7 +888,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                   }
                   paisSeleccionado = 'Venezuela';
                   codigoPais = '58';
-                  mensajeConsulta = 'Datos encontrados automáticamente. Completa WhatsApp y guarda el paciente.';
+                  mensajeConsulta = 'Datos cargados automáticamente. Completa WhatsApp y guarda el paciente.';
                   consultaEsError = false;
                 });
                 return;
@@ -842,7 +908,7 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               title: Row(
                 children: [
-                  Icon(Icons.person_outline, color: tema.primary),
+                  Icon(Icons.person_add_alt_1_outlined, color: tema.primary),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -857,77 +923,181 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                 ],
               ),
               content: SizedBox(
-                width: 560,
+                width: 860,
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // 1. Identificación + Botón Buscar + Edad
-                      Row(
-                        children: [
-                          SizedBox(
-                            width: 86,
-                            child: DropdownButtonFormField<String>(
-                              value: tipoId,
-                              decoration: const InputDecoration(labelText: 'Tipo', border: OutlineInputBorder()),
-                              items: ['V', 'E', 'J', 'P']
-                                  .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                                  .toList(),
-                              onChanged: consultandoCedula ? null : (v) => setModalState(() => tipoId = v ?? 'V'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: cedulaCtrl,
-                              enabled: !consultandoCedula,
-                              keyboardType: TextInputType.text,
-                              textCapitalization: TextCapitalization.characters,
-                              onSubmitted: (_) => consultandoCedula ? null : consultarCedulaWeb(),
-                              decoration: const InputDecoration(
-                                labelText: 'Cédula / Pasaporte *',
-                                border: OutlineInputBorder(),
+                      // FILA 1: Tipo ID | Cédula (con lupa dentro) | Nombre * | Segundo Nombre | Apellido * | Segundo Apellido
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final esAncho = constraints.maxWidth >= 680;
+                          if (esAncho) {
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 82,
+                                  child: DropdownButtonFormField<String>(
+                                    value: tipoId,
+                                    decoration: _decoracionModal(tema, label: 'Tipo ID'),
+                                    items: ['V', 'E', 'P', 'J']
+                                        .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                                        .toList(),
+                                    onChanged: consultandoCedula ? null : (v) => setModalState(() => tipoId = v ?? 'V'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 3,
+                                  child: TextField(
+                                    controller: cedulaCtrl,
+                                    enabled: !consultandoCedula,
+                                    keyboardType: TextInputType.text,
+                                    textCapitalization: TextCapitalization.characters,
+                                    onSubmitted: (_) => consultandoCedula ? null : consultarCedulaWeb(),
+                                    decoration: _decoracionModal(
+                                      tema,
+                                      label: 'Cédula / Identificación *',
+                                      suffixIcon: IconButton(
+                                        tooltip: 'Buscar cédula',
+                                        onPressed: (consultandoCedula || guardando) ? null : consultarCedulaWeb,
+                                        icon: consultandoCedula
+                                            ? SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child: CircularProgressIndicator(strokeWidth: 2, color: tema.primary),
+                                              )
+                                            : Icon(Icons.search, color: tema.primary, size: 20),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: nombreCtrl,
+                                    textCapitalization: TextCapitalization.words,
+                                    decoration: _decoracionModal(tema, label: 'Nombre *'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: segundoNombreCtrl,
+                                    textCapitalization: TextCapitalization.words,
+                                    decoration: _decoracionModal(tema, label: 'Segundo Nombre'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: apellidoCtrl,
+                                    textCapitalization: TextCapitalization.words,
+                                    decoration: _decoracionModal(tema, label: 'Apellido *'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: segundoApellidoCtrl,
+                                    textCapitalization: TextCapitalization.words,
+                                    decoration: _decoracionModal(tema, label: 'Segundo Apellido'),
+                                  ),
+                                ),
+                              ],
+                            );
+                          }
+
+                          return Column(
+                            children: [
+                              Row(
+                                children: [
+                                  SizedBox(
+                                    width: 82,
+                                    child: DropdownButtonFormField<String>(
+                                      value: tipoId,
+                                      decoration: _decoracionModal(tema, label: 'Tipo ID'),
+                                      items: ['V', 'E', 'P', 'J']
+                                          .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                                          .toList(),
+                                      onChanged: consultandoCedula ? null : (v) => setModalState(() => tipoId = v ?? 'V'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: cedulaCtrl,
+                                      enabled: !consultandoCedula,
+                                      textCapitalization: TextCapitalization.characters,
+                                      onSubmitted: (_) => consultandoCedula ? null : consultarCedulaWeb(),
+                                      decoration: _decoracionModal(
+                                        tema,
+                                        label: 'Cédula / Identificación *',
+                                        suffixIcon: IconButton(
+                                          tooltip: 'Buscar cédula',
+                                          onPressed: (consultandoCedula || guardando) ? null : consultarCedulaWeb,
+                                          icon: consultandoCedula
+                                              ? SizedBox(
+                                                  width: 16,
+                                                  height: 16,
+                                                  child: CircularProgressIndicator(strokeWidth: 2, color: tema.primary),
+                                                )
+                                              : Icon(Icons.search, color: tema.primary, size: 20),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            height: 54,
-                            child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: tema.primary,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 14),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: nombreCtrl,
+                                      textCapitalization: TextCapitalization.words,
+                                      decoration: _decoracionModal(tema, label: 'Nombre *'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: segundoNombreCtrl,
+                                      textCapitalization: TextCapitalization.words,
+                                      decoration: _decoracionModal(tema, label: 'Segundo Nombre'),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              onPressed: (consultandoCedula || guardando) ? null : consultarCedulaWeb,
-                              icon: consultandoCedula
-                                  ? const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                    )
-                                  : const Icon(Icons.search, size: 19),
-                              label: Text(
-                                consultandoCedula ? 'Buscando' : 'Buscar',
-                                style: const TextStyle(fontWeight: FontWeight.bold),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: apellidoCtrl,
+                                      textCapitalization: TextCapitalization.words,
+                                      decoration: _decoracionModal(tema, label: 'Apellido *'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: segundoApellidoCtrl,
+                                      textCapitalization: TextCapitalization.words,
+                                      decoration: _decoracionModal(tema, label: 'Segundo Apellido'),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 86,
-                            child: TextField(
-                              controller: edadCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Edad',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
+                            ],
+                          );
+                        },
                       ),
 
                       if (mensajeConsulta != null) ...[
@@ -965,189 +1135,296 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                       ],
                       const SizedBox(height: 12),
 
-                      // 2. Nombre y Apellido
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: nombreCtrl,
-                              textCapitalization: TextCapitalization.words,
-                              decoration: const InputDecoration(labelText: 'Nombre *', border: OutlineInputBorder()),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextField(
-                              controller: apellidoCtrl,
-                              textCapitalization: TextCapitalization.words,
-                              decoration: const InputDecoration(labelText: 'Apellido *', border: OutlineInputBorder()),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-
-                      // 3. WhatsApp con Prefijo Internacional y Correo
-                      Row(
-                        children: [
-                          SizedBox(
-                            width: 118,
-                            child: DropdownButtonFormField<String>(
-                              value: codigoPais,
-                              decoration: const InputDecoration(labelText: 'Prefijo', border: OutlineInputBorder()),
-                              items: _codigosPais
-                                  .map(
-                                    (c) => DropdownMenuItem(
-                                      value: (c['codigo'] ?? '58').toString(),
-                                      child: Text('${c['bandera']} +${c['codigo']}'),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (v) => setModalState(() => codigoPais = v ?? '58'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextField(
-                              controller: whatsappCtrl,
-                              keyboardType: TextInputType.phone,
-                              decoration: const InputDecoration(
-                                labelText: 'WhatsApp (412...) *',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextField(
-                              controller: emailCtrl,
-                              keyboardType: TextInputType.emailAddress,
-                              decoration: const InputDecoration(
-                                labelText: 'Correo Electrónico',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-
-                      // 4. Género y Estatus Cuenta
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: sexo,
-                              decoration: const InputDecoration(labelText: 'Género', border: OutlineInputBorder()),
-                              items: ['Femenino', 'Masculino']
-                                  .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                                  .toList(),
-                              onChanged: (v) => setModalState(() => sexo = v ?? 'Femenino'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: estatus,
-                              decoration: const InputDecoration(labelText: 'Estatus Cuenta', border: OutlineInputBorder()),
-                              items: const [
-                                DropdownMenuItem(value: 'activo', child: Text('Activo')),
-                                DropdownMenuItem(value: 'pendiente', child: Text('Pendiente')),
-                                DropdownMenuItem(value: 'suspendido', child: Text('Suspendido')),
-                                DropdownMenuItem(value: 'inactivo', child: Text('Inactivo')),
-                              ],
-                              onChanged: (v) => setModalState(() => estatus = v ?? 'activo'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-
-                      // 5. País y Estado / Región
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: paisSeleccionado,
-                              decoration: const InputDecoration(labelText: 'País', border: OutlineInputBorder()),
-                              items: paisesCatalogo
-                                  .map((p) => DropdownMenuItem(value: p, child: Text('${_banderaPais(p)} $p')))
-                                  .toList(),
-                              onChanged: (v) {
-                                final nuevoPais = v ?? 'Venezuela';
-                                setModalState(() {
-                                  paisSeleccionado = nuevoPais;
-                                  estadoSeleccionado = '';
-                                  estadoLibreCtrl.clear();
-                                  for (final c in _codigosPais) {
-                                    if ((c['pais'] ?? '').toString().toLowerCase() == nuevoPais.toLowerCase()) {
-                                      codigoPais = (c['codigo'] ?? codigoPais).toString();
-                                      break;
-                                    }
-                                  }
-                                });
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: estadosDisponibles.isNotEmpty
-                                ? DropdownButtonFormField<String>(
-                                    value: estadoSeleccionado.isEmpty ? null : estadoSeleccionado,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Estado / Región',
-                                      border: OutlineInputBorder(),
-                                    ),
-                                    items: [
-                                      const DropdownMenuItem(value: '', child: Text('Seleccionar estado...')),
-                                      ...estadosDisponibles.map(
-                                        (e) => DropdownMenuItem(value: e.toString(), child: Text(e.toString())),
+                      // FILA 2: País (+58) | WhatsApp | Correo Electrónico | Fecha de Nacimiento | Sexo
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final esAncho = constraints.maxWidth >= 680;
+                          if (esAncho) {
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 112,
+                                  child: DropdownButtonFormField<String>(
+                                    value: codigoPais,
+                                    decoration: _decoracionModal(tema, label: 'País'),
+                                    items: _codigosPais
+                                        .map(
+                                          (c) => DropdownMenuItem(
+                                            value: (c['codigo'] ?? '58').toString(),
+                                            child: Text('${c['bandera']} +${c['codigo']}'),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (v) {
+                                      final nuevoCod = v ?? '58';
+                                      setModalState(() {
+                                        codigoPais = nuevoCod;
+                                        for (final c in _codigosPais) {
+                                          if ((c['codigo'] ?? '').toString() == nuevoCod) {
+                                            paisSeleccionado = (c['pais'] ?? paisSeleccionado).toString();
+                                            estadoSeleccionado = '';
+                                            estadoLibreCtrl.clear();
+                                            break;
+                                          }
+                                        }
+                                      });
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: TextField(
+                                    controller: whatsappCtrl,
+                                    keyboardType: TextInputType.phone,
+                                    decoration: _decoracionModal(tema, label: 'WhatsApp *', hint: '412...'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 3,
+                                  child: TextField(
+                                    controller: emailCtrl,
+                                    keyboardType: TextInputType.emailAddress,
+                                    decoration: _decoracionModal(tema, label: 'Correo Electrónico'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 3,
+                                  child: InkWell(
+                                    onTap: seleccionarFecha,
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: InputDecorator(
+                                      decoration: _decoracionModal(
+                                        tema,
+                                        label: 'Fecha de Nacimiento',
+                                        suffixIcon: Icon(Icons.calendar_today_outlined, size: 18, color: tema.primary),
                                       ),
-                                    ],
-                                    onChanged: (v) => setModalState(() => estadoSeleccionado = v ?? ''),
-                                  )
-                                : TextField(
-                                    controller: estadoLibreCtrl,
-                                    textCapitalization: TextCapitalization.words,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Estado / Región',
-                                      border: OutlineInputBorder(),
+                                      child: Text(
+                                        textoFechaNac,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: fechaNacimiento == null ? tema.textSecondary : tema.textPrimary,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
                                   ),
-                          ),
-                        ],
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 135,
+                                  child: DropdownButtonFormField<String>(
+                                    value: sexo,
+                                    decoration: _decoracionModal(tema, label: 'Sexo'),
+                                    items: ['Femenino', 'Masculino']
+                                        .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                                        .toList(),
+                                    onChanged: (v) => setModalState(() => sexo = v ?? 'Femenino'),
+                                  ),
+                                ),
+                              ],
+                            );
+                          }
+
+                          return Column(
+                            children: [
+                              Row(
+                                children: [
+                                  SizedBox(
+                                    width: 112,
+                                    child: DropdownButtonFormField<String>(
+                                      value: codigoPais,
+                                      decoration: _decoracionModal(tema, label: 'País'),
+                                      items: _codigosPais
+                                          .map(
+                                            (c) => DropdownMenuItem(
+                                              value: (c['codigo'] ?? '58').toString(),
+                                              child: Text('${c['bandera']} +${c['codigo']}'),
+                                            ),
+                                          )
+                                          .toList(),
+                                      onChanged: (v) => setModalState(() => codigoPais = v ?? '58'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: whatsappCtrl,
+                                      keyboardType: TextInputType.phone,
+                                      decoration: _decoracionModal(tema, label: 'WhatsApp *', hint: '412...'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: emailCtrl,
+                                keyboardType: TextInputType.emailAddress,
+                                decoration: _decoracionModal(tema, label: 'Correo Electrónico'),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: seleccionarFecha,
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: InputDecorator(
+                                        decoration: _decoracionModal(
+                                          tema,
+                                          label: 'Fecha de Nacimiento',
+                                          suffixIcon: Icon(Icons.calendar_today_outlined, size: 18, color: tema.primary),
+                                        ),
+                                        child: Text(
+                                          textoFechaNac,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: fechaNacimiento == null ? tema.textSecondary : tema.textPrimary,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  SizedBox(
+                                    width: 135,
+                                    child: DropdownButtonFormField<String>(
+                                      value: sexo,
+                                      decoration: _decoracionModal(tema, label: 'Sexo'),
+                                      items: ['Femenino', 'Masculino']
+                                          .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                                          .toList(),
+                                      onChanged: (v) => setModalState(() => sexo = v ?? 'Femenino'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: 12),
 
-                      // 6. Dirección de habitación
-                      TextField(
-                        controller: dirCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Dirección de habitación',
-                          border: OutlineInputBorder(),
-                        ),
+                      // FILA 3: Estatus Cuenta | Estado / Región | Dirección de habitación
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final esAncho = constraints.maxWidth >= 680;
+                          if (esAncho) {
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 150,
+                                  child: DropdownButtonFormField<String>(
+                                    value: estatus,
+                                    decoration: _decoracionModal(tema, label: 'Estatus Cuenta'),
+                                    items: const [
+                                      DropdownMenuItem(value: 'activo', child: Text('Activo')),
+                                      DropdownMenuItem(value: 'pendiente', child: Text('Pendiente')),
+                                      DropdownMenuItem(value: 'suspendido', child: Text('Suspendido')),
+                                      DropdownMenuItem(value: 'inactivo', child: Text('Inactivo')),
+                                    ],
+                                    onChanged: (v) => setModalState(() => estatus = v ?? 'activo'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 2,
+                                  child: estadosDisponibles.isNotEmpty
+                                      ? DropdownButtonFormField<String>(
+                                          value: estadoSeleccionado.isEmpty ? null : estadoSeleccionado,
+                                          decoration: _decoracionModal(tema, label: 'Estado / Región'),
+                                          items: [
+                                            const DropdownMenuItem(value: '', child: Text('Seleccionar estado...')),
+                                            ...estadosDisponibles.map(
+                                              (e) => DropdownMenuItem(value: e.toString(), child: Text(e.toString())),
+                                            ),
+                                          ],
+                                          onChanged: (v) => setModalState(() => estadoSeleccionado = v ?? ''),
+                                        )
+                                      : TextField(
+                                          controller: estadoLibreCtrl,
+                                          textCapitalization: TextCapitalization.words,
+                                          decoration: _decoracionModal(tema, label: 'Estado / Región'),
+                                        ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 3,
+                                  child: TextField(
+                                    controller: dirCtrl,
+                                    decoration: _decoracionModal(tema, label: 'Dirección de habitación'),
+                                  ),
+                                ),
+                              ],
+                            );
+                          }
+
+                          return Column(
+                            children: [
+                              DropdownButtonFormField<String>(
+                                value: estatus,
+                                decoration: _decoracionModal(tema, label: 'Estatus Cuenta'),
+                                items: const [
+                                  DropdownMenuItem(value: 'activo', child: Text('Activo')),
+                                  DropdownMenuItem(value: 'pendiente', child: Text('Pendiente')),
+                                  DropdownMenuItem(value: 'suspendido', child: Text('Suspendido')),
+                                  DropdownMenuItem(value: 'inactivo', child: Text('Inactivo')),
+                                ],
+                                onChanged: (v) => setModalState(() => estatus = v ?? 'activo'),
+                              ),
+                              const SizedBox(height: 10),
+                              estadosDisponibles.isNotEmpty
+                                  ? DropdownButtonFormField<String>(
+                                      value: estadoSeleccionado.isEmpty ? null : estadoSeleccionado,
+                                      decoration: _decoracionModal(tema, label: 'Estado / Región'),
+                                      items: [
+                                        const DropdownMenuItem(value: '', child: Text('Seleccionar estado...')),
+                                        ...estadosDisponibles.map(
+                                          (e) => DropdownMenuItem(value: e.toString(), child: Text(e.toString())),
+                                        ),
+                                      ],
+                                      onChanged: (v) => setModalState(() => estadoSeleccionado = v ?? ''),
+                                    )
+                                  : TextField(
+                                      controller: estadoLibreCtrl,
+                                      textCapitalization: TextCapitalization.words,
+                                      decoration: _decoracionModal(tema, label: 'Estado / Región'),
+                                    ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: dirCtrl,
+                                decoration: _decoracionModal(tema, label: 'Dirección de habitación'),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ],
                   ),
                 ),
               ),
+              actionsPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
               actions: [
-                TextButton(
-                  onPressed: guardando ? null : () => Navigator.pop(ctx),
-                  child: Text('Cancelar', style: TextStyle(color: tema.textSecondary)),
-                ),
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: tema.primary,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
                   ),
                   onPressed: guardando
                       ? null
                       : () async {
                           final cedulaLimpia = cedulaCtrl.text.trim();
                           final nombreLimpio = nombreCtrl.text.trim();
+                          final segundoNombreLimpio = segundoNombreCtrl.text.trim();
                           final apellidoLimpio = apellidoCtrl.text.trim();
+                          final segundoApellidoLimpio = segundoApellidoCtrl.text.trim();
                           final waNormalizado = _normalizarWhatsapp(codigoPais, whatsappCtrl.text.trim());
                           final emailLimpio = emailCtrl.text.trim();
                           final estadoFinal = estadosDisponibles.isNotEmpty
@@ -1173,6 +1450,13 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                             return;
                           }
 
+                          final String fNacStr = fechaNacimiento != null
+                              ? '${fechaNacimiento!.year}-${fechaNacimiento!.month.toString().padLeft(2, '0')}-${fechaNacimiento!.day.toString().padLeft(2, '0')}'
+                              : '';
+                          final int edadFinal = fechaNacimiento != null
+                              ? _calcularEdad(fechaNacimiento)
+                              : edadInicial;
+
                           setModalState(() => guardando = true);
 
                           final payload = {
@@ -1180,10 +1464,13 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                             'rol_medico': 'gm_paciente',
                             'tipo_identificacion': tipoId,
                             'cedula': cedulaLimpia,
-                            'edad': int.tryParse(edadCtrl.text.trim()) ?? 0,
+                            'fecha_nacimiento': fNacStr,
+                            'edad': edadFinal,
                             'sexo': sexo,
                             'nombre': nombreLimpio,
+                            'segundo_nombre': segundoNombreLimpio,
                             'apellido': apellidoLimpio,
+                            'segundo_apellido': segundoApellidoLimpio,
                             'whatsapp': waNormalizado,
                             'email': emailLimpio,
                             'pais': paisSeleccionado,
@@ -1214,8 +1501,21 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
-                      : const Icon(Icons.save, size: 18),
-                  label: Text(esEdicion ? 'Guardar Cambios' : 'Registrar Paciente'),
+                      : const Icon(Icons.save_outlined, size: 18),
+                  label: Text(
+                    esEdicion ? 'Guardar Cambios' : 'Guardar Paciente',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: tema.textSecondary,
+                    side: BorderSide(color: tema.borderSoft),
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  ),
+                  onPressed: guardando ? null : () => Navigator.pop(ctx),
+                  child: const Text('Cancelar'),
                 ),
               ],
             );
@@ -1572,7 +1872,9 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
               ),
             ),
             ...filas.map((p) {
-              final nombre = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.trim();
+              final nombre = '${p['nombre'] ?? ''} ${p['segundo_nombre'] ?? ''} ${p['apellido'] ?? ''} ${p['segundo_apellido'] ?? ''}'
+                  .replaceAll(RegExp(r'\s+'), ' ')
+                  .trim();
               final cedula = '${p['tipo_identificacion'] ?? 'V'}-${p['cedula'] ?? ''}';
               final edad = int.tryParse((p['edad'] ?? '0').toString()) ?? 0;
               final sexo = (p['sexo'] ?? '-').toString();
@@ -1710,7 +2012,9 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
   Widget _construirListaMovil(AppThemeController tema, List filas) {
     return Column(
       children: filas.map((p) {
-        final nombre = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.trim();
+        final nombre = '${p['nombre'] ?? ''} ${p['segundo_nombre'] ?? ''} ${p['apellido'] ?? ''} ${p['segundo_apellido'] ?? ''}'
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
         final cedula = '${p['tipo_identificacion'] ?? 'V'}-${p['cedula'] ?? ''}';
         final pais = _detectarPais(p);
         final ultCita = _formatearFecha((p['ultima_cita'] ?? '').toString());
