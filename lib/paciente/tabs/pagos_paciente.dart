@@ -40,6 +40,7 @@ class PagosPaciente extends StatelessWidget {
 
   String? _extraerFacturaUrl(Map pago) {
     for (final key in [
+      'url_factura_pdf',
       'factura_url',
       'url_factura',
       'factura_pdf',
@@ -64,9 +65,15 @@ class PagosPaciente extends StatelessWidget {
   }
 
   String _normalizarUrlPublica(String raw) {
-    if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+    var limpia = raw.trim();
+    if (limpia.startsWith('http://api.ginevapp.com')) {
+      limpia = limpia.replaceFirst('http://', 'https://');
+    }
+    if (limpia.startsWith('http://') || limpia.startsWith('https://')) {
+      return limpia;
+    }
     final baseLimpia = ApiService.baseUrl.replaceAll(RegExp(r'/api/?$'), '');
-    return raw.startsWith('/') ? '$baseLimpia$raw' : '$baseLimpia/$raw';
+    return limpia.startsWith('/') ? '$baseLimpia$limpia' : '$baseLimpia/$limpia';
   }
 
   Future<void> _abrirEnlaceExterno(BuildContext context, String rawUrl) async {
@@ -299,7 +306,7 @@ class PagosPaciente extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.description_outlined,
+                        const Icon(Icons.picture_as_pdf_outlined,
                             color: Color(0xFF1D4ED8), size: 22),
                         const SizedBox(width: 10),
                         Expanded(
@@ -329,11 +336,11 @@ class PagosPaciente extends StatelessWidget {
                               backgroundColor: const Color(0xFF1D4ED8),
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 6),
+                                  horizontal: 12, vertical: 8),
                             ),
                             onPressed: () => _abrirEnlaceExterno(context, facturaUrl),
                             icon: const Icon(Icons.open_in_new, size: 15),
-                            label: const Text('Abrir Factura',
+                            label: const Text('Ver Factura PDF',
                                 style: TextStyle(fontSize: 12)),
                           ),
                       ],
@@ -500,7 +507,7 @@ class PagosPaciente extends StatelessWidget {
                 _abrirModalResumenPago(context, p);
               }
             },
-            icon: const Icon(Icons.description_outlined, size: 15),
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
             label: Text(
               numeroFactura.isNotEmpty ? 'Factura #$numeroFactura' : 'Ver Factura',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
