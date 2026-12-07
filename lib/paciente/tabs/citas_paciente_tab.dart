@@ -98,9 +98,9 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     if (kIsWeb || pacienteId <= 0) return;
     try {
       final normalizadas = citas
-    .whereType()
-    .map((item) => _normalizarMapaCitaParaCache(item))
-    .toList();
+          .whereType()
+          .map((item) => _normalizarMapaCitaParaCache(item))
+          .toList();
       await OfflineDatabaseService.instance.guardarSnapshotGenerico(
         tabla: 'cache_citas',
         registro: {
@@ -838,16 +838,74 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     _cargarCitas();
   }
 
+  /// Extrae y normaliza la lista real de URLs/rutas de un examen (soporta cadena simple o JSON array).
+  List<String> _extraerUrlsArchivosExamen(Map examen) {
+    final urls = <String>[];
+
+    void agregar(dynamic val) {
+      if (val == null) return;
+      if (val is List) {
+        for (final item in val) {
+          agregar(item);
+        }
+        return;
+      }
+      if (val is Map) {
+        agregar(val['url'] ?? val['ruta'] ?? val['path'] ?? val['archivo_url']);
+        return;
+      }
+      final s = val.toString().trim();
+      if (s.isEmpty || s.toLowerCase() == 'null') return;
+      if (s.startsWith('[')) {
+        try {
+          final decoded = jsonDecode(s);
+          if (decoded is List) {
+            for (final item in decoded) {
+              agregar(item);
+            }
+            return;
+          }
+        } catch (_) {}
+      }
+      if (!urls.contains(s)) {
+        urls.add(s);
+      }
+    }
+
+    agregar(examen['archivos']);
+    agregar(examen['archivos_adjuntos']);
+    agregar(examen['archivo_adjunto_url']);
+    agregar(examen['archivo_url']);
+
+    return urls;
+  }
+
   String _resolverUrlAbsoluta(String rawUrl) {
-    final limpio = rawUrl.trim();
+    var limpio = rawUrl.trim();
     if (limpio.isEmpty) return '';
+
+    if (limpio.startsWith('http://api.ginevapp.com')) {
+      limpio = limpio.replaceFirst('http://', 'https://');
+    }
     if (limpio.startsWith('http://') || limpio.startsWith('https://')) {
       return limpio;
     }
+
     final base = ApiService.baseUrl.replaceAll(RegExp(r'/$'), '');
-    if (limpio.startsWith('/api/') && base.endsWith('/api')) {
-      return '${base.substring(0, base.length - 4)}$limpio';
+    final baseSinApi = base.endsWith('/api')
+        ? base.substring(0, base.length - 4)
+        : base;
+
+    // Los archivos estáticos (/uploads/...) viven en la raíz pública, fuera de /api
+    if (limpio.startsWith('/uploads/') || limpio.startsWith('uploads/')) {
+      final ruta = limpio.startsWith('/') ? limpio : '/$limpio';
+      return '$baseSinApi$ruta';
     }
+
+    if (limpio.startsWith('/api/') && base.endsWith('/api')) {
+      return '$baseSinApi$limpio';
+    }
+
     if (limpio.startsWith('/')) {
       return '$base$limpio';
     }
@@ -1017,15 +1075,17 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
   }
 
   Future<void> _verExamenAsociado(Map examen) async {
-    final archivoUrl = (examen['archivo_url'] ?? examen['archivo_adjunto_url'] ?? '').toString().trim();
+    final archivosUrls = _extraerUrlsArchivosExamen(examen);
     final resultado = (examen['resultado'] ?? '').toString().trim();
+    final descripcion = (examen['descripcion_solicitud'] ?? '').toString().trim();
     final nombreEx = (examen['nombre'] ?? examen['tipo_examen'] ?? 'Examen médico').toString();
     final estatusEx = (examen['estatus'] ?? examen['estado_examen'] ?? 'Pendiente').toString();
+    final exId = examen['id'] ?? nombreEx.hashCode;
 
-    if (archivoUrl.isNotEmpty) {
-      final exId = examen['id'] ?? nombreEx.hashCode;
+    // Si hay exactamente 1 archivo adjunto, abrirlo directamente
+    if (archivosUrls.length == 1) {
       await _abrirRecursoExternoOLocal(
-        rawUrl: archivoUrl,
+        rawUrl: archivosUrls.first,
         claveCache: 'examen_resultado_$exId',
         nombreArchivoFallback: 'resultado_examen_$exId.pdf',
         mensajeErrorVacio: 'El archivo del examen no está disponible.',
@@ -1033,25 +1093,154 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
       return;
     }
 
+    // Si hay múltiples archivos adjuntos (2 o más) o solo resultado en texto, mostrar diálogo limpio
     if (!mounted) return;
+    final tema = AppThemeController.instance;
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(nombreEx),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
           children: [
-            Text('Estatus: $estatusEx', style: const TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 10),
-            const Text('Resultado / Observación:', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            Text(
-              resultado.isNotEmpty
-                  ? resultado
-                  : 'Este examen aún no tiene un archivo o resultado cargado.',
+            Icon(Icons.biotech_outlined, color: tema.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _capitalizarPalabra(nombreEx),
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.bold,
+                  color: tema.textPrimary,
+                ),
+              ),
             ),
           ],
+        ),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Estatus: $estatusEx',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: tema.textSecondary,
+                  ),
+                ),
+                if (descripcion.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text('Indicaciones / Solicitud:',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                  const SizedBox(height: 3),
+                  Text(descripcion, style: const TextStyle(fontSize: 12.5)),
+                ],
+                if (resultado.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text('Resultado / Observación:',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                  const SizedBox(height: 3),
+                  Text(resultado, style: const TextStyle(fontSize: 12.5)),
+                ],
+                if (archivosUrls.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    'Archivos Adjuntos (${archivosUrls.length})',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: tema.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...List<Widget>.generate(archivosUrls.length, (idx) {
+                    final rawRuta = archivosUrls[idx];
+                    final nombreArchivo = rawRuta.split('/').last.split('?').first;
+                    final esPdf = nombreArchivo.toLowerCase().endsWith('.pdf');
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: tema.background,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: tema.borderSoft),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            esPdf
+                                ? Icons.picture_as_pdf_outlined
+                                : Icons.image_outlined,
+                            color: esPdf
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFF0284C7),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Archivo ${idx + 1}',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12.5,
+                                    color: tema.textPrimary,
+                                  ),
+                                ),
+                                if (nombreArchivo.isNotEmpty)
+                                  Text(
+                                    nombreArchivo,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: tema.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: tema.primary,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () => _abrirRecursoExternoOLocal(
+                              rawUrl: rawRuta,
+                              claveCache: 'examen_resultado_${exId}_$idx',
+                              nombreArchivoFallback: nombreArchivo.isNotEmpty
+                                  ? nombreArchivo
+                                  : 'resultado_examen_${exId}_${idx + 1}.pdf',
+                              mensajeErrorVacio:
+                                  'El archivo del examen no está disponible.',
+                            ),
+                            icon: const Icon(Icons.open_in_new, size: 14),
+                            label: const Text('Abrir', style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ] else if (resultado.isEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Este examen aún no tiene un archivo o resultado cargado.',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar')),
@@ -1845,14 +2034,16 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
               estatusRaw.toLowerCase().contains('realizad') ||
               estatusRaw.toLowerCase().contains('procesad');
 
-          final urlArchivo =
-              (ex['archivo_url'] ?? ex['archivo_adjunto_url'] ?? '').toString().trim();
+          final archivosUrls = _extraerUrlsArchivosExamen(ex);
           final resultadoTxt = (ex['resultado'] ?? '').toString().trim();
-          final tieneResultado = urlArchivo.isNotEmpty || resultadoTxt.isNotEmpty || esCompletado;
+          final tieneResultado =
+              archivosUrls.isNotEmpty || resultadoTxt.isNotEmpty || esCompletado;
 
           final badgeBg = esCompletado ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7);
           final badgeFg = esCompletado ? const Color(0xFF065F46) : const Color(0xFF92400E);
           final estatusLabel = esCompletado ? 'Completado' : 'Pendiente';
+          final textoBotonVer =
+              archivosUrls.length > 1 ? 'Ver (${archivosUrls.length})' : 'Ver';
 
           return Container(
             margin: const EdgeInsets.only(bottom: 6),
@@ -1911,7 +2102,7 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
                     ),
                     onPressed: tieneResultado ? () => _verExamenAsociado(ex) : null,
                     icon: const Icon(Icons.visibility_outlined, size: 14),
-                    label: const Text('Ver', style: TextStyle(fontSize: 11.5)),
+                    label: Text(textoBotonVer, style: const TextStyle(fontSize: 11.5)),
                   ),
                 ),
               ],
