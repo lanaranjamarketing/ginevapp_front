@@ -8,6 +8,7 @@ import '../../core/local_file_storage_service.dart';
 import '../../core/offline_database_service.dart';
 import '../../core/offline_sync_service.dart';
 import '../../core/theme_service.dart';
+import 'modal_registrar_pago.dart';
 
 class CitasPacienteTab extends StatefulWidget {
   final Map usuario;
@@ -97,9 +98,9 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     if (kIsWeb || pacienteId <= 0) return;
     try {
       final normalizadas = citas
-          .whereType<Map>()
-          .map(_normalizarMapaCitaParaCache)
-          .toList();
+    .whereType()
+    .map((item) => _normalizarMapaCitaParaCache(item))
+    .toList();
       await OfflineDatabaseService.instance.guardarSnapshotGenerico(
         tabla: 'cache_citas',
         registro: {
@@ -125,8 +126,8 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
         final decoded = jsonDecode(snap['datos_json'].toString());
         if (decoded is List) {
           return decoded
-              .whereType<Map>()
-              .map(_normalizarMapaCitaParaCache)
+              .whereType()
+              .map((item) => _normalizarMapaCitaParaCache(item))
               .toList();
         }
       }
@@ -251,6 +252,165 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
     if (cuotas > 0) return true;
     if (cita['cuotas'] is List && (cita['cuotas'] as List).isNotEmpty) return true;
     return false;
+  }
+
+  String _resolverEstatusPagoCita(Map cita) {
+    final raw = (cita['estatus_pago'] ?? cita['estado_pago'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (raw == 'pagado' || raw == 'pagada' || raw == 'aprobado') return 'pagado';
+    if (raw == 'por_verificar' ||
+        raw == 'en_verificacion' ||
+        raw == 'verificando') {
+      return 'por_verificar';
+    }
+    if (raw == 'rechazado' || raw == 'rechazada') return 'rechazado';
+    return 'pendiente';
+  }
+
+  bool _puedePrepagarCita(Map cita, double montoTotalUsd, bool esFinanciada) {
+    final estatusPago = _resolverEstatusPagoCita(cita);
+    if (estatusPago == 'pagado' || estatusPago == 'por_verificar') {
+      return false;
+    }
+    if (cita.containsKey('puede_prepagar') && cita['puede_prepagar'] != null) {
+      final flag = cita['puede_prepagar'];
+      if (flag == true ||
+          flag == 1 ||
+          flag.toString() == '1' ||
+          flag.toString().toLowerCase() == 'true') {
+        return true;
+      }
+      if (flag == false ||
+          flag == 0 ||
+          flag.toString() == '0' ||
+          flag.toString().toLowerCase() == 'false') {
+        return false;
+      }
+    }
+    if (esFinanciada) return false;
+    return montoTotalUsd > 0.009;
+  }
+
+  Widget? _construirBadgePagoCita(Map cita, double montoTotalUsd, bool esFinanciada) {
+    final estatus = _resolverEstatusPagoCita(cita);
+    if (estatus == 'pendiente' &&
+        !_puedePrepagarCita(cita, montoTotalUsd, esFinanciada)) {
+      return null;
+    }
+
+    late Color bg;
+    late Color fg;
+    late IconData icono;
+    late String etiqueta;
+
+    switch (estatus) {
+      case 'pagado':
+        bg = const Color(0xFFD1FAE5);
+        fg = const Color(0xFF065F46);
+        icono = Icons.check_circle_outline_rounded;
+        etiqueta = 'Pagado';
+        break;
+      case 'por_verificar':
+        bg = const Color(0xFFFEF3C7);
+        fg = const Color(0xFF92400E);
+        icono = Icons.hourglass_top_rounded;
+        etiqueta = 'Pago en verificación';
+        break;
+      case 'rechazado':
+        bg = const Color(0xFFFEE2E2);
+        fg = const Color(0xFF991B1B);
+        icono = Icons.error_outline_rounded;
+        etiqueta = 'Pago rechazado';
+        break;
+      default:
+        bg = const Color(0xFFF1F5F9);
+        fg = const Color(0xFF475569);
+        icono = Icons.schedule_rounded;
+        etiqueta = 'Pago pendiente';
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icono, size: 13, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            etiqueta,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _abrirModalPrepagoCita(Map cita) async {
+    if (_modoOffline) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Necesitas conexión a internet para reportar el prepago de una cita.'),
+        ),
+      );
+      return;
+    }
+
+    final pacienteId = _resolverPacienteId();
+    if (pacienteId <= 0) return;
+
+    final citaId = int.tryParse((cita['id'] ?? cita['cita_id'] ?? 0).toString()) ?? 0;
+    final cuentaCobrarId = int.tryParse(
+          (cita['cuenta_cobrar_id'] ?? cita['cuenta_id'] ?? 0).toString(),
+        ) ??
+        0;
+    final montoTotal = double.tryParse(
+          (cita['total_usd'] ?? cita['precio'] ?? cita['monto_usd'] ?? 0).toString(),
+        ) ??
+        0.0;
+    final tasaBcv = double.tryParse((cita['tasa_bcv'] ?? 0).toString()) ?? 0.0;
+    final fechaFmt = _formatearFechaDDMMYYYY(cita['fecha_cita'] ?? cita['fecha']);
+    final serviciosTxt = _formatearServiciosTexto(cita);
+
+    final cuentaPrepago = <String, dynamic>{
+      'id': cuentaCobrarId,
+      'cuenta_id': cuentaCobrarId,
+      'cita_id': citaId,
+      'es_prepago_cita': true,
+      'medico_nombre': _nombreMedico(cita),
+      'descripcion': 'Prepago de cita ($fechaFmt) · $serviciosTxt',
+      'cantidad_cuotas': 1,
+      'cuotas_semanales': 1,
+      'monto_total_usd': montoTotal,
+      'monto_cuota_usd': montoTotal,
+      'saldo_pendiente_usd': montoTotal,
+      'tasa_bcv': tasaBcv,
+      if (cita['metodos_cobro_medico'] != null)
+        'metodos_cobro_medico': cita['metodos_cobro_medico'],
+    };
+
+    await ModalRegistrarPago.mostrar(
+      context,
+      cuenta: cuentaPrepago,
+      pacienteId: pacienteId,
+      tasaBcvFallback: tasaBcv > 1.0 ? tasaBcv : 1.0,
+      cuotaPreseleccionada: 1,
+      fmtFechaDdMmYyyy: (raw) => _formatearFechaDDMMYYYY(raw),
+      fmtFechaIso: (dt) => _claveFecha(dt),
+      onPagoEnviado: () {
+        _cargarCitas();
+      },
+    );
   }
 
   DateTime _fechaMinimaReprogramacion(Map cita) {
@@ -1361,6 +1521,9 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
               double.tryParse((c['total_usd'] ?? c['precio'] ?? c['monto_usd'] ?? 0).toString()) ??
                   0.0;
           final esFinanciada = _esCitaFinanciada(c);
+          final puedePrepagar = _puedePrepagarCita(c, monto, esFinanciada);
+          final badgePago = _construirBadgePagoCita(c, monto, esFinanciada);
+          final estatusPago = _resolverEstatusPagoCita(c);
 
           return Container(
             margin: const EdgeInsets.only(bottom: 10),
@@ -1369,7 +1532,11 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
               color: tema.background,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: esFinanciada ? const Color(0xFF0D9488) : tema.borderSoft,
+                color: esFinanciada
+                    ? const Color(0xFF0D9488)
+                    : (estatusPago == 'pagado'
+                        ? const Color(0xFF10B981)
+                        : tema.borderSoft),
               ),
             ),
             child: esMovil
@@ -1394,6 +1561,10 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
                             ),
                         ],
                       ),
+                      if (badgePago != null) ...[
+                        const SizedBox(height: 6),
+                        badgePago,
+                      ],
                       const SizedBox(height: 6),
                       Text(medico, style: TextStyle(fontWeight: FontWeight.bold, color: tema.textPrimary)),
                       if (esp.isNotEmpty)
@@ -1406,6 +1577,21 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
+                          if (puedePrepagar)
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF059669),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () => _abrirModalPrepagoCita(c),
+                              icon: const Icon(Icons.payments_outlined, size: 15),
+                              label: Text(
+                                estatusPago == 'rechazado' ? 'Reintentar Pago' : 'Prepagar',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                            ),
                           OutlinedButton(
                             onPressed: () => _mostrarModalModificar(c),
                             child: Text(
@@ -1464,19 +1650,43 @@ class _CitasPacienteTabState extends State<CitasPacienteTab> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if (monto > 0)
-                            Text(
-                              '\$${monto.toStringAsFixed(2)}',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                color: tema.primary,
-                              ),
-                            ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (badgePago != null) ...[
+                                badgePago,
+                                const SizedBox(width: 8),
+                              ],
+                              if (monto > 0)
+                                Text(
+                                  '\$${monto.toStringAsFixed(2)}',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                    color: tema.primary,
+                                  ),
+                                ),
+                            ],
+                          ),
                           const SizedBox(height: 8),
                           Wrap(
                             spacing: 6,
                             children: [
+                              if (puedePrepagar)
+                                ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF059669),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  onPressed: () => _abrirModalPrepagoCita(c),
+                                  icon: const Icon(Icons.payments_outlined, size: 15),
+                                  label: Text(
+                                    estatusPago == 'rechazado' ? 'Reintentar Pago' : 'Prepagar',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
                               OutlinedButton(
                                 onPressed: () => _mostrarModalModificar(c),
                                 child: Text(

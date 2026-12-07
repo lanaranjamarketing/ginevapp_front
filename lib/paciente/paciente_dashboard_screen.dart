@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:core';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -15,14 +16,15 @@ import 'tabs/ajustes_paciente_tab.dart';
 import 'tabs/citas_paciente_tab.dart' as citas_tab;
 import 'tabs/servicios_paciente_tab.dart';
 import 'tabs/finanzas_paciente_tab.dart';
+import 'tabs/modal_registrar_pago.dart';
 
 class PacienteDashboardScreen extends StatefulWidget {
-  final Map usuario;
+  final Map<dynamic, dynamic> usuario;
 
   const PacienteDashboardScreen({super.key, required this.usuario});
 
   @override
-  State createState() => _PacienteDashboardScreenState();
+  State<PacienteDashboardScreen> createState() => _PacienteDashboardScreenState();
 }
 
 class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
@@ -30,11 +32,11 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
   bool _cargandoProximaCita = false;
   bool _procesandoCheckIn = false;
   bool _modoOffline = false;
-  Map? _proximaCita;
-  late Map _usuarioActual;
+  Map<dynamic, dynamic>? _proximaCita;
+  late Map<dynamic, dynamic> _usuarioActual;
   int _ultimoPendientesSync = 0;
 
-  final List _itemsMenu = [
+  final List<Map<String, dynamic>> _itemsMenu = [
     {'icono': Icons.home_outlined, 'label': 'Home'},
     {'icono': Icons.calendar_today_outlined, 'label': 'Citas'},
     {'icono': Icons.medical_services_outlined, 'label': 'Servicios'},
@@ -65,7 +67,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _usuarioActual = Map.from(widget.usuario);
+    _usuarioActual = Map<dynamic, dynamic>.from(widget.usuario);
     if (!kIsWeb) {
       _ultimoPendientesSync = OfflineSyncService.instance.pendientesCount;
       _modoOffline = !ConnectivityService.instance.isOnline;
@@ -153,10 +155,12 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            return FutureBuilder<List>(
-              future: OfflineSyncService.instance.obtenerDetalleColaPendiente().then((v) => List.from(v as List)),
+            return FutureBuilder<List<Map<String, dynamic>>>(
+              future: OfflineSyncService.instance
+                  .obtenerDetalleColaPendiente()
+                  .then((v) => List<Map<String, dynamic>>.from(v)),
               builder: (ctx, snapshot) {
-                final items = snapshot.data ?? [];
+                final items = snapshot.data ?? <Map<String, dynamic>>[];
                 final sync = OfflineSyncService.instance;
                 final online = _estaOnline;
 
@@ -246,15 +250,23 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                                   itemCount: items.length,
                                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                                   itemBuilder: (_, i) {
-                                    final op = items[i];
-                                    final tabla = (op['tabla'] ?? 'cola_acciones_offline').toString();
-                                    final idOp = int.tryParse((op['id'] ?? '0').toString()) ?? 0;
+                                    final op = items[i] is Map
+                                        ? items[i] as Map
+                                        : <String, dynamic>{};
+                                    final tabla =
+                                        (op['tabla'] ?? 'cola_acciones_offline').toString();
+                                    final idOp =
+                                        int.tryParse((op['id'] ?? '0').toString()) ?? 0;
                                     final tituloRaw = (op['titulo'] ?? '').toString();
-                                    final titulo = _descripcionAmigableOperacionPaciente(tituloRaw);
-                                    final estatus = (op['estatus'] ?? 'pendiente_sync').toString();
-                                    final err = (op['mensaje_error'] ?? '').toString().trim();
+                                    final titulo =
+                                        _descripcionAmigableOperacionPaciente(tituloRaw);
+                                    final estatus =
+                                        (op['estatus'] ?? 'pendiente_sync').toString();
+                                    final err =
+                                        (op['mensaje_error'] ?? '').toString().trim();
                                     final fecha = (op['fecha_creacion'] ?? '').toString();
-                                    final esError = estatus == 'error' || estatus == 'conflicto';
+                                    final esError =
+                                        estatus == 'error' || estatus == 'conflicto';
 
                                     return Container(
                                       padding: const EdgeInsets.all(12),
@@ -262,7 +274,9 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                                         color: tema.background,
                                         borderRadius: BorderRadius.circular(10),
                                         border: Border.all(
-                                          color: esError ? Colors.red.shade300 : tema.borderSoft,
+                                          color: esError
+                                              ? Colors.red.shade300
+                                              : tema.borderSoft,
                                         ),
                                       ),
                                       child: Column(
@@ -275,8 +289,9 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                                                     ? Icons.error_outline_rounded
                                                     : Icons.schedule_send_rounded,
                                                 size: 18,
-                                                color:
-                                                    esError ? Colors.red.shade700 : tema.primary,
+                                                color: esError
+                                                    ? Colors.red.shade700
+                                                    : tema.primary,
                                               ),
                                               const SizedBox(width: 8),
                                               Expanded(
@@ -301,7 +316,9 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                                                 child: Text(
                                                   estatus == 'conflicto'
                                                       ? 'Conflicto'
-                                                      : (esError ? 'Error de envío' : 'Pendiente'),
+                                                      : (esError
+                                                          ? 'Error de envío'
+                                                          : 'Pendiente'),
                                                   style: TextStyle(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.bold,
@@ -318,7 +335,8 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                                             Text(
                                               'Guardado: ${fecha.replaceFirst('T', ' ').split('.').first}',
                                               style: TextStyle(
-                                                  fontSize: 11.5, color: tema.textSecondary),
+                                                  fontSize: 11.5,
+                                                  color: tema.textSecondary),
                                             ),
                                           ],
                                           if (err.isNotEmpty) ...[
@@ -351,7 +369,8 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                                                         setModalState(() {});
                                                         if (mounted) setState(() {});
                                                       },
-                                                icon: const Icon(Icons.delete_outline, size: 16),
+                                                icon: const Icon(Icons.delete_outline,
+                                                    size: 16),
                                                 label: const Text('Descartar',
                                                     style: TextStyle(fontSize: 12)),
                                               ),
@@ -385,7 +404,9 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                               },
                         icon: const Icon(Icons.sync_rounded, size: 17),
                         label: Text(
-                          sync.sincronizando ? 'Sincronizando...' : 'Sincronizar ahora',
+                          sync.sincronizando
+                              ? 'Sincronizando...'
+                              : 'Sincronizar ahora',
                         ),
                       ),
                   ],
@@ -484,7 +505,9 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                   sincronizando
                       ? 'Sincronizando...'
                       : (!online
-                          ? (pendientes > 0 ? 'Sin conexión ($pendientes pend.)' : 'Sin conexión')
+                          ? (pendientes > 0
+                              ? 'Sin conexión ($pendientes pend.)'
+                              : 'Sin conexión')
                           : '$pendientes pendiente(s)'),
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: fg),
                 ),
@@ -523,7 +546,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     );
   }
 
-  Future _cargarPerfilInicial() async {
+  Future<void> _cargarPerfilInicial() async {
     final pacienteId = _resolverPacienteId();
     if (pacienteId <= 0) return;
 
@@ -564,7 +587,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     }
   }
 
-  Future _persistirUsuarioLocal(Map combinado) async {
+  Future<void> _persistirUsuarioLocal(Map<dynamic, dynamic> combinado) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('usuario', jsonEncode(combinado));
@@ -589,7 +612,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     }
   }
 
-  Future _actualizarUsuarioEnSesion(Map actualizado) async {
+  Future<void> _actualizarUsuarioEnSesion(Map<dynamic, dynamic> actualizado) async {
     final combinado = {..._usuarioActual, ...actualizado};
     setState(() {
       _usuarioActual = combinado;
@@ -597,18 +620,17 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     await _persistirUsuarioLocal(combinado);
   }
 
-  void _procesarListaCitasYActualizarProxima(List rawList) {
-    final List citasMap = [];
+  void _procesarListaCitasYActualizarProxima(List<dynamic> rawList) {
+    final citasMap = <Map<String, dynamic>>[];
     for (final item in rawList) {
       if (item is Map) {
-        citasMap.add(Map.from(item));
+        citasMap.add(Map<String, dynamic>.from(item));  
       }
     }
 
     final hoyStr = DateTime.now().toIso8601String().split('T').first;
-    final List activas = [];
-    for (final item in citasMap) {
-      final c = item as Map;
+    final activas = <Map<String, dynamic>>[];
+    for (final c in citasMap) {
       final estado = (c['estado_cita'] ?? c['estado'] ?? '')
           .toString()
           .trim()
@@ -621,21 +643,19 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
       }
     }
 
-    activas.sort((a, b) {
-      final ma = a as Map;
-      final mb = b as Map;
+    activas.sort((ma, mb) {
       final fa = '${ma['fecha_cita'] ?? ma['fecha'] ?? ''} ${ma['hora_cita'] ?? ''}';
       final fb = '${mb['fecha_cita'] ?? mb['fecha'] ?? ''} ${mb['hora_cita'] ?? ''}';
       return fa.compareTo(fb);
     });
 
     setState(() {
-      _proximaCita = activas.isNotEmpty ? (activas.first as Map) : null;
+      _proximaCita = activas.isNotEmpty ? activas.first : null;
       _cargandoProximaCita = false;
     });
   }
 
-  Future _cargarProximaCita() async {
+  Future<void> _cargarProximaCita() async {
     final pacienteId = _resolverPacienteId();
     if (pacienteId <= 0) return;
 
@@ -652,7 +672,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
         );
         if (snap != null && snap['datos_json'] != null && mounted) {
           final dec = jsonDecode(snap['datos_json'].toString());
-          if (dec is List) {
+          if (dec is List<dynamic>) {
             _procesarListaCitasYActualizarProxima(dec);
           }
         }
@@ -674,7 +694,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
       if (!mounted) return;
 
       final rawList = (res is Map) ? (res['data'] ?? res['citas']) : null;
-      if (res is Map && res['status'] == 'success' && rawList is List) {
+      if (res is Map && res['status'] == 'success' && rawList is List<dynamic>) {
         if (!kIsWeb) {
           try {
             await OfflineDatabaseService.instance.guardarSnapshotGenerico(
@@ -703,6 +723,199 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     }
   }
 
+  bool _esCitaFinanciada(Map<dynamic, dynamic> cita) {
+    if (cita['es_financiada'] == 1 ||
+        cita['es_financiada'] == true ||
+        cita['es_financiada']?.toString() == '1') {
+      return true;
+    }
+    if (cita['es_financiado'] == 1 ||
+        cita['es_financiado'] == true ||
+        cita['es_financiado']?.toString() == '1') {
+      return true;
+    }
+    final montoFin =
+        double.tryParse((cita['monto_financiado_usd'] ?? 0).toString()) ?? 0.0;
+    if (montoFin > 0.009) return true;
+    final cuotas = int.tryParse((cita['cuotas_semanales'] ?? 0).toString()) ?? 0;
+    if (cuotas > 0) return true;
+    final cuotasLista = cita['cuotas'];
+    if (cuotasLista is List<dynamic> && cuotasLista.isNotEmpty) return true;
+    return false;
+  }
+
+  String _resolverEstatusPagoCita(Map<dynamic, dynamic> cita) {
+    final raw = (cita['estatus_pago'] ?? cita['estado_pago'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (raw == 'pagado' || raw == 'pagada' || raw == 'aprobado') return 'pagado';
+    if (raw == 'por_verificar' ||
+        raw == 'en_verificacion' ||
+        raw == 'verificando') {
+      return 'por_verificar';
+    }
+    if (raw == 'rechazado' || raw == 'rechazada') return 'rechazado';
+    return 'pendiente';
+  }
+
+  bool _puedePrepagarCita(Map<dynamic, dynamic> cita) {
+    final estatusPago = _resolverEstatusPagoCita(cita);
+    if (estatusPago == 'pagado' || estatusPago == 'por_verificar') {
+      return false;
+    }
+    if (cita.containsKey('puede_prepagar') && cita['puede_prepagar'] != null) {
+      final flag = cita['puede_prepagar'];
+      if (flag == true ||
+          flag == 1 ||
+          flag.toString() == '1' ||
+          flag.toString().toLowerCase() == 'true') {
+        return true;
+      }
+      if (flag == false ||
+          flag == 0 ||
+          flag.toString() == '0' ||
+          flag.toString().toLowerCase() == 'false') {
+        return false;
+      }
+    }
+    if (_esCitaFinanciada(cita)) return false;
+    final monto = double.tryParse(
+          (cita['total_usd'] ?? cita['precio'] ?? cita['monto_usd'] ?? 0).toString(),
+        ) ??
+        0.0;
+    return monto > 0.009;
+  }
+
+  Widget? _construirBadgePagoProximaCita(Map<dynamic, dynamic> cita) {
+    final estatus = _resolverEstatusPagoCita(cita);
+    if (estatus == 'pendiente' && !_puedePrepagarCita(cita)) {
+      return null;
+    }
+
+    late Color bg;
+    late Color fg;
+    late IconData icono;
+    late String etiqueta;
+
+    switch (estatus) {
+      case 'pagado':
+        bg = const Color(0xFFD1FAE5);
+        fg = const Color(0xFF065F46);
+        icono = Icons.check_circle_outline_rounded;
+        etiqueta = 'Pagado';
+        break;
+      case 'por_verificar':
+        bg = const Color(0xFFFEF3C7);
+        fg = const Color(0xFF92400E);
+        icono = Icons.hourglass_top_rounded;
+        etiqueta = 'Pago en verificación';
+        break;
+      case 'rechazado':
+        bg = const Color(0xFFFEE2E2);
+        fg = const Color(0xFF991B1B);
+        icono = Icons.error_outline_rounded;
+        etiqueta = 'Pago rechazado';
+        break;
+      default:
+        bg = const Color(0xFFF1F5F9);
+        fg = const Color(0xFF475569);
+        icono = Icons.schedule_rounded;
+        etiqueta = 'Pago pendiente';
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icono, size: 13, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            etiqueta,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _fmtIso(DateTime d) {
+    final y = d.year.toString().padLeft(4, '0');
+    final m = d.month.toString().padLeft(2, '0');
+    final day = d.day.toString().padLeft(2, '0');
+    return '$y-$m-$day';
+  }
+
+  Future<void> _abrirModalPrepagoProximaCita(Map<dynamic, dynamic> cita) async {
+    if (_modoOffline || !_estaOnline) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Necesitas conexión a internet para reportar el prepago de tu cita.'),
+        ),
+      );
+      return;
+    }
+
+    final pacienteId = _resolverPacienteId();
+    if (pacienteId <= 0) return;
+
+    final citaId = int.tryParse((cita['id'] ?? cita['cita_id'] ?? 0).toString()) ?? 0;
+    final cuentaCobrarId = int.tryParse(
+          (cita['cuenta_cobrar_id'] ?? cita['cuenta_id'] ?? 0).toString(),
+        ) ??
+        0;
+    final montoTotal = double.tryParse(
+          (cita['total_usd'] ?? cita['precio'] ?? cita['monto_usd'] ?? 0).toString(),
+        ) ??
+        0.0;
+    final tasaBcv = double.tryParse((cita['tasa_bcv'] ?? 0).toString()) ?? 0.0;
+    final fechaFmt = _formatearFecha((cita['fecha_cita'] ?? cita['fecha'] ?? '').toString());
+    final procTxt = (cita['procedimiento'] ?? 'Consulta Médica').toString();
+    final medNombre =
+        'Dr(a). ${(cita['medico_nombre'] ?? cita['m_nom'] ?? '')} ${(cita['medico_apellido'] ?? cita['m_ape'] ?? '')}'
+            .trim();
+
+    final cuentaPrepago = <String, dynamic>{
+      'id': cuentaCobrarId,
+      'cuenta_id': cuentaCobrarId,
+      'cita_id': citaId,
+      'es_prepago_cita': true,
+      'medico_nombre': medNombre,
+      'descripcion': 'Prepago de cita ($fechaFmt) · $procTxt',
+      'cantidad_cuotas': 1,
+      'cuotas_semanales': 1,
+      'monto_total_usd': montoTotal,
+      'monto_cuota_usd': montoTotal,
+      'saldo_pendiente_usd': montoTotal,
+      'tasa_bcv': tasaBcv,
+      if (cita['metodos_cobro_medico'] != null)
+        'metodos_cobro_medico': cita['metodos_cobro_medico'],
+    };
+
+    await ModalRegistrarPago.mostrar(
+      context,
+      cuenta: cuentaPrepago,
+      pacienteId: pacienteId,
+      tasaBcvFallback: tasaBcv > 1.0 ? tasaBcv : 1.0,
+      cuotaPreseleccionada: 1,
+      fmtFechaDdMmYyyy: (raw) => _formatearFecha(raw.toString()),
+      fmtFechaIso: (dt) => _fmtIso(dt),
+      onPagoEnviado: () {
+        _cargarProximaCita();
+      },
+    );
+  }
+
   int _extraerMedicoIdDeQr(String valorCrudo) {
     final limpio = valorCrudo.trim();
     final soloNumero = int.tryParse(limpio);
@@ -723,7 +936,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     return 0;
   }
 
-  Future _ejecutarCheckInConMedico(int medicoId) async {
+  Future<void> _ejecutarCheckInConMedico(int medicoId) async {
     final pacienteId = _resolverPacienteId();
     if (pacienteId <= 0 || medicoId <= 0) {
       _mostrarAlertaCheckIn(
@@ -1096,7 +1309,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     return limpio;
   }
 
-  Future _cerrarSesion() async {
+  Future<void> _cerrarSesion() async {
     await ApiService.cerrarSesion();
     if (!mounted) return;
     Navigator.pushAndRemoveUntil(
@@ -1119,8 +1332,8 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: List.generate(_itemsMenu.length, (index) {
-                final item = _itemsMenu[index] as Map;
+              children: List<Widget>.generate(_itemsMenu.length, (index) {
+                final item = _itemsMenu[index];
                 final activo = _indiceTab == index;
                 return ListTile(
                   leading: Icon(
@@ -1219,12 +1432,16 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.cloud_off_rounded, size: 18, color: Colors.amber.shade900),
+                        Icon(Icons.cloud_off_rounded,
+                            size: 18, color: Colors.amber.shade900),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Modo sin conexión · Mostrando tu información de salud guardada en el dispositivo.',
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.amber.shade900),
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.amber.shade900),
                           ),
                         ),
                       ],
@@ -1263,32 +1480,32 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
               },
               destinations: [
                 NavigationDestination(
-                  icon: Icon((_itemsMenu[0] as Map)['icono'] as IconData,
+                  icon: Icon(_itemsMenu[0]['icono'] as IconData,
                       color: tema.textSecondary),
-                  selectedIcon: Icon((_itemsMenu[0] as Map)['icono'] as IconData,
+                  selectedIcon: Icon(_itemsMenu[0]['icono'] as IconData,
                       color: tema.primary),
-                  label: (_itemsMenu[0] as Map)['label'].toString(),
+                  label: _itemsMenu[0]['label'].toString(),
                 ),
                 NavigationDestination(
-                  icon: Icon((_itemsMenu[1] as Map)['icono'] as IconData,
+                  icon: Icon(_itemsMenu[1]['icono'] as IconData,
                       color: tema.textSecondary),
-                  selectedIcon: Icon((_itemsMenu[1] as Map)['icono'] as IconData,
+                  selectedIcon: Icon(_itemsMenu[1]['icono'] as IconData,
                       color: tema.primary),
-                  label: (_itemsMenu[1] as Map)['label'].toString(),
+                  label: _itemsMenu[1]['label'].toString(),
                 ),
                 NavigationDestination(
-                  icon: Icon((_itemsMenu[2] as Map)['icono'] as IconData,
+                  icon: Icon(_itemsMenu[2]['icono'] as IconData,
                       color: tema.textSecondary),
-                  selectedIcon: Icon((_itemsMenu[2] as Map)['icono'] as IconData,
+                  selectedIcon: Icon(_itemsMenu[2]['icono'] as IconData,
                       color: tema.primary),
-                  label: (_itemsMenu[2] as Map)['label'].toString(),
+                  label: _itemsMenu[2]['label'].toString(),
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.apps_rounded,
                       color: _indiceTab >= 3 ? tema.primary : tema.textSecondary),
                   selectedIcon: Icon(Icons.apps_rounded, color: tema.primary),
                   label: _indiceTab >= 3
-                      ? (_itemsMenu[_indiceTab] as Map)['label'].toString()
+                      ? _itemsMenu[_indiceTab]['label'].toString()
                       : 'Más',
                 ),
               ],
@@ -1357,7 +1574,7 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
       );
     }
 
-    final item = _itemsMenu[_indiceTab] as Map;
+    final item = _itemsMenu[_indiceTab];
     final tituloModulo = item['label'].toString();
     final iconoModulo = item['icono'] as IconData;
 
@@ -1465,7 +1682,8 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                 ),
                 onPressed: _procesandoCheckIn ? null : _abrirEscanerQr,
                 icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-                label: Text(_procesandoCheckIn ? 'Registrando...' : 'Escanear QR en Consultorio'),
+                label: Text(
+                    _procesandoCheckIn ? 'Registrando...' : 'Escanear QR en Consultorio'),
               ),
             ],
           ),
@@ -1598,8 +1816,8 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
       child: Wrap(
         spacing: 8,
         runSpacing: 8,
-        children: List.generate(_itemsMenu.length, (index) {
-          final item = _itemsMenu[index] as Map;
+        children: List<Widget>.generate(_itemsMenu.length, (index) {
+          final item = _itemsMenu[index];
           final activo = _indiceTab == index;
           return InkWell(
             onTap: () {
@@ -1640,6 +1858,16 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
     final estadoCita = (cita?['estado_cita'] ?? '').toString().trim().toLowerCase();
     final turnoLlegada = int.tryParse((cita?['numero_llegada'] ?? '0').toString()) ?? 0;
     final tipoCita = (cita?['tipo_cita'] ?? '').toString().trim();
+    final montoTotal = cita != null
+        ? (double.tryParse(
+                (cita['total_usd'] ?? cita['precio'] ?? cita['monto_usd'] ?? 0)
+                    .toString(),
+              ) ??
+            0.0)
+        : 0.0;
+    final puedePrepagar = cita != null && _puedePrepagarCita(cita);
+    final badgePago = cita != null ? _construirBadgePagoProximaCita(cita) : null;
+    final estatusPago = cita != null ? _resolverEstatusPagoCita(cita) : 'pendiente';
 
     return Container(
       width: double.infinity,
@@ -1647,13 +1875,18 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
       decoration: BoxDecoration(
         color: tema.background,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: tema.borderSoft),
+        border: Border.all(
+          color: estatusPago == 'pagado' ? const Color(0xFF10B981) : tema.borderSoft,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
               Text(
                 'Próxima Cita Médica',
@@ -1663,22 +1896,33 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
                   color: tema.textSecondary,
                 ),
               ),
-              if (estadoCita == 'en_espera' && turnoLlegada > 0)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: tema.primary.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    'Turno #$turnoLlegada • En Espera',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: tema.primaryDark,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (badgePago != null) ...[
+                    badgePago,
+                    if (estadoCita == 'en_espera' && turnoLlegada > 0)
+                      const SizedBox(width: 6),
+                  ],
+                  if (estadoCita == 'en_espera' && turnoLlegada > 0)
+                    Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: tema.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        'Turno #$turnoLlegada • En Espera',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: tema.primaryDark,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -1695,13 +1939,31 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
               ),
             )
           else if (cita != null) ...[
-            Text(
-              (cita['procedimiento'] ?? 'Consulta Médica').toString(),
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: tema.textPrimary,
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    (cita['procedimiento'] ?? 'Consulta Médica').toString(),
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: tema.textPrimary,
+                    ),
+                  ),
+                ),
+                if (montoTotal > 0) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    '\$${montoTotal.toStringAsFixed(2)}',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: tema.primary,
+                    ),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 4),
             Text(
@@ -1733,6 +1995,22 @@ class _PacienteDashboardScreenState extends State<PacienteDashboardScreen> {
             spacing: 10,
             runSpacing: 10,
             children: [
+              if (puedePrepagar)
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: () => _abrirModalPrepagoProximaCita(cita),
+                  icon: const Icon(Icons.payments_outlined, size: 18),
+                  label: Text(
+                    estatusPago == 'rechazado' ? 'Reintentar Pago' : 'Prepagar Cita',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: tema.primary,

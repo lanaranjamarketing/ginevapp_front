@@ -38,31 +38,55 @@ class ModalRegistrarPago extends StatefulWidget {
   final double tasaBcvFallback;
   final Map? datosPagoMedicoExtra;
   final int? cuotaPreseleccionada;
-  final String Function(String) fmtFechaDdMmYyyy;
-  final String Function(DateTime) fmtFechaIso;
+  final int? citaId;
+  final bool esPrepagoCita;
+  final String Function(String)? fmtFechaDdMmYyyy;
+  final String Function(DateTime)? fmtFechaIso;
   final VoidCallback onPagoEnviado;
 
   const ModalRegistrarPago({
     super.key,
     required this.cuenta,
     required this.pacienteId,
-    required this.tasaBcvFallback,
+    this.tasaBcvFallback = 0.0,
     this.datosPagoMedicoExtra,
     this.cuotaPreseleccionada,
-    required this.fmtFechaDdMmYyyy,
-    required this.fmtFechaIso,
+    this.citaId,
+    this.esPrepagoCita = false,
+    this.fmtFechaDdMmYyyy,
+    this.fmtFechaIso,
     required this.onPagoEnviado,
   });
 
-  static Future<void> mostrar(
+  static String _defaultFmtFechaDdMmYyyy(String raw) {
+    final limpio = raw.trim();
+    if (limpio.isEmpty) return '';
+    final soloFecha = limpio.split(' ').first.split('T').first;
+    final partes = soloFecha.split('-');
+    if (partes.length == 3 && partes[0].length == 4) {
+      return '${partes[2].padLeft(2, '0')}/${partes[1].padLeft(2, '0')}/${partes[0]}';
+    }
+    return soloFecha;
+  }
+
+  static String _defaultFmtFechaIso(DateTime d) {
+    final y = d.year.toString().padLeft(4, '0');
+    final m = d.month.toString().padLeft(2, '0');
+    final day = d.day.toString().padLeft(2, '0');
+    return '$y-$m-$day';
+  }
+
+  static Future mostrar(
     BuildContext context, {
     required Map cuenta,
     required int pacienteId,
-    required double tasaBcvFallback,
+    double tasaBcvFallback = 0.0,
     Map? datosPagoMedicoExtra,
     int? cuotaPreseleccionada,
-    required String Function(String) fmtFechaDdMmYyyy,
-    required String Function(DateTime) fmtFechaIso,
+    int? citaId,
+    bool esPrepagoCita = false,
+    String Function(String)? fmtFechaDdMmYyyy,
+    String Function(DateTime)? fmtFechaIso,
     required VoidCallback onPagoEnviado,
   }) {
     return showDialog(
@@ -74,6 +98,83 @@ class ModalRegistrarPago extends StatefulWidget {
         tasaBcvFallback: tasaBcvFallback,
         datosPagoMedicoExtra: datosPagoMedicoExtra,
         cuotaPreseleccionada: cuotaPreseleccionada,
+        citaId: citaId,
+        esPrepagoCita: esPrepagoCita,
+        fmtFechaDdMmYyyy: fmtFechaDdMmYyyy,
+        fmtFechaIso: fmtFechaIso,
+        onPagoEnviado: onPagoEnviado,
+      ),
+    );
+  }
+
+  /// Helper directo para prepagar el 100% de una cita médica de contado (1 cuota).
+  static Future mostrarPrepagoCita(
+    BuildContext context, {
+    required Map cita,
+    required int pacienteId,
+    double tasaBcvFallback = 0.0,
+    Map? datosPagoMedicoExtra,
+    String Function(String)? fmtFechaDdMmYyyy,
+    String Function(DateTime)? fmtFechaIso,
+    required VoidCallback onPagoEnviado,
+  }) {
+    final cId = int.tryParse((cita['id'] ?? cita['cita_id'] ?? '0').toString()) ?? 0;
+    final cuentaCobrarId =
+        int.tryParse((cita['cuenta_cobrar_id'] ?? cita['cuenta_id'] ?? '0').toString()) ?? 0;
+
+    final nomMed =
+        (cita['medico_nombre_completo'] ?? '').toString().trim().isNotEmpty
+            ? cita['medico_nombre_completo'].toString().trim()
+            : 'Dr(a). ${(cita['medico_nombre'] ?? cita['m_nom'] ?? '')} ${(cita['medico_apellido'] ?? cita['m_ape'] ?? '')}'
+                .trim();
+
+    final procedimiento =
+        (cita['procedimiento'] ?? cita['servicio'] ?? 'Consulta Médica').toString().trim();
+    final fechaCita = (cita['fecha_cita'] ?? cita['fecha'] ?? '').toString().trim();
+    final fechaFmt = (fmtFechaDdMmYyyy ?? _defaultFmtFechaDdMmYyyy)(fechaCita);
+
+    final totalUsd = double.tryParse(
+          (cita['total_usd'] ??
+                  cita['monto_total_usd'] ??
+                  cita['precio'] ??
+                  cita['monto_usd'] ??
+                  '0')
+              .toString(),
+        ) ??
+        0.0;
+
+    final tasaCita = double.tryParse((cita['tasa_bcv'] ?? '0').toString()) ?? 0.0;
+
+    final Map cuentaAdaptada = {
+      if (cuentaCobrarId > 0) 'id': cuentaCobrarId,
+      if (cuentaCobrarId > 0) 'cuenta_id': cuentaCobrarId,
+      'cita_id': cId,
+      'es_prepago_cita': true,
+      'medico_nombre': nomMed.isNotEmpty ? nomMed : 'Consultorio Médico',
+      'descripcion': fechaFmt.isNotEmpty
+          ? 'Prepago de cita ($fechaFmt) · $procedimiento'
+          : 'Prepago de cita · $procedimiento',
+      'cantidad_cuotas': 1,
+      'cuotas_semanales': 1,
+      'monto_total_usd': totalUsd,
+      'monto_cuota_usd': totalUsd,
+      'saldo_pendiente_usd': totalUsd,
+      if (tasaCita > 1.0) 'tasa_bcv': tasaCita,
+      if (cita['metodos_cobro_medico'] != null)
+        'metodos_cobro_medico': cita['metodos_cobro_medico'],
+    };
+
+    return showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ModalRegistrarPago(
+        cuenta: cuentaAdaptada,
+        pacienteId: pacienteId,
+        tasaBcvFallback: tasaCita > 1.0 ? tasaCita : tasaBcvFallback,
+        datosPagoMedicoExtra: datosPagoMedicoExtra,
+        cuotaPreseleccionada: 1,
+        citaId: cId,
+        esPrepagoCita: true,
         fmtFechaDdMmYyyy: fmtFechaDdMmYyyy,
         fmtFechaIso: fmtFechaIso,
         onPagoEnviado: onPagoEnviado,
@@ -87,6 +188,8 @@ class ModalRegistrarPago extends StatefulWidget {
 
 class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
   late final int _cuentaId;
+  late final int _citaId;
+  late final bool _esPrepagoCita;
   late final String _medicoNombre;
   late final String _descripcion;
   late final int _cuotasTotal;
@@ -111,21 +214,39 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
   String? _comprobanteNombre;
   bool _enviando = false;
 
+  String _fmtDdMmYyyy(String raw) =>
+      (widget.fmtFechaDdMmYyyy ?? ModalRegistrarPago._defaultFmtFechaDdMmYyyy)(raw);
+
+  String _fmtIso(DateTime d) =>
+      (widget.fmtFechaIso ?? ModalRegistrarPago._defaultFmtFechaIso)(d);
+
   @override
   void initState() {
     super.initState();
     final c = widget.cuenta;
     _cuentaId = int.tryParse((c['id'] ?? c['cuenta_id'] ?? '0').toString()) ?? 0;
+    _citaId = widget.citaId ??
+        (int.tryParse((c['cita_id'] ?? '0').toString()) ?? 0);
+
+    _esPrepagoCita = widget.esPrepagoCita ||
+        c['es_prepago_cita'] == true ||
+        c['es_prepago_cita']?.toString() == '1' ||
+        (_citaId > 0 && _cuentaId <= 0);
+
     _medicoNombre =
         (c['medico_nombre'] ?? c['especialista'] ?? 'Consultorio Médico').toString();
-    _descripcion =
-        (c['descripcion'] ?? c['concepto'] ?? 'Servicio financiado').toString();
+    _descripcion = (c['descripcion'] ??
+            c['concepto'] ??
+            (_esPrepagoCita ? 'Prepago de cita médica' : 'Servicio financiado'))
+        .toString();
 
-    _cuotasTotal = (int.tryParse(
-              (c['cantidad_cuotas'] ?? c['cuotas_semanales'] ?? '1').toString(),
-            ) ??
-            1)
-        .clamp(1, 520);
+    _cuotasTotal = _esPrepagoCita
+        ? 1
+        : (int.tryParse(
+                  (c['cantidad_cuotas'] ?? c['cuotas_semanales'] ?? '1').toString(),
+                ) ??
+                1)
+            .clamp(1, 520);
 
     final cuotaRaw =
         double.tryParse((c['monto_cuota_usd'] ?? c['monto_cuota'] ?? '0').toString()) ??
@@ -133,31 +254,49 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
     final totalRaw = double.tryParse(
           (c['monto_total_usd'] ??
                   c['monto_total'] ??
+                  c['total_usd'] ??
                   c['debe'] ??
                   c['debe_usd'] ??
                   '0')
               .toString(),
         ) ??
         0.0;
-    _montoCuotaBase = cuotaRaw > 0
-        ? cuotaRaw
-        : (totalRaw > 0 ? totalRaw / _cuotasTotal : 0.0);
+
+    _montoCuotaBase = _esPrepagoCita
+        ? (totalRaw > 0 ? totalRaw : cuotaRaw)
+        : (cuotaRaw > 0
+            ? cuotaRaw
+            : (totalRaw > 0 ? totalRaw / _cuotasTotal : 0.0));
 
     final rawSaldo = c['saldo_pendiente_usd'] ?? c['saldo'] ?? c['saldo_usd'];
-    _saldoUsd = rawSaldo != null && rawSaldo.toString().trim().isNotEmpty
-        ? (double.tryParse(rawSaldo.toString()) ?? 0.0)
-        : (totalRaw > 0 ? totalRaw : (_montoCuotaBase * _cuotasTotal));
+    _saldoUsd = _esPrepagoCita
+        ? (totalRaw > 0 ? totalRaw : _montoCuotaBase)
+        : (rawSaldo != null && rawSaldo.toString().trim().isNotEmpty
+            ? (double.tryParse(rawSaldo.toString()) ?? 0.0)
+            : (totalRaw > 0 ? totalRaw : (_montoCuotaBase * _cuotasTotal)));
 
     final tasaCuenta = double.tryParse((c['tasa_bcv'] ?? '0').toString()) ?? 0.0;
     _tasaAplicar = tasaCuenta > 1.0
         ? tasaCuenta
         : (widget.tasaBcvFallback > 0 ? widget.tasaBcvFallback : 1.0);
 
-    _cuotasReportables = _construirCuotasReportables(c);
-    _cuotaElegida = widget.cuotaPreseleccionada ??
-        (_cuotasReportables.isNotEmpty
-            ? (int.tryParse(_cuotasReportables.first['cuota_numero'].toString()) ?? 1)
-            : 1);
+    _cuotasReportables = _esPrepagoCita
+        ? [
+            {
+              'cuota_numero': 1,
+              'monto_usd': _saldoUsd,
+              'fecha_vencimiento': '',
+              'estatus': 'pendiente',
+            }
+          ]
+        : _construirCuotasReportables(c);
+
+    _cuotaElegida = _esPrepagoCita
+        ? 1
+        : (widget.cuotaPreseleccionada ??
+            (_cuotasReportables.isNotEmpty
+                ? (int.tryParse(_cuotasReportables.first['cuota_numero'].toString()) ?? 1)
+                : 1));
 
     _metodosMedico = _normalizarMetodosCobroMedico(c, widget.datosPagoMedicoExtra);
     _indiceMetodo = 0;
@@ -179,7 +318,7 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
   }
 
   List _construirCuotasReportables(Map cuenta) {
-    final mapaCronograma = <int, Map>{};
+    final Map mapaCronograma = {};
     if (cuenta['cronograma_cuotas'] is List) {
       for (final raw in cuenta['cronograma_cuotas']) {
         if (raw is Map) {
@@ -189,7 +328,7 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
       }
     }
 
-    final cuotasNoDisponibles = <int>{};
+    final Set cuotasNoDisponibles = {};
     if (cuenta['reportes_pagos'] is Iterable) {
       for (final r in cuenta['reportes_pagos']) {
         if (r is Map) {
@@ -202,9 +341,9 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
       }
     }
 
-    final salida = [];
+    final List salida = [];
     for (int i = 1; i <= _cuotasTotal; i++) {
-      final baseItem = mapaCronograma[i] ?? <String, dynamic>{};
+      final Map baseItem = mapaCronograma[i] is Map ? mapaCronograma[i] : {};
       final est = (baseItem['estatus'] ??
               (cuotasNoDisponibles.contains(i) ? 'por_verificar' : 'pendiente'))
           .toString();
@@ -223,6 +362,9 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
   }
 
   double _obtenerMontoUsdDeCuota(int numCuota) {
+    if (_esPrepagoCita) {
+      return _saldoUsd > 0 ? _saldoUsd : _montoCuotaBase;
+    }
     for (final c in _cuotasReportables) {
       if ((int.tryParse((c['cuota_numero'] ?? 0).toString()) ?? 0) == numCuota) {
         final m = double.tryParse((c['monto_usd'] ?? '0').toString()) ?? 0.0;
@@ -239,7 +381,7 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
   }
 
   List _normalizarMetodosCobroMedico(Map cuenta, Map? cfgExtra) {
-    final salida = [];
+    final List salida = [];
 
     dynamic decodificarSiJson(dynamic val) {
       if (val is String) {
@@ -302,15 +444,28 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
       }
     }
 
-    final metaMap = decodificarSiJson(cfgExtra?['meta']);
-    final rawFuente = cuenta['metodos_cobro_medico'] ??
-        cuenta['metodos_cobro'] ??
-        cfgExtra?['metodos_cobro'] ??
-        cfgExtra?['metodos_pago'] ??
-        (metaMap is Map ? metaMap['metodos_cobro'] : null) ??
-        cfgExtra;
+    dynamic buscarListaMetodos(dynamic contenedor) {
+      final dec = decodificarSiJson(contenedor);
+      if (dec is List && dec.isNotEmpty) return dec;
+      if (dec is Map) {
+        for (final k in ['metodos_cobro', 'metodos_cobro_medico', 'metodos_pago']) {
+          if (dec.containsKey(k) && dec[k] != null) {
+            final sub = decodificarSiJson(dec[k]);
+            if (sub is List && sub.isNotEmpty) return sub;
+            if (sub is Map && sub.isNotEmpty) return sub;
+          }
+        }
+        for (final subKey in ['meta', 'perfil', 'medico', 'datos_pago']) {
+          if (dec[subKey] != null) {
+            final hallado = buscarListaMetodos(dec[subKey]);
+            if (hallado != null) return hallado;
+          }
+        }
+      }
+      return null;
+    }
 
-    final raw = decodificarSiJson(rawFuente);
+    final raw = buscarListaMetodos(cuenta) ?? buscarListaMetodos(cfgExtra);
 
     if (raw is List) {
       for (final item in raw) {
@@ -325,10 +480,10 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
           final banco = (item['banco'] ?? item['entidad'] ?? '').toString().trim();
           final docTipo =
               (item['doc_tipo'] ?? item['tipo_documento'] ?? '').toString().trim();
-          final lineas = <String>[];
+          final List lineas = [];
           if (banco.isNotEmpty) lineas.add('Banco: $banco');
 
-          const etiquetas = <String, String>{
+          const Map etiquetas = {
             'telefono': 'Teléfono',
             'pago_movil_telefono': 'Teléfono',
             'cuenta': 'Cuenta',
@@ -387,7 +542,7 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
         if (v is Map) {
           if (!estaHabilitado(v)) return;
           final banco = (v['banco'] ?? v['banco_nombre'] ?? '').toString();
-          final lineas = <String>[];
+          final List lineas = [];
           if (banco.trim().isNotEmpty) lineas.add('Banco: ${banco.trim()}');
           v.forEach((subK, subV) {
             final sk = subK.toString();
@@ -570,6 +725,15 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
     final montoIngresado =
         double.tryParse(_montoCtrl.text.trim().replaceAll(',', '.')) ?? 0.0;
 
+    if (_cuentaId <= 0 && _citaId <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se identificó la cuenta ni la cita asociada al pago.'),
+        ),
+      );
+      return;
+    }
+
     if (ref.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Por favor ingresa el número de referencia del pago.')),
@@ -589,11 +753,13 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
       final metodoActual =
           _metodosMedico[_indiceMetodo.clamp(0, _metodosMedico.length - 1)];
 
-      final payload = {
-        'cuenta_id': _cuentaId,
+      final Map payload = {
+        if (_cuentaId > 0) 'cuenta_id': _cuentaId,
+        if (_citaId > 0) 'cita_id': _citaId,
+        if (_esPrepagoCita) 'es_prepago_cita': true,
         'paciente_id': widget.pacienteId,
-        'cuota_numero': valorCuotaDropdown,
-        'fecha_pago': widget.fmtFechaIso(_fechaOperacion),
+        'cuota_numero': _esPrepagoCita ? 1 : valorCuotaDropdown,
+        'fecha_pago': _fmtIso(_fechaOperacion),
         'metodo_pago': metodoActual['titulo'] ?? 'Pago Móvil',
         'banco_destino': requiereBanco ? bancoFinal : '',
         'referencia': ref,
@@ -626,7 +792,9 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
           content: Text(
             (body is Map ? body['mensaje']?.toString() : null) ??
                 (ok
-                    ? 'Pago reportado correctamente.'
+                    ? (_esPrepagoCita
+                        ? 'Prepago de cita reportado correctamente. Queda pendiente por verificación.'
+                        : 'Pago reportado correctamente.')
                     : 'No se pudo enviar el reporte de pago.'),
           ),
         ),
@@ -664,31 +832,43 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
         ? montoIngresado
         : (montoIngresado * _tasaAplicar);
 
-    final idsDisponibles = _cuotasReportables
+    final List<int> idsDisponibles = _cuotasReportables
         .map((c) => int.tryParse(c['cuota_numero'].toString()) ?? 1)
         .toList();
-    final valorCuotaDropdown = idsDisponibles.isEmpty
-        ? _cuotaElegida
-        : (idsDisponibles.contains(_cuotaElegida)
+    final valorCuotaDropdown = _esPrepagoCita
+        ? 1
+        : (idsDisponibles.isEmpty
             ? _cuotaElegida
-            : idsDisponibles.first);
+            : (idsDisponibles.contains(_cuotaElegida)
+                ? _cuotaElegida
+                : idsDisponibles.first));
 
-    final opcionesBanco = _kBancosVenezuela
+    final List<String> opcionesBanco = _kBancosVenezuela
         .map((b) => '${b['codigo']} - ${b['nombre']}')
         .toList();
     final bancoFinal = opcionesBanco.contains(_bancoSeleccionado)
         ? _bancoSeleccionado
         : opcionesBanco.first;
 
+    int pasoActual = 1;
+    String etiquetaPaso() => '${pasoActual++}.';
+
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       title: Row(
         children: [
-          Icon(Icons.upload_file_outlined, color: tema.primary),
+          Icon(
+            _esPrepagoCita
+                ? Icons.payments_outlined
+                : Icons.upload_file_outlined,
+            color: tema.primary,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Reportar Pago de Cuota',
+              _esPrepagoCita
+                  ? 'Prepagar Cita (Pago Completo 1/1)'
+                  : 'Reportar Pago de Cuota',
               style: TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.bold,
@@ -715,18 +895,48 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      _medicoNombre,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _medicoNombre,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                        if (_esPrepagoCita)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tema.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Contado · Cuota 1/1',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: tema.primary,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     Text(
                       _descripcion,
                       style: TextStyle(fontSize: 12.5, color: tema.textSecondary),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     Text(
-                      'Saldo pendiente: \$${_saldoUsd.toStringAsFixed(2)} USD · Tasa BCV: Bs. ${_tasaAplicar.toStringAsFixed(4)}',
+                      _esPrepagoCita
+                          ? 'Total cita: \$${_saldoUsd.toStringAsFixed(2)} USD (Bs. ${(_saldoUsd * _tasaAplicar).toStringAsFixed(2)}) · Tasa BCV: Bs. ${_tasaAplicar.toStringAsFixed(4)}'
+                          : 'Saldo pendiente: \$${_saldoUsd.toStringAsFixed(2)} USD · Tasa BCV: Bs. ${_tasaAplicar.toStringAsFixed(4)}',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -737,10 +947,10 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
                 ),
               ),
               const SizedBox(height: 14),
-              if (_cuotasReportables.isNotEmpty) ...[
-                const Text(
-                  '1. Selecciona la cuota a reportar',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+              if (!_esPrepagoCita && _cuotasReportables.isNotEmpty) ...[
+                Text(
+                  '${etiquetaPaso()} Selecciona la cuota a reportar',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
                 DropdownButtonFormField<int>(
@@ -759,7 +969,7 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
                     final mUsd = double.tryParse((c['monto_usd'] ?? '0').toString()) ?? 0.0;
                     final vencRaw = (c['fecha_vencimiento'] ?? '').toString();
                     final vencTxt = vencRaw.isNotEmpty
-                        ? ' (Vence: ${widget.fmtFechaDdMmYyyy(vencRaw)})'
+                        ? ' (Vence: ${_fmtDdMmYyyy(vencRaw)})'
                         : '';
                     final est = (c['estatus'] ?? '').toString();
                     return DropdownMenuItem<int>(
@@ -784,9 +994,9 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
                 ),
                 const SizedBox(height: 12),
               ],
-              const Text(
-                '2. Método de cobro configurado por el especialista',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+              Text(
+                '${etiquetaPaso()} Método de cobro configurado por el especialista',
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 6),
               DropdownButtonFormField<int>(
@@ -905,9 +1115,11 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                '3. Moneda y monto transferido',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+              Text(
+                _esPrepagoCita
+                    ? '${etiquetaPaso()} Moneda y monto fijo del prepago (100%)'
+                    : '${etiquetaPaso()} Moneda y monto transferido',
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 6),
               Row(
@@ -943,13 +1155,28 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
               TextField(
                 controller: _montoCtrl,
                 enabled: !_enviando,
+                readOnly: _esPrepagoCita,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
+                onChanged: _esPrepagoCita ? null : (_) => setState(() {}),
                 decoration: InputDecoration(
-                  labelText: _monedaPagada == 'BS'
-                      ? 'Monto pagado en Bolívares (Bs)'
-                      : 'Monto pagado en Dólares (\$ USD)',
+                  labelText: _esPrepagoCita
+                      ? (_monedaPagada == 'BS'
+                          ? 'Monto fijo total en Bolívares (Bs)'
+                          : 'Monto fijo total en Dólares (\$ USD)')
+                      : (_monedaPagada == 'BS'
+                          ? 'Monto pagado en Bolívares (Bs)'
+                          : 'Monto pagado en Dólares (\$ USD)'),
                   prefixText: _monedaPagada == 'BS' ? 'Bs. ' : '\$ ',
+                  suffixIcon: _esPrepagoCita
+                      ? Tooltip(
+                          message: 'El prepago de cita cubre el 100% en 1 sola cuota',
+                          child: Icon(
+                            Icons.lock_outline,
+                            size: 18,
+                            color: tema.textSecondary,
+                          ),
+                        )
+                      : null,
                   filled: true,
                   fillColor: tema.background,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -997,7 +1224,7 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
                             }
                           },
                     icon: const Icon(Icons.calendar_today, size: 16),
-                    label: Text(widget.fmtFechaDdMmYyyy(widget.fmtFechaIso(_fechaOperacion))),
+                    label: Text(_fmtDdMmYyyy(_fmtIso(_fechaOperacion))),
                   ),
                 ],
               ),
@@ -1075,7 +1302,11 @@ class _ModalRegistrarPagoState extends State<ModalRegistrarPago> {
               ? null
               : () => _enviarReporte(valorCuotaDropdown, bancoFinal, requiereBanco),
           icon: const Icon(Icons.send_outlined, size: 17),
-          label: Text(_enviando ? 'Enviando...' : 'Enviar Reporte'),
+          label: Text(
+            _enviando
+                ? 'Enviando...'
+                : (_esPrepagoCita ? 'Reportar Prepago' : 'Enviar Reporte'),
+          ),
         ),
       ],
     );

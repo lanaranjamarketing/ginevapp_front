@@ -7,11 +7,11 @@ import '../../core/connectivity_service.dart';
 import '../../core/offline_database_service.dart';
 import '../../core/theme_service.dart';
 import 'cuentas_por_pagar_paciente.dart';
-import 'modal_registrar_pago.dart';
 import 'pagos_paciente.dart';
+import 'modal_registrar_pago.dart';
 
 class FinanzasPacienteTab extends StatefulWidget {
-  final Map usuario;
+  final Map<dynamic, dynamic> usuario;
 
   const FinanzasPacienteTab({super.key, required this.usuario});
 
@@ -25,9 +25,9 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
   bool _modoOffline = false;
   String _seccionActiva = 'cuentas_por_pagar';
 
-  var _cuentasPorPagar = [];
-  var _pagos = [];
-  final Map<int, Map<String, dynamic>> _datosPagoPorMedico = {};
+  List<dynamic> _cuentasPorPagar = <dynamic>[];
+  List<dynamic> _pagos = <dynamic>[];
+  final Map<int, Map<String, dynamic>> _datosPagoPorMedico = <int, Map<String, dynamic>>{};
   double _tasaBcv = 1.0;
 
   String _filtroPeriodo = 'todos';
@@ -36,7 +36,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}';
   DateTime _fechaInicio = DateTime.now();
   DateTime _fechaFin = DateTime.now();
-  final _buscadorCtrl = TextEditingController();
+  final TextEditingController _buscadorCtrl = TextEditingController();
 
   int get _pacienteId {
     return int.tryParse(
@@ -101,14 +101,17 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
         if (decoded is Map) {
           final tasa = double.tryParse((decoded['tasa_bcv'] ?? '1').toString()) ?? 1.0;
           if (tasa > 0) _tasaBcv = tasa;
-          if (decoded['cuentas_por_pagar'] is List) {
-            _cuentasPorPagar = List.from(decoded['cuentas_por_pagar']);
+          final cxcRaw = decoded['cuentas_por_pagar'];
+          if (cxcRaw is Iterable) {
+            _cuentasPorPagar = List<dynamic>.from(cxcRaw);
           }
-          if (decoded['pagos'] is List) {
-            _pagos = List.from(decoded['pagos']);
+          final pagosRaw = decoded['pagos'];
+          if (pagosRaw is Iterable) {
+            _pagos = List<dynamic>.from(pagosRaw);
           }
-          if (decoded['datos_pago_medico'] is Map) {
-            (decoded['datos_pago_medico'] as Map).forEach((k, v) {
+          final datosMedicoRaw = decoded['datos_pago_medico'];
+          if (datosMedicoRaw is Map) {
+            datosMedicoRaw.forEach((k, v) {
               final mid = int.tryParse(k.toString()) ?? 0;
               if (mid > 0 && v is Map) {
                 _datosPagoPorMedico[mid] = Map<String, dynamic>.from(v);
@@ -122,30 +125,30 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     return false;
   }
 
-  Future _cargarCuentasPaciente() async {
+  Future<dynamic> _cargarCuentasPaciente() async {
     try {
       final uri = Uri.parse('${ApiService.baseUrl}/finanzas/cuentas-por-cobrar')
           .replace(queryParameters: {'paciente_id': _pacienteId.toString()});
       final resp = await http.get(uri);
       if (resp.statusCode == 200) return jsonDecode(resp.body);
     } catch (_) {}
-    return {'status': 'fallback', 'data': []};
+    return {'status': 'fallback', 'data': <dynamic>[]};
   }
 
-  Future _cargarMovimientosPaciente() async {
+  Future<dynamic> _cargarMovimientosPaciente() async {
     try {
       final uri = Uri.parse('${ApiService.baseUrl}/finanzas')
           .replace(queryParameters: {'paciente_id': _pacienteId.toString()});
       final resp = await http.get(uri);
       if (resp.statusCode == 200) return jsonDecode(resp.body);
     } catch (_) {}
-    return {'status': 'fallback', 'data': []};
+    return {'status': 'fallback', 'data': <dynamic>[]};
   }
 
   Future<void> _cargarDatosPagoMedico(int medicoId) async {
     if (medicoId <= 0) return;
 
-    final endpoints = [
+    final endpoints = <Uri>[
       Uri.parse('${ApiService.baseUrl}/medico/datos-pago').replace(
         queryParameters: {'medico_id': medicoId.toString()},
       ),
@@ -162,14 +165,14 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           if (body is Map && body['status'] == 'success' && body['data'] is Map) {
             final data = Map<String, dynamic>.from(body['data']);
             final actual = _datosPagoPorMedico[medicoId] ?? <String, dynamic>{};
-            _datosPagoPorMedico[medicoId] = {...actual, ...data};
+            _datosPagoPorMedico[medicoId] = <String, dynamic>{...actual, ...data};
           }
         }
       } catch (_) {}
     }
   }
 
-  Future _cargarTodo({bool esCargaInicial = false}) async {
+  Future<void> _cargarTodo({bool esCargaInicial = false}) async {
     if (!mounted) return;
     setState(() {
       _cargando = true;
@@ -196,7 +199,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       return;
     }
 
-    final results = await Future.wait([
+    final results = await Future.wait<dynamic>([
       ApiService.obtenerTasaBcvActual(),
       _cargarCuentasPaciente(),
       _cargarMovimientosPaciente(),
@@ -222,12 +225,12 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           ? resCxc['data']
           : (resCxc['data'] is Map && resCxc['data']['cuentas'] is Iterable
               ? resCxc['data']['cuentas']
-              : []);
-      _cuentasPorPagar = List.from(fuente);
+              : <dynamic>[]);
+      _cuentasPorPagar = List<dynamic>.from(fuente as Iterable);
     }
 
     if (resMov is Map && resMov['status'] == 'success' && resMov['data'] is Iterable) {
-      final todos = List.from(resMov['data']);
+      final todos = List<dynamic>.from(resMov['data'] as Iterable);
       _pagos = todos.where((raw) {
         if (raw is! Map) return false;
         final concepto = (raw['concepto'] ?? '').toString().toLowerCase();
@@ -247,7 +250,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       }
     }
     if (medicoIds.isNotEmpty) {
-      await Future.wait(medicoIds.map((mid) => _cargarDatosPagoMedico(mid)));
+      await Future.wait<void>(medicoIds.map((mid) => _cargarDatosPagoMedico(mid)));
     }
 
     await _guardarSnapshotFinanzasPaciente();
@@ -260,7 +263,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     });
   }
 
-  Map _extraerValoresCuenta(Map item) {
+  Map<String, dynamic> _extraerValoresCuenta(Map<dynamic, dynamic> item) {
     final cuotas = (int.tryParse(
                 (item['cantidad_cuotas'] ?? item['cuotas_semanales'] ?? '1').toString()) ??
             1)
@@ -331,7 +334,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       cuotasPagadasCalc = ((abonosUsd + 0.01) / montoCuotaUsd).floor().clamp(0, cuotas);
     }
 
-    return {
+    return <String, dynamic>{
       'total_usd': totalUsd,
       'abonos_usd': abonosUsd,
       'saldo_usd': saldoUsd,
@@ -341,8 +344,8 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     };
   }
 
-  Iterable _obtenerPagosDeCuenta(Map cuenta) {
-    final lista = [];
+  List<dynamic> _obtenerPagosDeCuenta(Map<dynamic, dynamic> cuenta) {
+    final lista = <dynamic>[];
 
     final reportes = cuenta['reportes_pagos'];
     if (reportes is Iterable) {
@@ -355,7 +358,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           final metodo = (r['metodo_pago'] ?? 'Pago').toString();
           final ref = (r['referencia'] ?? '').toString();
           final estatus = (r['estatus'] ?? 'por_verificar').toString();
-          lista.add({
+          lista.add(<String, dynamic>{
             'fecha': (r['fecha_pago'] ?? r['fecha_creacion'] ?? '').toString(),
             'concepto':
                 'Cuota $cuotaNum/$totalCuotas · $metodo${ref.isNotEmpty ? ' (Ref: $ref)' : ''}',
@@ -380,7 +383,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           final mBs = double.tryParse(
                   (p['monto_bs'] ?? p['haber_bs'] ?? p['debe_bs'] ?? '0').toString()) ??
               (mUsd * _tasaBcv);
-          lista.add({
+          lista.add(<String, dynamic>{
             'fecha': (p['fecha'] ?? p['fecha_pago'] ?? p['created_at'] ?? '').toString(),
             'concepto':
                 (p['concepto'] ?? p['descripcion'] ?? p['referencia'] ?? 'Abono registrado')
@@ -417,7 +420,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           final mBs = double.tryParse((raw['debe_bs'] ?? raw['haber_bs'] ?? '0').toString()) ??
               (mUsd * _tasaBcv);
           if (mUsd > 0) {
-            lista.add({
+            lista.add(<String, dynamic>{
               'fecha': (raw['fecha'] ?? '').toString(),
               'concepto': con,
               'monto_usd': mUsd,
@@ -446,7 +449,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     return soloFecha;
   }
 
-  bool _cumpleFiltro(Map m) {
+  bool _cumpleFiltro(Map<dynamic, dynamic> m) {
     final q = _buscadorCtrl.text.trim().toLowerCase();
     final diaStr = _fmtFechaIso(_fechaDia);
     final iniStr = _fmtFechaIso(_fechaInicio);
@@ -471,10 +474,13 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     return true;
   }
 
-  Future<void> _abrirModalReportarPago(Map cuenta, {int? cuotaPreseleccionada}) async {
+  Future<void> _abrirModalReportarPago(
+    Map<dynamic, dynamic> cuenta, {
+    int? cuotaPreseleccionada,
+  }) async {
     final hayRed = await ConnectivityService.instance.verificarConexionReal();
+    if (!mounted) return;
     if (!hayRed) {
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -510,17 +516,17 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
 
     final cxpFiltradas = _cuentasPorPagar.where((raw) {
       if (raw is! Map) return false;
-      return _cumpleFiltro(Map.from(raw));
+      return _cumpleFiltro(Map<dynamic, dynamic>.from(raw));
     }).toList();
 
     final pagosFiltrados = _pagos.where((raw) {
       if (raw is! Map) return false;
-      return _cumpleFiltro(Map.from(raw));
+      return _cumpleFiltro(Map<dynamic, dynamic>.from(raw));
     }).toList();
 
     double totFinanciadoUsd = 0, totAbonadoUsd = 0, totPorPagarUsd = 0;
     for (final raw in cxpFiltradas) {
-      final vals = _extraerValoresCuenta(Map.from(raw as Map));
+      final vals = _extraerValoresCuenta(Map<dynamic, dynamic>.from(raw as Map));
       totFinanciadoUsd += (vals['total_usd'] as num?)?.toDouble() ?? 0.0;
       totAbonadoUsd += (vals['abonos_usd'] as num?)?.toDouble() ?? 0.0;
       totPorPagarUsd += (vals['saldo_usd'] as num?)?.toDouble() ?? 0.0;
@@ -529,7 +535,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     double totPagosHistoricoUsd = 0;
     double totPagosHistoricoBs = 0;
     for (final raw in pagosFiltrados) {
-      final m = Map.from(raw as Map);
+      final m = Map<dynamic, dynamic>.from(raw as Map);
       final usd = double.tryParse((m['debe'] ?? m['haber'] ?? '0').toString()) ?? 0.0;
       final bs = double.tryParse((m['debe_bs'] ?? '0').toString()) ?? (usd * _tasaBcv);
       totPagosHistoricoUsd += usd;
@@ -618,7 +624,6 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           ),
         ),
         const SizedBox(height: 14),
-
         Wrap(
           spacing: 10,
           runSpacing: 10,
@@ -640,7 +645,6 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           ],
         ),
         const SizedBox(height: 16),
-
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -658,7 +662,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
               SizedBox(
                 width: 245,
                 child: DropdownButtonFormField<String>(
-                  value: _filtroPeriodo,
+                  initialValue: _filtroPeriodo,
                   isExpanded: true,
                   isDense: true,
                   decoration: InputDecoration(
@@ -776,7 +780,6 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           ),
         ),
         const SizedBox(height: 18),
-
         if (_cargando && _cargandoInicial)
           Center(
             child: Padding(
