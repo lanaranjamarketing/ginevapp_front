@@ -7,11 +7,11 @@ import '../../core/connectivity_service.dart';
 import '../../core/offline_database_service.dart';
 import '../../core/theme_service.dart';
 import 'cuentas_por_pagar_paciente.dart';
-import 'pagos_paciente.dart';
 import 'modal_registrar_pago.dart';
+import 'pagos_paciente.dart';
 
 class FinanzasPacienteTab extends StatefulWidget {
-  final Map<dynamic, dynamic> usuario;
+  final Map usuario;
 
   const FinanzasPacienteTab({super.key, required this.usuario});
 
@@ -25,9 +25,9 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
   bool _modoOffline = false;
   String _seccionActiva = 'cuentas_por_pagar';
 
-  List<dynamic> _cuentasPorPagar = <dynamic>[];
-  List<dynamic> _pagos = <dynamic>[];
-  final Map<int, Map<String, dynamic>> _datosPagoPorMedico = <int, Map<String, dynamic>>{};
+  List _cuentasPorPagar = [];
+  List _pagos = [];
+  final Map _datosPagoPorMedico = {};
   double _tasaBcv = 1.0;
 
   String _filtroPeriodo = 'todos';
@@ -36,7 +36,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}';
   DateTime _fechaInicio = DateTime.now();
   DateTime _fechaFin = DateTime.now();
-  final TextEditingController _buscadorCtrl = TextEditingController();
+  final _buscadorCtrl = TextEditingController();
 
   int get _pacienteId {
     return int.tryParse(
@@ -66,7 +66,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
   Future<void> _guardarSnapshotFinanzasPaciente() async {
     if (kIsWeb || _pacienteId <= 0) return;
     try {
-      final datosPagoSerializables = <String, dynamic>{};
+      final Map datosPagoSerializables = {};
       _datosPagoPorMedico.forEach((k, v) {
         datosPagoSerializables[k.toString()] = v;
       });
@@ -103,11 +103,11 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           if (tasa > 0) _tasaBcv = tasa;
           final cxcRaw = decoded['cuentas_por_pagar'];
           if (cxcRaw is Iterable) {
-            _cuentasPorPagar = List<dynamic>.from(cxcRaw);
+            _cuentasPorPagar = List.from(cxcRaw);
           }
           final pagosRaw = decoded['pagos'];
           if (pagosRaw is Iterable) {
-            _pagos = List<dynamic>.from(pagosRaw);
+            _pagos = List.from(pagosRaw);
           }
           final datosMedicoRaw = decoded['datos_pago_medico'];
           if (datosMedicoRaw is Map) {
@@ -125,30 +125,30 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     return false;
   }
 
-  Future<dynamic> _cargarCuentasPaciente() async {
+  Future _cargarCuentasPaciente() async {
     try {
       final uri = Uri.parse('${ApiService.baseUrl}/finanzas/cuentas-por-cobrar')
           .replace(queryParameters: {'paciente_id': _pacienteId.toString()});
       final resp = await http.get(uri);
       if (resp.statusCode == 200) return jsonDecode(resp.body);
     } catch (_) {}
-    return {'status': 'fallback', 'data': <dynamic>[]};
+    return {'status': 'fallback', 'data': []};
   }
 
-  Future<dynamic> _cargarMovimientosPaciente() async {
+  Future _cargarMovimientosPaciente() async {
     try {
       final uri = Uri.parse('${ApiService.baseUrl}/finanzas')
           .replace(queryParameters: {'paciente_id': _pacienteId.toString()});
       final resp = await http.get(uri);
       if (resp.statusCode == 200) return jsonDecode(resp.body);
     } catch (_) {}
-    return {'status': 'fallback', 'data': <dynamic>[]};
+    return {'status': 'fallback', 'data': []};
   }
 
   Future<void> _cargarDatosPagoMedico(int medicoId) async {
     if (medicoId <= 0) return;
 
-    final endpoints = <Uri>[
+    final endpoints = [
       Uri.parse('${ApiService.baseUrl}/medico/datos-pago').replace(
         queryParameters: {'medico_id': medicoId.toString()},
       ),
@@ -164,15 +164,83 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           final body = jsonDecode(resp.body);
           if (body is Map && body['status'] == 'success' && body['data'] is Map) {
             final data = Map<String, dynamic>.from(body['data']);
-            final actual = _datosPagoPorMedico[medicoId] ?? <String, dynamic>{};
-            _datosPagoPorMedico[medicoId] = <String, dynamic>{...actual, ...data};
+            final Map actual =
+                _datosPagoPorMedico[medicoId] is Map ? _datosPagoPorMedico[medicoId] : {};
+            _datosPagoPorMedico[medicoId] = {...actual, ...data};
           }
         }
       } catch (_) {}
     }
   }
 
-  Future<void> _cargarTodo({bool esCargaInicial = false}) async {
+  Map _enriquecerPagoConCuenta(Map pago) {
+    final enriquecido = Map<String, dynamic>.from(pago);
+    final cuentaIdStr =
+        (enriquecido['cuenta_id'] ?? enriquecido['cuenta_por_cobrar_id'] ?? '')
+            .toString()
+            .trim();
+    final citaIdStr = (enriquecido['cita_id'] ?? '').toString().trim();
+
+    Map? cuentaMatch;
+    for (final rawC in _cuentasPorPagar) {
+      if (rawC is! Map) continue;
+      final cid = (rawC['id'] ?? rawC['cuenta_id'] ?? '').toString().trim();
+      final citid = (rawC['cita_id'] ?? '').toString().trim();
+      if ((cuentaIdStr.isNotEmpty && cid == cuentaIdStr) ||
+          (citaIdStr.isNotEmpty && citid == citaIdStr)) {
+        cuentaMatch = rawC;
+        break;
+      }
+    }
+
+    if (cuentaMatch != null) {
+      enriquecido['medico_nombre'] ??=
+          cuentaMatch['medico_nombre'] ?? cuentaMatch['especialista'];
+      enriquecido['plan_descripcion'] ??=
+          cuentaMatch['descripcion'] ?? cuentaMatch['concepto'];
+      enriquecido['factura_url'] ??= cuentaMatch['factura_url'] ??
+          cuentaMatch['factura_pdf'] ??
+          cuentaMatch['url_factura'];
+      enriquecido['numero_factura'] ??=
+          cuentaMatch['numero_factura'] ?? cuentaMatch['factura_numero'];
+      enriquecido['factura_id'] ??= cuentaMatch['factura_id'];
+
+      final reportes = cuentaMatch['reportes_pagos'];
+      if (reportes is Iterable) {
+        final conceptoLower = (enriquecido['concepto'] ?? '').toString().toLowerCase();
+        Map? repMatch;
+        for (final r in reportes) {
+          if (r is! Map) continue;
+          final ref = (r['referencia'] ?? '').toString().trim();
+          if (ref.isNotEmpty && conceptoLower.contains(ref.toLowerCase())) {
+            repMatch = r;
+            break;
+          }
+        }
+        repMatch ??= reportes.whereType().cast().firstWhere(
+              (r) => (r?['estatus'] ?? '').toString() == 'aprobado',
+              orElse: () => null,
+            );
+
+        if (repMatch != null) {
+          enriquecido['comprobante_url'] ??= repMatch['comprobante_url'];
+          enriquecido['comprobante_base64'] ??= repMatch['comprobante_base64'];
+          enriquecido['referencia'] ??= repMatch['referencia'];
+          enriquecido['metodo_pago'] ??= repMatch['metodo_pago'];
+          enriquecido['banco_destino'] ??= repMatch['banco_destino'];
+          enriquecido['cuota_numero'] ??= repMatch['cuota_numero'];
+          enriquecido['total_cuotas'] ??=
+              repMatch['total_cuotas'] ?? cuentaMatch['cantidad_cuotas'];
+          enriquecido['factura_url'] ??= repMatch['factura_url'];
+          enriquecido['numero_factura'] ??= repMatch['numero_factura'];
+        }
+      }
+    }
+
+    return enriquecido;
+  }
+
+  Future _cargarTodo({bool esCargaInicial = false}) async {
     if (!mounted) return;
     setState(() {
       _cargando = true;
@@ -199,7 +267,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       return;
     }
 
-    final results = await Future.wait<dynamic>([
+    final results = await Future.wait([
       ApiService.obtenerTasaBcvActual(),
       _cargarCuentasPaciente(),
       _cargarMovimientosPaciente(),
@@ -225,12 +293,12 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           ? resCxc['data']
           : (resCxc['data'] is Map && resCxc['data']['cuentas'] is Iterable
               ? resCxc['data']['cuentas']
-              : <dynamic>[]);
-      _cuentasPorPagar = List<dynamic>.from(fuente as Iterable);
+              : []);
+      _cuentasPorPagar = List.from(fuente as Iterable);
     }
 
     if (resMov is Map && resMov['status'] == 'success' && resMov['data'] is Iterable) {
-      final todos = List<dynamic>.from(resMov['data'] as Iterable);
+      final todos = List.from(resMov['data'] as Iterable);
       _pagos = todos.where((raw) {
         if (raw is! Map) return false;
         final concepto = (raw['concepto'] ?? '').toString().toLowerCase();
@@ -239,10 +307,10 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
         }
         final mUsd = double.tryParse((raw['debe'] ?? raw['haber'] ?? '0').toString()) ?? 0.0;
         return mUsd > 0;
-      }).toList();
+      }).map((raw) => _enriquecerPagoConCuenta(raw as Map)).toList();
     }
 
-    final medicoIds = <int>{};
+    final Set<int> medicoIds = {};
     for (final raw in _cuentasPorPagar) {
       if (raw is Map) {
         final mid = int.tryParse((raw['medico_id'] ?? '0').toString()) ?? 0;
@@ -250,7 +318,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       }
     }
     if (medicoIds.isNotEmpty) {
-      await Future.wait<void>(medicoIds.map((mid) => _cargarDatosPagoMedico(mid)));
+      await Future.wait(medicoIds.map((mid) => _cargarDatosPagoMedico(mid)));
     }
 
     await _guardarSnapshotFinanzasPaciente();
@@ -263,7 +331,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     });
   }
 
-  Map<String, dynamic> _extraerValoresCuenta(Map<dynamic, dynamic> item) {
+  Map _extraerValoresCuenta(Map item) {
     final cuotas = (int.tryParse(
                 (item['cantidad_cuotas'] ?? item['cuotas_semanales'] ?? '1').toString()) ??
             1)
@@ -334,7 +402,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       cuotasPagadasCalc = ((abonosUsd + 0.01) / montoCuotaUsd).floor().clamp(0, cuotas);
     }
 
-    return <String, dynamic>{
+    return {
       'total_usd': totalUsd,
       'abonos_usd': abonosUsd,
       'saldo_usd': saldoUsd,
@@ -344,8 +412,8 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     };
   }
 
-  List<dynamic> _obtenerPagosDeCuenta(Map<dynamic, dynamic> cuenta) {
-    final lista = <dynamic>[];
+  Iterable _obtenerPagosDeCuenta(Map cuenta) {
+    final List lista = [];
 
     final reportes = cuenta['reportes_pagos'];
     if (reportes is Iterable) {
@@ -358,7 +426,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           final metodo = (r['metodo_pago'] ?? 'Pago').toString();
           final ref = (r['referencia'] ?? '').toString();
           final estatus = (r['estatus'] ?? 'por_verificar').toString();
-          lista.add(<String, dynamic>{
+          lista.add({
             'fecha': (r['fecha_pago'] ?? r['fecha_creacion'] ?? '').toString(),
             'concepto':
                 'Cuota $cuotaNum/$totalCuotas · $metodo${ref.isNotEmpty ? ' (Ref: $ref)' : ''}',
@@ -383,7 +451,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           final mBs = double.tryParse(
                   (p['monto_bs'] ?? p['haber_bs'] ?? p['debe_bs'] ?? '0').toString()) ??
               (mUsd * _tasaBcv);
-          lista.add(<String, dynamic>{
+          lista.add({
             'fecha': (p['fecha'] ?? p['fecha_pago'] ?? p['created_at'] ?? '').toString(),
             'concepto':
                 (p['concepto'] ?? p['descripcion'] ?? p['referencia'] ?? 'Abono registrado')
@@ -420,7 +488,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
           final mBs = double.tryParse((raw['debe_bs'] ?? raw['haber_bs'] ?? '0').toString()) ??
               (mUsd * _tasaBcv);
           if (mUsd > 0) {
-            lista.add(<String, dynamic>{
+            lista.add({
               'fecha': (raw['fecha'] ?? '').toString(),
               'concepto': con,
               'monto_usd': mUsd,
@@ -449,7 +517,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     return soloFecha;
   }
 
-  bool _cumpleFiltro(Map<dynamic, dynamic> m) {
+  bool _cumpleFiltro(Map m) {
     final q = _buscadorCtrl.text.trim().toLowerCase();
     final diaStr = _fmtFechaIso(_fechaDia);
     final iniStr = _fmtFechaIso(_fechaInicio);
@@ -474,10 +542,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     return true;
   }
 
-  Future<void> _abrirModalReportarPago(
-    Map<dynamic, dynamic> cuenta, {
-    int? cuotaPreseleccionada,
-  }) async {
+  Future<void> _abrirModalReportarPago(Map cuenta, {int? cuotaPreseleccionada}) async {
     final hayRed = await ConnectivityService.instance.verificarConexionReal();
     if (!mounted) return;
     if (!hayRed) {
@@ -497,12 +562,15 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
       if (!mounted) return;
     }
 
+    final Map? extraMed =
+        _datosPagoPorMedico[medicoId] is Map ? _datosPagoPorMedico[medicoId] : null;
+
     await ModalRegistrarPago.mostrar(
       context,
       cuenta: cuenta,
       pacienteId: _pacienteId,
       tasaBcvFallback: _tasaBcv,
-      datosPagoMedicoExtra: _datosPagoPorMedico[medicoId],
+      datosPagoMedicoExtra: extraMed,
       cuotaPreseleccionada: cuotaPreseleccionada,
       fmtFechaDdMmYyyy: _fmtFechaDdMmYyyy,
       fmtFechaIso: _fmtFechaIso,
@@ -514,19 +582,24 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
 
+    // Solo mostramos en Cuentas por Pagar aquellas que aún tienen saldo pendiente (> $0.00)
     final cxpFiltradas = _cuentasPorPagar.where((raw) {
       if (raw is! Map) return false;
-      return _cumpleFiltro(Map<dynamic, dynamic>.from(raw));
+      final mapa = Map.from(raw);
+      if (!_cumpleFiltro(mapa)) return false;
+      final vals = _extraerValoresCuenta(mapa);
+      final saldoUsd = (vals['saldo_usd'] as num?)?.toDouble() ?? 0.0;
+      return saldoUsd > 0.009;
     }).toList();
 
     final pagosFiltrados = _pagos.where((raw) {
       if (raw is! Map) return false;
-      return _cumpleFiltro(Map<dynamic, dynamic>.from(raw));
+      return _cumpleFiltro(Map.from(raw));
     }).toList();
 
     double totFinanciadoUsd = 0, totAbonadoUsd = 0, totPorPagarUsd = 0;
     for (final raw in cxpFiltradas) {
-      final vals = _extraerValoresCuenta(Map<dynamic, dynamic>.from(raw as Map));
+      final vals = _extraerValoresCuenta(Map.from(raw as Map));
       totFinanciadoUsd += (vals['total_usd'] as num?)?.toDouble() ?? 0.0;
       totAbonadoUsd += (vals['abonos_usd'] as num?)?.toDouble() ?? 0.0;
       totPorPagarUsd += (vals['saldo_usd'] as num?)?.toDouble() ?? 0.0;
@@ -535,7 +608,7 @@ class _FinanzasPacienteTabState extends State<FinanzasPacienteTab> {
     double totPagosHistoricoUsd = 0;
     double totPagosHistoricoBs = 0;
     for (final raw in pagosFiltrados) {
-      final m = Map<dynamic, dynamic>.from(raw as Map);
+      final m = Map.from(raw as Map);
       final usd = double.tryParse((m['debe'] ?? m['haber'] ?? '0').toString()) ?? 0.0;
       final bs = double.tryParse((m['debe_bs'] ?? '0').toString()) ?? (usd * _tasaBcv);
       totPagosHistoricoUsd += usd;
