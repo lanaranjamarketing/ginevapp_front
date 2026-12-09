@@ -12,7 +12,10 @@ class ApiService {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('token');
       final usuarioStr = prefs.getString('usuario');
-      if (token != null && token.isNotEmpty && usuarioStr != null && usuarioStr.isNotEmpty) {
+      if (token != null &&
+          token.isNotEmpty &&
+          usuarioStr != null &&
+          usuarioStr.isNotEmpty) {
         return jsonDecode(usuarioStr);
       }
     } catch (_) {}
@@ -130,7 +133,8 @@ class ApiService {
   // --- MÓDULO BIOLINK PÚBLICO Y AGENDA EXTERNA ---
   static Future obtenerBiolinkMedico(String slugOId) async {
     try {
-      final uri = Uri.parse('$baseUrl/publico/biolink').replace(queryParameters: {
+      final uri =
+          Uri.parse('$baseUrl/publico/biolink').replace(queryParameters: {
         'slug': slugOId.trim(),
       });
       final response = await http.get(uri);
@@ -211,9 +215,11 @@ class ApiService {
     }
   }
 
-  static Future subirAvatarPaciente(int pacienteId, List bytes, String filename) async {
+  static Future subirAvatarPaciente(
+      int pacienteId, List bytes, String filename) async {
     try {
-      final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/paciente/avatar'));
+      final request =
+          http.MultipartRequest('POST', Uri.parse('$baseUrl/paciente/avatar'));
       request.fields['paciente_id'] = pacienteId.toString();
       request.files.add(
         http.MultipartFile.fromBytes(
@@ -233,10 +239,14 @@ class ApiService {
   // --- MÓDULO MARKETPLACE, CITAS, SERVICIOS E HISTORIAS DEL PACIENTE ---
   static Future obtenerMarketplaceMedicos() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/marketplace/medicos'));
+      final response =
+          await http.get(Uri.parse('$baseUrl/marketplace/medicos'));
       return jsonDecode(response.body);
     } catch (e) {
-      return {'status': 'error', 'mensaje': 'Error al cargar catálogo médico: $e'};
+      return {
+        'status': 'error',
+        'mensaje': 'Error al cargar catálogo médico: $e'
+      };
     }
   }
 
@@ -252,7 +262,10 @@ class ApiService {
       final response = await http.get(Uri.parse('$baseUrl/calendarios'));
       return jsonDecode(response.body);
     } catch (e) {
-      return {'status': 'error', 'mensaje': 'Error al cargar médicos disponibles: $e'};
+      return {
+        'status': 'error',
+        'mensaje': 'Error al cargar médicos disponibles: $e'
+      };
     }
   }
 
@@ -320,31 +333,53 @@ class ApiService {
   static Future obtenerHistoriasPaciente(int pacienteId) async {
     try {
       final response = await http.get(
-        Uri.parse('$baseUrl/historias?paciente_id=$pacienteId&user_id=$pacienteId'),
+        Uri.parse(
+            '$baseUrl/historias?paciente_id=$pacienteId&user_id=$pacienteId'),
       );
       return jsonDecode(response.body);
     } catch (e) {
-      return {'status': 'error', 'mensaje': 'Error al cargar resumen clínico: $e'};
+      return {
+        'status': 'error',
+        'mensaje': 'Error al cargar resumen clínico: $e'
+      };
     }
   }
 
   static Future obtenerDisponibilidadFecha(int medicoId, String fecha) async {
     try {
-      final uri = Uri.parse('$baseUrl/calendarios/disponibilidad').replace(queryParameters: {
+      final uri = Uri.parse('$baseUrl/calendarios/disponibilidad')
+          .replace(queryParameters: {
         'medico_id': medicoId.toString(),
         'fecha': fecha,
       });
       final response = await http.get(uri);
       return jsonDecode(response.body);
     } catch (e) {
-      return {'status': 'error', 'mensaje': 'Error al consultar disponibilidad: $e'};
+      return {
+        'status': 'error',
+        'mensaje': 'Error al consultar disponibilidad: $e'
+      };
     }
   }
 
   // --- MÓDULO AJUSTES DEL MÉDICO ---
   static Future obtenerAjustesMedico(int medicoId) async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/medico/ajustes?medico_id=$medicoId'));
+      final response = await http
+          .get(Uri.parse('$baseUrl/medico/ajustes?medico_id=$medicoId'));
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future actualizarAjustesMedico(Map datos) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/medico/ajustes'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(datos),
+      );
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
@@ -364,9 +399,11 @@ class ApiService {
     }
   }
 
-  static Future subirAvatarMedico(int medicoId, Uint8List bytes, String filename) async {
+  static Future subirAvatarMedico(
+      int medicoId, Uint8List bytes, String filename) async {
     try {
-      final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/medico/avatar'));
+      final request =
+          http.MultipartRequest('POST', Uri.parse('$baseUrl/medico/avatar'));
       request.fields['medico_id'] = medicoId.toString();
       request.files.add(
         http.MultipartFile.fromBytes(
@@ -398,8 +435,8 @@ class ApiService {
 
   static Future eliminarCalendarioMedico(int id, int medicoId) async {
     try {
-      final response =
-          await http.delete(Uri.parse('$baseUrl/medico/calendarios?id=$id&medico_id=$medicoId'));
+      final response = await http.delete(
+          Uri.parse('$baseUrl/medico/calendarios?id=$id&medico_id=$medicoId'));
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
@@ -421,8 +458,8 @@ class ApiService {
 
   static Future eliminarAsistenteMedico(int userId, int medicoId) async {
     try {
-      final response = await http
-          .delete(Uri.parse('$baseUrl/medico/asistentes?user_id=$userId&medico_id=$medicoId'));
+      final response = await http.delete(Uri.parse(
+          '$baseUrl/medico/asistentes?user_id=$userId&medico_id=$medicoId'));
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
@@ -432,7 +469,8 @@ class ApiService {
   // --- MÓDULO SERVICIOS Y COMBOS MÉDICOS ---
   static Future obtenerServiciosMedico(int medicoId) async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/servicios?medico_id=$medicoId'));
+      final response =
+          await http.get(Uri.parse('$baseUrl/servicios?medico_id=$medicoId'));
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
@@ -452,7 +490,8 @@ class ApiService {
     }
   }
 
-  static Future cambiarEstadoServicioMedico(int id, int medicoId, String estado) async {
+  static Future cambiarEstadoServicioMedico(
+      int id, int medicoId, String estado) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/servicios/estado'),
@@ -471,8 +510,8 @@ class ApiService {
 
   static Future eliminarServicioMedico(int id, int medicoId) async {
     try {
-      final response =
-          await http.delete(Uri.parse('$baseUrl/servicios?id=$id&medico_id=$medicoId'));
+      final response = await http
+          .delete(Uri.parse('$baseUrl/servicios?id=$id&medico_id=$medicoId'));
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
@@ -536,16 +575,20 @@ class ApiService {
     final rawIds = payload['servicios_ids'];
     final List<dynamic> idsLista = [];
     if (rawIds is List) {
-      idsLista.addAll(rawIds.where((e) => e != null && e.toString().trim().isNotEmpty));
+      idsLista.addAll(
+          rawIds.where((e) => e != null && e.toString().trim().isNotEmpty));
     } else if (rawIds is String && rawIds.trim().isNotEmpty) {
-      final limpio = rawIds.replaceAll('[', '').replaceAll(']', '').replaceAll('"', '');
-      idsLista.addAll(limpio.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty));
+      final limpio =
+          rawIds.replaceAll('[', '').replaceAll(']', '').replaceAll('"', '');
+      idsLista.addAll(
+          limpio.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty));
     }
 
     if (idsLista.isNotEmpty) {
       payload['servicios_ids'] = idsLista;
       payload['servicios_ids_csv'] = idsLista.join(',');
-      if (payload['servicio_id'] == null || payload['servicio_id'].toString().trim().isEmpty) {
+      if (payload['servicio_id'] == null ||
+          payload['servicio_id'].toString().trim().isEmpty) {
         payload['servicio_id'] = idsLista.first;
       }
     }
@@ -591,7 +634,10 @@ class ApiService {
     void agregarId(dynamic val) {
       if (val == null) return;
       final str = val.toString().trim();
-      if (str.isNotEmpty && str != '0' && str.toLowerCase() != 'null' && !ids.contains(str)) {
+      if (str.isNotEmpty &&
+          str != '0' &&
+          str.toLowerCase() != 'null' &&
+          !ids.contains(str)) {
         ids.add(str);
       }
     }
@@ -600,7 +646,9 @@ class ApiService {
     agregarId(cita['combo_id']);
     agregarId(cita['id_servicio']);
 
-    final rawIds = cita['servicios_ids'] ?? cita['servicios_ids_csv'] ?? cita['ids_servicios'];
+    final rawIds = cita['servicios_ids'] ??
+        cita['servicios_ids_csv'] ??
+        cita['ids_servicios'];
     if (rawIds is List) {
       for (final item in rawIds) {
         if (item is Map) {
@@ -610,13 +658,15 @@ class ApiService {
         }
       }
     } else if (rawIds is String && rawIds.trim().isNotEmpty) {
-      final limpio = rawIds.replaceAll('[', '').replaceAll(']', '').replaceAll('"', '');
+      final limpio =
+          rawIds.replaceAll('[', '').replaceAll(']', '').replaceAll('"', '');
       for (final parte in limpio.split(',')) {
         agregarId(parte);
       }
     }
 
-    final rawServicios = cita['servicios'] ?? cita['servicios_detalle'] ?? cita['items'];
+    final rawServicios =
+        cita['servicios'] ?? cita['servicios_detalle'] ?? cita['items'];
     if (rawServicios is List) {
       for (final item in rawServicios) {
         if (item is Map) {
@@ -651,8 +701,9 @@ class ApiService {
       }
     }
 
-    final listaDirecta =
-        cita['servicios'] ?? cita['servicios_detalle'] ?? cita['servicios_nombres'];
+    final listaDirecta = cita['servicios'] ??
+        cita['servicios_detalle'] ??
+        cita['servicios_nombres'];
     if (listaDirecta is List && listaDirecta.isNotEmpty) {
       final nombres = listaDirecta
           .map((item) {
@@ -662,7 +713,8 @@ class ApiService {
           .where((n) => !_esNombreServicioGenerico(n))
           .toList();
       if (nombres.isNotEmpty) return nombres.join(' + ');
-    } else if (listaDirecta is String && !_esNombreServicioGenerico(listaDirecta)) {
+    } else if (listaDirecta is String &&
+        !_esNombreServicioGenerico(listaDirecta)) {
       return listaDirecta.trim();
     }
 
@@ -673,12 +725,14 @@ class ApiService {
         final nombresPorId = <String>[];
         for (final idBuscado in idsCita) {
           for (final serv in catalogoServicios) {
-            final sId = (serv['id'] ?? serv['servicio_id'] ?? serv['combo_id'] ?? '')
-                .toString()
-                .trim();
+            final sId =
+                (serv['id'] ?? serv['servicio_id'] ?? serv['combo_id'] ?? '')
+                    .toString()
+                    .trim();
             if (sId == idBuscado) {
               final nom = _extraerNombreServicioObjeto(serv);
-              if (!_esNombreServicioGenerico(nom) && !nombresPorId.contains(nom)) {
+              if (!_esNombreServicioGenerico(nom) &&
+                  !nombresPorId.contains(nom)) {
                 nombresPorId.add(nom);
               }
               break;
@@ -693,28 +747,37 @@ class ApiService {
       // 2. Respaldo inteligente cuando la BD guardó literalmente "Servicio" sin servicio_id:
       //    busca coincidencia única por monto/precio USD del catálogo activo del médico
       final montoCita = double.tryParse(
-            (cita['total_usd'] ?? cita['monto_usd'] ?? cita['monto'] ?? cita['precio'] ?? 0)
+            (cita['total_usd'] ??
+                    cita['monto_usd'] ??
+                    cita['monto'] ??
+                    cita['precio'] ??
+                    0)
                 .toString(),
           ) ??
           0.0;
 
       if (montoCita > 0) {
         final coincidenciasPrecio = catalogoServicios.where((serv) {
-          final estado = (serv['estado'] ?? serv['activo'] ?? 'activo').toString().toLowerCase();
-          if (estado == 'inactivo' || estado == '0' || estado == 'false') return false;
+          final estado = (serv['estado'] ?? serv['activo'] ?? 'activo')
+              .toString()
+              .toLowerCase();
+          if (estado == 'inactivo' || estado == '0' || estado == 'false')
+            return false;
           final p = _extraerPrecioServicioObjeto(serv);
           return (p - montoCita).abs() < 0.01;
         }).toList();
 
         if (coincidenciasPrecio.length == 1) {
-          final nomUnico = _extraerNombreServicioObjeto(coincidenciasPrecio.first);
+          final nomUnico =
+              _extraerNombreServicioObjeto(coincidenciasPrecio.first);
           if (!_esNombreServicioGenerico(nomUnico)) {
             return nomUnico;
           }
         } else if (coincidenciasPrecio.length > 1) {
           // Priorizar si alguno es tipo combo o servicio principal
           final combos = coincidenciasPrecio.where((s) {
-            final tipo = (s['tipo'] ?? s['categoria'] ?? '').toString().toLowerCase();
+            final tipo =
+                (s['tipo'] ?? s['categoria'] ?? '').toString().toLowerCase();
             final nom = _extraerNombreServicioObjeto(s).toLowerCase();
             return tipo.contains('combo') || nom.contains('combo');
           }).toList();
@@ -726,7 +789,9 @@ class ApiService {
       }
     }
 
-    final fallback = (cita['procedimiento'] ?? cita['servicio_nombre'] ?? '').toString().trim();
+    final fallback = (cita['procedimiento'] ?? cita['servicio_nombre'] ?? '')
+        .toString()
+        .trim();
     return fallback.isNotEmpty ? fallback : 'Consulta Médica';
   }
 
@@ -774,11 +839,14 @@ class ApiService {
     final listaEnriquecida = listaOriginal.map((item) {
       if (item is! Map) return item;
       final copia = Map<String, dynamic>.from(item);
-      final mid = int.tryParse((copia['medico_id'] ?? medicoIdForzado ?? '0').toString()) ?? 0;
+      final mid = int.tryParse(
+              (copia['medico_id'] ?? medicoIdForzado ?? '0').toString()) ??
+          0;
       final catalogo = catalogoPorMedico[mid] ?? const <Map<String, dynamic>>[];
       final procResuelto = _resolverProcedimientoCita(copia, catalogo);
       copia['procedimiento'] = procResuelto;
-      if (_esNombreServicioGenerico((copia['servicio_nombre'] ?? '').toString())) {
+      if (_esNombreServicioGenerico(
+          (copia['servicio_nombre'] ?? '').toString())) {
         copia['servicio_nombre'] = procResuelto;
       }
       return copia;
@@ -820,7 +888,8 @@ class ApiService {
 
   static Future obtenerCalendariosMedico(int medicoId) async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/calendarios?medico_id=$medicoId'));
+      final response =
+          await http.get(Uri.parse('$baseUrl/calendarios?medico_id=$medicoId'));
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
@@ -832,7 +901,8 @@ class ApiService {
     required String fecha,
   }) async {
     try {
-      final uri = Uri.parse('$baseUrl/calendarios/disponibilidad').replace(queryParameters: {
+      final uri = Uri.parse('$baseUrl/calendarios/disponibilidad')
+          .replace(queryParameters: {
         'medico_id': medicoId.toString(),
         'fecha': fecha,
       });
@@ -883,6 +953,39 @@ class ApiService {
     }
   }
 
+  static Future actualizarCitaMedico({
+    required int citaId,
+    required int medicoId,
+    required String fechaCita,
+    required String horaCita,
+    required String procedimiento,
+    required double montoUsd,
+    required String estadoCita,
+  }) async {
+    try {
+      final response = await http.put(
+        Uri.parse('$baseUrl/citas'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'id': citaId,
+          'cita_id': citaId,
+          'medico_id': medicoId,
+          'fecha_cita': fechaCita,
+          'hora_cita': horaCita,
+          'procedimiento': procedimiento,
+          'servicio_nombre': procedimiento,
+          'monto_usd': montoUsd,
+          'total_usd': montoUsd,
+          'estado_cita': estadoCita,
+          'estado': estadoCita,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
   static Future actualizarEstadoCitaMedico({
     required int citaId,
     required int medicoId,
@@ -900,8 +1003,10 @@ class ApiService {
         'estado_cita': estadoCita,
         'estado': estadoCita,
       };
-      if (fechaCita != null && fechaCita.isNotEmpty) payload['fecha_cita'] = fechaCita;
-      if (horaCita != null && horaCita.isNotEmpty) payload['hora_cita'] = horaCita;
+      if (fechaCita != null && fechaCita.isNotEmpty)
+        payload['fecha_cita'] = fechaCita;
+      if (horaCita != null && horaCita.isNotEmpty)
+        payload['hora_cita'] = horaCita;
       if (procedimiento != null && procedimiento.trim().isNotEmpty) {
         payload['procedimiento'] = procedimiento.trim();
         payload['servicio_nombre'] = procedimiento.trim();
@@ -977,7 +1082,8 @@ class ApiService {
         query['search'] = search.trim();
       }
 
-      final uri = Uri.parse('$baseUrl/historias').replace(queryParameters: query);
+      final uri =
+          Uri.parse('$baseUrl/historias').replace(queryParameters: query);
       final response = await http.get(uri);
       return jsonDecode(response.body);
     } catch (e) {
@@ -987,7 +1093,8 @@ class ApiService {
 
   static Future obtenerUltimoAntecedentePaciente(int pacienteId) async {
     try {
-      final uri = Uri.parse('$baseUrl/historias/ultimo-antecedente').replace(queryParameters: {
+      final uri = Uri.parse('$baseUrl/historias/ultimo-antecedente')
+          .replace(queryParameters: {
         'paciente_id': pacienteId.toString(),
       });
       final response = await http.get(uri);
@@ -1018,7 +1125,8 @@ class ApiService {
         ),
       );
 
-      final streamed = await request.send().timeout(const Duration(seconds: 60));
+      final streamed =
+          await request.send().timeout(const Duration(seconds: 60));
       final response = await http.Response.fromStream(streamed);
       return jsonDecode(response.body);
     } catch (e) {
@@ -1066,21 +1174,25 @@ class ApiService {
   }) async {
     try {
       if (archivosExamenes != null && archivosExamenes.isNotEmpty) {
-        final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/historias'));
+        final request =
+            http.MultipartRequest('POST', Uri.parse('$baseUrl/historias'));
         datos.forEach((key, value) {
           if (value != null) {
-            request.fields[key.toString()] = value is String ? value : jsonEncode(value);
+            request.fields[key.toString()] =
+                value is String ? value : jsonEncode(value);
           }
         });
 
         for (final item in archivosExamenes) {
           if (item is Map) {
-            final int index = int.tryParse((item['index'] ?? '0').toString()) ?? 0;
+            final int index =
+                int.tryParse((item['index'] ?? '0').toString()) ?? 0;
             final rawBytes = item['bytes'];
             final List<int>? bytes = rawBytes is Uint8List
                 ? rawBytes
                 : (rawBytes is List ? rawBytes.cast<int>() : null);
-            final String filename = (item['filename'] ?? 'examen.pdf').toString();
+            final String filename =
+                (item['filename'] ?? 'examen.pdf').toString();
             if (bytes != null && bytes.isNotEmpty) {
               request.files.add(
                 http.MultipartFile.fromBytes(
@@ -1121,7 +1233,8 @@ class ApiService {
       if (pacienteId != null && pacienteId > 0) {
         query['paciente_id'] = pacienteId.toString();
       }
-      final uri = Uri.parse('$baseUrl/finanzas').replace(queryParameters: query);
+      final uri =
+          Uri.parse('$baseUrl/finanzas').replace(queryParameters: query);
       final response = await http.get(uri);
       return jsonDecode(response.body);
     } catch (e) {
@@ -1140,8 +1253,8 @@ class ApiService {
       if (pacienteId != null && pacienteId > 0) {
         query['paciente_id'] = pacienteId.toString();
       }
-      final uri =
-          Uri.parse('$baseUrl/finanzas/cuentas-por-cobrar').replace(queryParameters: query);
+      final uri = Uri.parse('$baseUrl/finanzas/cuentas-por-cobrar')
+          .replace(queryParameters: query);
       final response = await http.get(uri);
       return jsonDecode(response.body);
     } catch (e) {
@@ -1199,7 +1312,8 @@ class ApiService {
 
   static Future sincronizarTasaBcv() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/tasa-bcv/sincronizar'));
+      final response =
+          await http.get(Uri.parse('$baseUrl/tasa-bcv/sincronizar'));
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
@@ -1347,7 +1461,8 @@ class ApiService {
       if (q.trim().isNotEmpty) query['q'] = q.trim();
       if (estatus.isNotEmpty) query['estatus'] = estatus;
 
-      final uri = Uri.parse('$baseUrl/master/usuarios').replace(queryParameters: query);
+      final uri =
+          Uri.parse('$baseUrl/master/usuarios').replace(queryParameters: query);
       final response = await http.get(uri);
       return jsonDecode(response.body);
     } catch (e) {
@@ -1613,7 +1728,8 @@ class ApiService {
     }
   }
 
-  static Future cambiarEstadoUbicacionMaster(int masterId, int id, bool activo) async {
+  static Future cambiarEstadoUbicacionMaster(
+      int masterId, int id, bool activo) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/master/ubicaciones/estado'),
@@ -1669,9 +1785,11 @@ class ApiService {
     }
   }
 
-  static Future subirIconoPlataformaMaster(int masterId, List bytes, String filename) async {
+  static Future subirIconoPlataformaMaster(
+      int masterId, List bytes, String filename) async {
     try {
-      final request = http.MultipartRequest('POST', Uri.parse('$baseUrl/master/identidad/icono'));
+      final request = http.MultipartRequest(
+          'POST', Uri.parse('$baseUrl/master/identidad/icono'));
       request.fields['master_id'] = masterId.toString();
       request.files.add(
         http.MultipartFile.fromBytes(
