@@ -1583,7 +1583,7 @@ class _MedicoDashboardScreenState extends State<MedicoDashboardScreen> {
       case 1:
         return CitasMedicoTab(
           key: ValueKey('citas-agendar-$_abrirAgendarCita'),
-          usuario: _usuarioActual,
+          usuario: Map<String, dynamic>.from(_usuarioActual),
           abrirAgendarInicial: _abrirAgendarCita,
           onNavegarModulo: (tabIndex, {paciente, cita}) {
             _seleccionarTab(tabIndex, paciente: paciente, cita: cita);
