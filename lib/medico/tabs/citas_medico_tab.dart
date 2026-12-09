@@ -25,7 +25,7 @@ class CitasMedicoTab extends StatefulWidget {
   });
 
   @override
-  State<CitasMedicoTab> createState() => _CitasMedicoTabState();
+  State createState() => _CitasMedicoTabState();
 }
 
 class _CitasMedicoTabState extends State<CitasMedicoTab> {
@@ -44,6 +44,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   List<Map<String, dynamic>> _citas = [];
   List<Map<String, dynamic>> _pacientes = [];
   List<Map<String, dynamic>> _servicios = [];
+  List<Map<String, dynamic>> _calendarios = [];
   Map<String, dynamic> _ajustesMedico = {};
 
   RangoPeriodoCitas _rangoSeleccionado = RangoPeriodoCitas.proximoDiaLaboral;
@@ -62,7 +63,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   DateTime? _diaEditando;
   bool _diaEditandoLabora = true;
   int _diaEditandoCuposMax = 10;
-  Set<String> _bloquesBloqueadosDia = {};
+  Set<String> _bloquesBloqueadosDia = <String>{};
 
   int get _medicoId =>
       int.tryParse(
@@ -74,8 +75,10 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       ) ??
       0;
 
-  List<Map<String, dynamic>> _aListaMapas(List src) =>
-      src.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  List<Map<String, dynamic>> _aListaMapas(List src) => src
+      .whereType<Map<String, dynamic>>()
+      .map((e) => Map<String, dynamic>.from(e))
+      .toList();
 
   List<String> _aListaStrings(List src) =>
       src.map((e) => e.toString()).toList();
@@ -157,6 +160,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
           'citas': _citas,
           'pacientes': _pacientes,
           'servicios': _servicios,
+          'calendarios': _calendarios,
           'ajustes': _ajustesMedico,
           'ultima_actualizacion': _ultimaActualizacion,
         }),
@@ -182,6 +186,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         if (decoded['servicios'] is List) {
           _servicios = _aListaMapas(decoded['servicios'] as List);
         }
+        if (decoded['calendarios'] is List) {
+          _calendarios = _aListaMapas(decoded['calendarios'] as List);
+        }
         if (decoded['ajustes'] is Map) {
           _ajustesMedico = Map<String, dynamic>.from(decoded['ajustes'] as Map);
         }
@@ -200,6 +207,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         ApiService.obtenerPacientesMedico(medicoId: _medicoId),
         ApiService.obtenerServiciosMedico(_medicoId),
         ApiService.obtenerAjustesMedico(_medicoId),
+        ApiService.obtenerCalendariosMedico(_medicoId),
       ]);
 
       final nuevasCitas = _extraerLista(resultados[0], ['citas', 'data']);
@@ -207,6 +215,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
           _extraerLista(resultados[1], ['pacientes', 'data']);
       final nuevosServicios =
           _extraerLista(resultados[2], ['servicios', 'data']);
+      final nuevosCalendarios =
+          _extraerLista(resultados[4], ['calendarios', 'data']);
 
       Map<String, dynamic> nuevosAjustes =
           Map<String, dynamic>.from(_ajustesMedico);
@@ -217,12 +227,20 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             : Map<String, dynamic>.from(resAjustes);
       }
 
+      if (nuevosCalendarios.isEmpty) {
+        final embebidos = nuevosAjustes['calendarios'];
+        if (embebidos is List) {
+          nuevosCalendarios.addAll(_aListaMapas(embebidos));
+        }
+      }
+
       final ahoraStr = DateFormat('dd/MM/yyyy hh:mm a').format(DateTime.now());
       if (!mounted) return;
       setState(() {
         _citas = nuevasCitas;
         if (nuevosPacientes.isNotEmpty) _pacientes = nuevosPacientes;
         if (nuevosServicios.isNotEmpty) _servicios = nuevosServicios;
+        _calendarios = nuevosCalendarios;
         _ajustesMedico = nuevosAjustes;
         _modoOffline = false;
         _ultimaActualizacion = ahoraStr;
@@ -243,7 +261,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   List<Map<String, dynamic>> _extraerLista(dynamic res, List<String> keys) {
     if (res is List) {
       return res
-          .whereType<Map>()
+          .whereType<Map<String, dynamic>>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
     }
@@ -251,7 +269,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       for (final k in keys) {
         if (res[k] is List) {
           return (res[k] as List)
-              .whereType<Map>()
+              .whereType<Map<String, dynamic>>()
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
         }
@@ -261,7 +279,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         for (final k in keys) {
           if (d[k] is List) {
             return (d[k] as List)
-                .whereType<Map>()
+                .whereType<Map<String, dynamic>>()
                 .map((e) => Map<String, dynamic>.from(e))
                 .toList();
           }
@@ -341,6 +359,80 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     return null;
   }
 
+  List<Map<String, dynamic>> get _calendariosActivos {
+    final activos = <Map<String, dynamic>>[];
+    for (final raw in _calendarios) {
+      final cal = Map<String, dynamic>.from(raw);
+      final est = (cal['estado'] ?? 'activo').toString().toLowerCase();
+      if (est != 'inactivo' && est != '0' && est != 'false') {
+        activos.add(cal);
+      }
+    }
+    return activos;
+  }
+
+  Map<String, dynamic>? _configuracionCalendarioParaFecha(DateTime fecha) {
+    final cals = _calendariosActivos;
+    if (cals.isEmpty) return null;
+
+    final en = (CitasHelpers.diasInglesFull[fecha.weekday] ?? '').toLowerCase();
+    final es = (CitasHelpers.diasEspCorto[fecha.weekday] ?? '')
+        .toLowerCase()
+        .replaceAll('é', 'e')
+        .replaceAll('á', 'a');
+    final numStr = fecha.weekday.toString();
+
+    for (final cal in cals) {
+      dynamic rawDias = cal['dias_config'] ??
+          cal['dias_semana'] ??
+          cal['horario_semanal'] ??
+          cal['horarios'];
+      if (rawDias is String && rawDias.trim().startsWith('{')) {
+        try {
+          rawDias = jsonDecode(rawDias);
+        } catch (_) {}
+      }
+      if (rawDias is! Map) continue;
+
+      for (final entry in rawDias.entries) {
+        final k = entry.key
+            .toString()
+            .toLowerCase()
+            .trim()
+            .replaceAll('é', 'e')
+            .replaceAll('á', 'a');
+        if ((k == en || k.startsWith(es) || k == numStr) &&
+            entry.value is Map) {
+          final conf = Map<String, dynamic>.from(entry.value as Map);
+          if (conf.containsKey('activo') &&
+              (conf['activo'] == false ||
+                  conf['activo'] == 0 ||
+                  conf['activo'].toString().toLowerCase() == 'false')) {
+            continue;
+          }
+          if (conf.containsKey('labora') &&
+              (conf['labora'] == false ||
+                  conf['labora'] == 0 ||
+                  conf['labora'].toString().toLowerCase() == 'false')) {
+            continue;
+          }
+          conf['duracion_bloque'] = conf['duracion_bloque'] ??
+              conf['duracion_cita'] ??
+              cal['duracion_bloque'] ??
+              cal['duracion_cita'] ??
+              30;
+          conf['cupos_por_bloque'] =
+              conf['cupos_por_bloque'] ?? cal['cupos_por_bloque'] ?? 1;
+          conf['cupos_dia'] =
+              conf['cupos_dia'] ?? conf['cupos_max'] ?? cal['cupos_dia'] ?? 10;
+          conf['calendario_id'] = cal['id'] ?? cal['calendario_id'];
+          return conf;
+        }
+      }
+    }
+    return null;
+  }
+
   Map<String, dynamic> get _diasSemanaConfig {
     final raw = _ajustesMedico['dias_semana'] ??
         _ajustesMedico['horario_semanal'] ??
@@ -375,14 +467,24 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   }
 
   Map<String, dynamic>? _configDiaSemana(DateTime fecha) {
+    final deCal = _configuracionCalendarioParaFecha(fecha);
+    if (deCal != null) return deCal;
+
     final cfg = _diasSemanaConfig;
     if (cfg.isEmpty) return null;
     final en = (CitasHelpers.diasInglesFull[fecha.weekday] ?? '').toLowerCase();
-    final es = (CitasHelpers.diasEspCorto[fecha.weekday] ?? '').toLowerCase();
+    final es = (CitasHelpers.diasEspCorto[fecha.weekday] ?? '')
+        .toLowerCase()
+        .replaceAll('é', 'e')
+        .replaceAll('á', 'a');
     final numStr = fecha.weekday.toString();
 
     for (final entry in cfg.entries) {
-      final k = entry.key.toLowerCase().trim();
+      final k = entry.key
+          .toLowerCase()
+          .trim()
+          .replaceAll('é', 'e')
+          .replaceAll('á', 'a');
       if ((k == en || k.startsWith(es) || k == numStr) && entry.value is Map) {
         return Map<String, dynamic>.from(entry.value as Map);
       }
@@ -404,6 +506,11 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     if (exc != null && exc.containsKey('activo')) {
       return exc['activo'] == true || exc['activo'] == 1;
     }
+
+    if (_calendariosActivos.isNotEmpty) {
+      return _configuracionCalendarioParaFecha(fecha) != null;
+    }
+
     final cfg = _configDiaSemana(fecha);
     if (cfg != null) {
       return cfg['activo'] == true ||
@@ -433,9 +540,11 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             .toString();
     final finStr =
         (cfg?['hora_fin'] ?? _ajustesMedico['hora_fin'] ?? '17:00').toString();
-    final duracionMin = int.tryParse(
-            (cfg?['duracion_cita'] ?? _ajustesMedico['duracion_cita'] ?? '30')
-                .toString()) ??
+    final duracionMin = int.tryParse((cfg?['duracion_bloque'] ??
+                cfg?['duracion_cita'] ??
+                _ajustesMedico['duracion_cita'] ??
+                '30')
+            .toString()) ??
         30;
 
     int aMinutos(String hhmm) {
@@ -482,16 +591,20 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   int _cuposTotalesEnFecha(DateTime fecha) {
     if (!_medicoLaboraEnFecha(fecha)) return 0;
     final exc = _excepcionParaFecha(fecha);
+    final cfg = _configDiaSemana(fecha);
+
     if (_esOrdenLlegadaEnFecha(fecha)) {
       if (exc != null && exc['cupos_max'] != null) {
         return int.tryParse(exc['cupos_max'].toString()) ?? 10;
       }
-      final cfg = _configDiaSemana(fecha);
-      return int.tryParse(
-              (cfg?['cupos_max'] ?? _ajustesMedico['cupos_dia'] ?? '10')
-                  .toString()) ??
+      return int.tryParse((cfg?['cupos_dia'] ??
+                  cfg?['cupos_max'] ??
+                  _ajustesMedico['cupos_dia'] ??
+                  '10')
+              .toString()) ??
           10;
     }
+
     final base = _bloquesBaseDelDia(fecha);
     final bloqueados = <String>{};
     if (exc != null && exc['bloques_bloqueados'] is List) {
@@ -499,8 +612,11 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         bloqueados.add(CitasHelpers.formatearHoraSinSegundos(b));
       }
     }
+    final cuposPorBloque =
+        int.tryParse((cfg?['cupos_por_bloque'] ?? '1').toString()) ?? 1;
     final libres = base.where((h) => !bloqueados.contains(h)).length;
-    return libres > 0 ? libres : 0;
+    final total = libres * (cuposPorBloque > 0 ? cuposPorBloque : 1);
+    return total > 0 ? total : 0;
   }
 
   int _cuposDisponiblesEnFecha(DateTime fecha) {
@@ -526,7 +642,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
 
   DateTime _proximaFechaHabilitada(DateTime desde) {
     final base = DateTime(desde.year, desde.month, desde.day);
-    for (int i = 0; i < 60; i++) {
+    for (int i = 0; i < 90; i++) {
       final cand = base.add(Duration(days: i));
       if (_fechaEsAgendable(cand)) return cand;
     }
@@ -563,13 +679,18 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final iso = CitasHelpers.formatearFechaIso(fecha);
     final base = _bloquesBaseDelDia(fecha);
     final exc = _excepcionParaFecha(fecha);
+    final cfg = _configDiaSemana(fecha);
+    final cuposPorBloque =
+        int.tryParse((cfg?['cupos_por_bloque'] ?? '1').toString()) ?? 1;
+
     final bloqueados = <String>{};
     if (exc != null && exc['bloques_bloqueados'] is List) {
       for (final b in (exc['bloques_bloqueados'] as List)) {
         bloqueados.add(CitasHelpers.formatearHoraSinSegundos(b));
       }
     }
-    final ocupados = <String>{};
+
+    final conteoOcupados = <String, int>{};
     for (final raw in _citas) {
       if ((raw['fecha_cita'] ?? '').toString().trim().split(' ').first != iso) {
         continue;
@@ -581,11 +702,16 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
           CitasHelpers.normalizarEstado(raw['estado_cita'] ?? raw['estado'])
               .toLowerCase();
       if (est != 'cancelada' && est != 'no asistió' && est != 'no asistio') {
-        ocupados.add(CitasHelpers.formatearHoraSinSegundos(raw['hora_cita']));
+        final h = CitasHelpers.formatearHoraSinSegundos(raw['hora_cita']);
+        conteoOcupados[h] = (conteoOcupados[h] ?? 0) + 1;
       }
     }
+
     return base
-        .where((h) => !bloqueados.contains(h) && !ocupados.contains(h))
+        .where((h) =>
+            !bloqueados.contains(h) &&
+            (conteoOcupados[h] ?? 0) <
+                (cuposPorBloque > 0 ? cuposPorBloque : 1))
         .toList();
   }
 
@@ -676,8 +802,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final pacList = _aListaMapas(_pacientes);
     final servList = _aListaMapas(_servicios);
 
-    final lista = _citas.where((raw) {
-      final c = Map<String, dynamic>.from(raw);
+    final lista = _aListaMapas(_citas).where((c) {
       final dt = DateTime.tryParse(
           (c['fecha_cita'] ?? '').toString().trim().split(' ').first);
       final fecha = dt != null ? DateTime(dt.year, dt.month, dt.day) : null;
@@ -758,7 +883,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       return;
     }
 
-    final nombresServicios = _serviciosSeleccionados
+    final servSelList = _aListaMapas(_serviciosSeleccionados);
+    final nombresServicios = servSelList
         .map((s) => (s['nombre'] ?? s['servicio_nombre'] ?? s['titulo'] ?? '')
             .toString()
             .trim())
@@ -771,30 +897,36 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             ? 'Consulta Médica'
             : _procedimientoCtrl.text.trim());
 
-    final idsServicios = _serviciosSeleccionados
+    final idsServicios = servSelList
         .map((s) => s['id'] ?? s['servicio_id'])
         .where((id) => id != null)
         .toList();
 
-    final montoTotal = _serviciosSeleccionados.fold(0.0, (acc, s) {
+    final montoTotal = servSelList.fold(0.0, (acc, s) {
       final raw =
           s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
       return acc + (double.tryParse(raw.toString()) ?? 0.0);
     });
 
+    final cfgFecha = _configDiaSemana(_fechaNuevaCita);
+    final calId = cfgFecha?['calendario_id'];
+    final horaInicioOrden =
+        (cfgFecha?['hora_inicio'] ?? '08:00').toString().trim();
+
     final pac = _buscarPacientePorId(_pacienteSeleccionadoId!) ?? {};
     final payload = {
       'medico_id': _medicoId,
+      if (calId != null) 'calendario_id': calId,
       'paciente_id': _pacienteSeleccionadoId,
       'paciente_nombre': pac['nombre'] ?? pac['nombres'] ?? '',
       'paciente_apellido': pac['apellido'] ?? pac['apellidos'] ?? '',
       'paciente_cedula': pac['cedula'] ?? '',
       'paciente_whatsapp': pac['whatsapp'] ?? pac['telefono'] ?? '',
       'fecha_cita': CitasHelpers.formatearFechaIso(_fechaNuevaCita),
-      'hora_cita': esOrdenLlegada ? '08:00' : _bloqueSeleccionado!,
+      'hora_cita': esOrdenLlegada ? horaInicioOrden : _bloqueSeleccionado!,
       'procedimiento': procedimientoFinal,
       'servicios_ids': idsServicios,
-      'servicios': _serviciosSeleccionados,
+      'servicios': servSelList,
       'total_usd': montoTotal,
       'monto_usd': montoTotal,
     };
@@ -862,7 +994,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             (item['id'] ?? item['cita_id']).toString() == citaId.toString(),
       );
       if (idx != -1) {
-        final copia = Map<String, dynamic>.from(_citas[idx]);
+        final copia = Map<String, dynamic>.from(_citas[idx] as Map);
         copia['estado_cita'] = nuevoEstado;
         copia['estado'] = nuevoEstado;
         copia['pendiente_sync'] = !online;
@@ -1039,15 +1171,18 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                   onSeleccionarFecha: () async {
                     final hoy = DateTime(DateTime.now().year,
                         DateTime.now().month, DateTime.now().day);
+                    final inicioPicker = _fechaEsAgendable(_fechaNuevaCita)
+                        ? _fechaNuevaCita
+                        : _proximaFechaHabilitada(hoy);
+                    final hayAlgunaAgendable = _fechaEsAgendable(inicioPicker);
+
                     final picked = await showDatePicker(
                       context: context,
-                      locale: const Locale('es', 'ES'),
-                      initialDate: _fechaNuevaCita.isBefore(hoy)
-                          ? _proximaFechaHabilitada(hoy)
-                          : _fechaNuevaCita,
+                      initialDate: inicioPicker,
                       firstDate: hoy,
                       lastDate: hoy.add(const Duration(days: 365)),
-                      selectableDayPredicate: _fechaEsAgendable,
+                      selectableDayPredicate:
+                          hayAlgunaAgendable ? _fechaEsAgendable : null,
                     );
                     if (picked != null) {
                       setState(() => _fechaNuevaCita = picked);
@@ -1089,7 +1224,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                   if (nuevo == RangoPeriodoCitas.fechaEspecifica) {
                     final elegida = await showDatePicker(
                       context: context,
-                      locale: const Locale('es', 'ES'),
                       initialDate: _fechaEspecifica ??
                           _calcularProximoDiaLaboralConCitas(),
                       firstDate: DateTime(2022),
@@ -1109,7 +1243,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 onSeleccionarFechaFiltro: () async {
                   final elegida = await showDatePicker(
                     context: context,
-                    locale: const Locale('es', 'ES'),
                     initialDate: _fechaEspecifica ??
                         _calcularProximoDiaLaboralConCitas(),
                     firstDate: DateTime(2022),
@@ -1248,8 +1381,18 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
           ),
           onPressed: () {
             final abrir = !_mostrarFormAgendar;
-            setState(() => _mostrarFormAgendar = abrir);
-            if (abrir) _cargarHorariosParaFecha(_fechaNuevaCita);
+            if (abrir) {
+              final fechaValidada = _fechaEsAgendable(_fechaNuevaCita)
+                  ? _fechaNuevaCita
+                  : _proximaFechaHabilitada(DateTime.now());
+              setState(() {
+                _fechaNuevaCita = fechaValidada;
+                _mostrarFormAgendar = true;
+              });
+              _cargarHorariosParaFecha(fechaValidada);
+            } else {
+              setState(() => _mostrarFormAgendar = false);
+            }
           },
           icon: Icon(_mostrarFormAgendar ? Icons.close : Icons.add_rounded,
               size: 19),
