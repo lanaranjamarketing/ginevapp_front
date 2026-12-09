@@ -59,6 +59,13 @@ class CitasTablaView extends StatelessWidget {
     required this.onEliminarCita,
   });
 
+  List<Map<String, dynamic>> _normalizarListaMapas(List src) {
+    return src
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
@@ -114,7 +121,7 @@ class CitasTablaView extends StatelessWidget {
       ),
     );
 
-    final selectorRango = DropdownButtonFormField(
+    final selectorRango = DropdownButtonFormField<RangoPeriodoCitas>(
       initialValue: rangoSeleccionado,
       isExpanded: true,
       decoration: InputDecoration(
@@ -182,7 +189,7 @@ class CitasTablaView extends StatelessWidget {
       ),
     );
 
-    final selectorEstatus = DropdownButtonFormField(
+    final selectorEstatus = DropdownButtonFormField<String>(
       initialValue: filtroEstatus,
       isExpanded: true,
       decoration: InputDecoration(
@@ -301,10 +308,8 @@ class CitasTablaView extends StatelessWidget {
 
   Widget _construirTablaAnchoCompleto(
       BuildContext context, AppThemeController tema) {
-    final pacList =
-        pacientes.whereType().map((e) => Map.from(e as Map)).toList().cast();
-    final servList =
-        servicios.whereType().map((e) => Map.from(e as Map)).toList().cast();
+    final pacList = _normalizarListaMapas(pacientes);
+    final servList = _normalizarListaMapas(servicios);
 
     return Container(
       width: double.infinity,
@@ -348,22 +353,21 @@ class CitasTablaView extends StatelessWidget {
                       label: Text('Acciones',
                           style: TextStyle(fontWeight: FontWeight.bold))),
                 ],
-                rows: citasFiltradas.map((raw) {
-                  final c = Map.from(raw as Map);
+                rows: citasFiltradas.whereType<Map>().map((raw) {
+                  final c = Map<String, dynamic>.from(raw);
                   final est = CitasHelpers.normalizarEstado(
                       c['estado_cita'] ?? c['estado']);
                   final colorEst = CitasHelpers.colorEstado(est, tema);
                   final nombrePac = primerNombreYApellido(c).toString();
-                  final telefonoPac = CitasHelpers.obtenerWhatsappPaciente(
-                      c.cast(), pacList.cast());
+                  final telefonoPac =
+                      CitasHelpers.obtenerWhatsappPaciente(c, pacList);
                   final fechaVis =
                       CitasHelpers.formatearFechaVisible(c['fecha_cita']);
                   final horaVis =
                       CitasHelpers.formatearHoraSinSegundos(c['hora_cita']);
                   final servicioNombre =
-                      CitasHelpers.obtenerTextoProcedimientoCita(
-                          c.cast(), servList.cast());
-                  final montoStr = CitasHelpers.formatearMontoUsd(c.cast());
+                      CitasHelpers.obtenerTextoProcedimientoCita(c, servList);
+                  final montoStr = CitasHelpers.formatearMontoUsd(c);
                   final esCompletada = est.toLowerCase() == 'completada';
 
                   return DataRow(
@@ -386,8 +390,8 @@ class CitasTablaView extends StatelessWidget {
                         InkWell(
                           onTap: () => CitasModales.mostrarDatosPaciente(
                             context: context,
-                            cita: c.cast(),
-                            pacientes: pacList.cast(),
+                            cita: c,
+                            pacientes: pacList,
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -476,7 +480,7 @@ class CitasTablaView extends StatelessWidget {
                                 if (opcion == '__eliminar__') {
                                   await onEliminarCita(c);
                                 } else {
-                                  await onCambiarEstado(c, opcion.toString());
+                                  await onCambiarEstado(c, opcion);
                                 }
                               },
                               itemBuilder: (_) => <PopupMenuEntry<String>>[
@@ -512,25 +516,22 @@ class CitasTablaView extends StatelessWidget {
 
   Widget _construirTarjetasMoviles(
       BuildContext context, AppThemeController tema) {
-    final pacList =
-        pacientes.whereType().map((e) => Map.from(e as Map)).toList().cast();
-    final servList =
-        servicios.whereType().map((e) => Map.from(e as Map)).toList().cast();
+    final pacList = _normalizarListaMapas(pacientes);
+    final servList = _normalizarListaMapas(servicios);
 
     return Column(
-      children: citasFiltradas.map((raw) {
-        final c = Map.from(raw as Map);
+      children: citasFiltradas.whereType<Map>().map((raw) {
+        final c = Map<String, dynamic>.from(raw);
         final est =
             CitasHelpers.normalizarEstado(c['estado_cita'] ?? c['estado']);
         final colorEst = CitasHelpers.colorEstado(est, tema);
         final nombrePac = primerNombreYApellido(c).toString();
-        final telefonoPac =
-            CitasHelpers.obtenerWhatsappPaciente(c.cast(), pacList.cast());
+        final telefonoPac = CitasHelpers.obtenerWhatsappPaciente(c, pacList);
         final fechaVis = CitasHelpers.formatearFechaVisible(c['fecha_cita']);
         final horaVis = CitasHelpers.formatearHoraSinSegundos(c['hora_cita']);
-        final servicioNombre = CitasHelpers.obtenerTextoProcedimientoCita(
-            c.cast(), servList.cast());
-        final montoStr = CitasHelpers.formatearMontoUsd(c.cast());
+        final servicioNombre =
+            CitasHelpers.obtenerTextoProcedimientoCita(c, servList);
+        final montoStr = CitasHelpers.formatearMontoUsd(c);
         final esCompletada = est.toLowerCase() == 'completada';
 
         return Container(
@@ -551,8 +552,8 @@ class CitasTablaView extends StatelessWidget {
                     child: InkWell(
                       onTap: () => CitasModales.mostrarDatosPaciente(
                         context: context,
-                        cita: c.cast(),
-                        pacientes: pacList.cast(),
+                        cita: c,
+                        pacientes: pacList,
                       ),
                       child: Text(
                         nombrePac,
@@ -624,7 +625,7 @@ class CitasTablaView extends StatelessWidget {
                       if (opcion == '__eliminar__') {
                         await onEliminarCita(c);
                       } else {
-                        await onCambiarEstado(c, opcion.toString());
+                        await onCambiarEstado(c, opcion);
                       }
                     },
                     itemBuilder: (_) => <PopupMenuEntry<String>>[
