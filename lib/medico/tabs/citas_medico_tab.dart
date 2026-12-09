@@ -45,7 +45,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   List _servicios = [];
   List _calendarios = [];
 
-  // Estado de Filtros (Requerimientos 1 y 2)
   RangoPeriodoCitas _rangoSeleccionado = RangoPeriodoCitas.proximoDiaLaboral;
   DateTime? _fechaEspecifica;
   DateTime? _diaFocoCalendario;
@@ -130,7 +129,20 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       }
     }
 
-    _recalcularDiaFocoInicial();
+    if (mounted) {
+      _recalcularDiaFocoInicial();
+    }
+  }
+
+  List _normalizarListaMapas(dynamic origen) {
+    if (origen is! List) return [];
+    final resultado = [];
+    for (final item in origen) {
+      if (item is Map) {
+        resultado.add(Map<String, dynamic>.from(item));
+      }
+    }
+    return resultado;
   }
 
   Future _guardarCacheLocal({
@@ -167,28 +179,16 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       if (!mounted) return;
       setState(() {
         if (decoded['citas'] is List) {
-          _citas = (decoded['citas'] as List)
-              .whereType()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
+          _citas = _normalizarListaMapas(decoded['citas']);
         }
         if (decoded['pacientes'] is List) {
-          _pacientes = (decoded['pacientes'] as List)
-              .whereType()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
+          _pacientes = _normalizarListaMapas(decoded['pacientes']);
         }
         if (decoded['servicios'] is List) {
-          _servicios = (decoded['servicios'] as List)
-              .whereType()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
+          _servicios = _normalizarListaMapas(decoded['servicios']);
         }
         if (decoded['calendarios'] is List) {
-          _calendarios = (decoded['calendarios'] as List)
-              .whereType()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
+          _calendarios = _normalizarListaMapas(decoded['calendarios']);
         }
         _ultimaActualizacion = decoded['ultima_actualizacion']?.toString();
         _pendientesSync =
@@ -215,10 +215,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       final resAjustes = resultados[3];
       final nuevosCalendarios =
           (resAjustes is Map && resAjustes['calendarios'] is List)
-              ? (resAjustes['calendarios'] as List)
-                  .whereType()
-                  .map((e) => Map<String, dynamic>.from(e))
-                  .toList()
+              ? _normalizarListaMapas(resAjustes['calendarios'])
               : _calendarios;
 
       final ahoraStr = DateFormat('dd/MM/yyyy hh:mm a').format(DateTime.now());
@@ -254,18 +251,20 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
 
   List _extraerLista(dynamic res, List keys) {
     if (res is List) {
-      return res
-          .whereType()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
+      return _normalizarListaMapas(res);
     }
     if (res is Map) {
       for (final k in keys) {
         if (res[k] is List) {
-          return (res[k] as List)
-              .whereType()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
+          return _normalizarListaMapas(res[k]);
+        }
+      }
+      if (res['data'] is Map) {
+        final dataMap = res['data'] as Map;
+        for (final k in keys) {
+          if (dataMap[k] is List) {
+            return _normalizarListaMapas(dataMap[k]);
+          }
         }
       }
     }
@@ -273,7 +272,47 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   }
 
   // ===========================================================================
-  // CÁLCULO DE RANGOS Y FILTRADO (Requerimientos 1 y 2)
+  // FORMATEO DE FECHAS EN ESPAÑOL SIN DEPENDENCIA DE LOCALE DATA EXTERNO
+  // ===========================================================================
+
+  String _diaCortoEs(DateTime d) {
+    const dias = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM'];
+    return dias[(d.weekday - 1).clamp(0, 6)];
+  }
+
+  String _diaLargoEs(DateTime d) {
+    const dias = [
+      'Lunes',
+      'Martes',
+      'Miércoles',
+      'Jueves',
+      'Viernes',
+      'Sábado',
+      'Domingo'
+    ];
+    return dias[(d.weekday - 1).clamp(0, 6)];
+  }
+
+  String _mesLargoEs(DateTime d) {
+    const meses = [
+      'Enero',
+      'Febrero',
+      'Marzo',
+      'Abril',
+      'Mayo',
+      'Junio',
+      'Julio',
+      'Agosto',
+      'Septiembre',
+      'Octubre',
+      'Noviembre',
+      'Diciembre'
+    ];
+    return meses[(d.month - 1).clamp(0, 11)];
+  }
+
+  // ===========================================================================
+  // CÁLCULO DE RANGOS Y FILTRADO
   // ===========================================================================
 
   DateTime? _parseFecha(dynamic raw) {
@@ -392,7 +431,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             .trim()
             .replaceAll(' ', '_');
     if (raw == 'cancelled') return 'cancelada';
-    if (raw == 'completed') return 'completada';
+    if (raw == 'completed' || raw == 'completado') return 'completada';
     return raw;
   }
 
@@ -486,7 +525,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   }
 
   // ===========================================================================
-  // ACCIONES: CAMBIO DE ESTATUS Y AGENDAMIENTO (ONLINE + OFFLINE OUTBOX)
+  // ACCIONES: CAMBIO DE ESTATUS Y AGENDAMIENTO
   // ===========================================================================
 
   Future _cambiarEstatusCita(Map cita, String nuevoEstatus) async {
@@ -570,6 +609,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final motivoCtrl = TextEditingController();
     final notasCtrl = TextEditingController();
 
+    final pacientesLista = _normalizarListaMapas(_pacientes);
+    final serviciosLista = _normalizarListaMapas(_servicios);
+
     final resultado = await showDialog(
       context: context,
       builder: (ctx) {
@@ -591,14 +633,15 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       DropdownButtonFormField<int>(
-                        initialValue: pacienteIdSel,
+                        value: pacienteIdSel,
                         isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Paciente *',
                           prefixIcon: Icon(Icons.person_search_rounded),
                           border: OutlineInputBorder(),
                         ),
-                        items: _pacientes.whereType().map((p) {
+                        items: pacientesLista.map((item) {
+                          final p = Map<String, dynamic>.from(item as Map);
                           final id =
                               int.tryParse((p['id'] ?? 0).toString()) ?? 0;
                           final nom =
@@ -616,13 +659,16 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                         onChanged: (val) {
                           setModalState(() {
                             pacienteIdSel = val;
-                            final found = _pacientes.whereType().firstWhere(
-                                  (p) =>
-                                      (int.tryParse((p['id'] ?? 0).toString()) ??
-                                          0) ==
-                                      val,
-                                  orElse: () => {},
-                                );
+                            Map<String, dynamic> found = {};
+                            for (final item in pacientesLista) {
+                              final p = Map<String, dynamic>.from(item as Map);
+                              if ((int.tryParse((p['id'] ?? 0).toString()) ??
+                                      0) ==
+                                  val) {
+                                found = p;
+                                break;
+                              }
+                            }
                             pacienteNombreSel =
                                 '${found['nombre'] ?? found['nombres'] ?? ''} ${found['apellido'] ?? found['apellidos'] ?? ''}'
                                     .trim();
@@ -642,7 +688,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                               onTap: () async {
                                 final d = await showDatePicker(
                                   context: ctx,
-                                  locale: const Locale('es', 'ES'),
                                   initialDate: fechaElegida,
                                   firstDate: DateTime(2022),
                                   lastDate: DateTime(2035),
@@ -666,7 +711,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              initialValue: horaSel,
+                              value: horaSel,
                               decoration: const InputDecoration(
                                 labelText: 'Hora',
                                 prefixIcon: Icon(Icons.access_time_rounded),
@@ -710,7 +755,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      if (_servicios.isNotEmpty)
+                      if (serviciosLista.isNotEmpty)
                         DropdownButtonFormField<String>(
                           isExpanded: true,
                           decoration: const InputDecoration(
@@ -718,7 +763,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                             prefixIcon: Icon(Icons.medical_services_outlined),
                             border: OutlineInputBorder(),
                           ),
-                          items: _servicios.whereType().map((s) {
+                          items: serviciosLista.map((item) {
+                            final s = Map<String, dynamic>.from(item as Map);
                             final nom = (s['nombre'] ??
                                     s['titulo'] ??
                                     'Consulta General')
@@ -733,7 +779,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                             if (v != null) motivoCtrl.text = v;
                           },
                         ),
-                      if (_servicios.isNotEmpty) const SizedBox(height: 12),
+                      if (serviciosLista.isNotEmpty) const SizedBox(height: 12),
                       TextField(
                         controller: motivoCtrl,
                         decoration: const InputDecoration(
@@ -863,7 +909,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final inicial = _fechaEspecifica ?? _calcularProximoDiaLaboralConCitas();
     final elegida = await showDatePicker(
       context: context,
-      locale: const Locale('es', 'ES'),
       initialDate: inicial,
       firstDate: DateTime(2022),
       lastDate: DateTime(2035),
@@ -942,18 +987,12 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 _construirBannerOffline(tema),
               _construirCabecera(tema, esMovil),
               const SizedBox(height: 16),
-
-              // Tira interactiva de días cercanos
               _construirTiraCalendario(tema),
               const SizedBox(height: 18),
-
-              // Barra de Búsqueda y Filtros (Requerimientos 1 y 2)
               _construirBarraFiltros(tema, esMovil),
               const SizedBox(height: 16),
-
               _construirSubcabeceraResultados(tema, listaVisible.length),
               const SizedBox(height: 12),
-
               if (_cargando)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 48),
@@ -1019,7 +1058,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    DateFormat('EEE', 'es_ES').format(dia).toUpperCase(),
+                    _diaCortoEs(dia),
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -1191,7 +1230,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   Widget _construirBarraFiltros(AppThemeController tema, bool esMovil) {
     final proximoDia = _calcularProximoDiaLaboralConCitas();
     final etiquetaProximo =
-        'Próximo día laboral (${DateFormat('dd/MM', 'es_ES').format(proximoDia)})';
+        'Próximo día laboral (${DateFormat('dd/MM').format(proximoDia)})';
 
     final buscador = TextField(
       controller: _busquedaCtrl,
@@ -1219,7 +1258,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     );
 
     final selectorRango = DropdownButtonFormField<RangoPeriodoCitas>(
-      initialValue: _rangoSeleccionado,
+      value: _rangoSeleccionado,
       isExpanded: true,
       decoration: InputDecoration(
         labelText: 'Período / Rango',
@@ -1305,7 +1344,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     );
 
     final selectorEstatus = DropdownButtonFormField<String>(
-      initialValue: _filtroEstatus,
+      value: _filtroEstatus,
       isExpanded: true,
       decoration: InputDecoration(
         labelText: 'Estatus',
@@ -1379,14 +1418,14 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       case RangoPeriodoCitas.proximoDiaLaboral:
         final d = _calcularProximoDiaLaboralConCitas();
         descripcionRango =
-            'Día laboral: ${DateFormat('EEEE dd/MM/yyyy', 'es_ES').format(d)}';
+            'Día laboral: ${_diaLargoEs(d)} ${DateFormat('dd/MM/yyyy').format(d)}';
         break;
       case RangoPeriodoCitas.estaSemana:
         descripcionRango = 'Semana en curso (Lunes a Domingo)';
         break;
       case RangoPeriodoCitas.esteMes:
-        descripcionRango =
-            DateFormat('MMMM yyyy', 'es_ES').format(DateTime.now());
+        final ahora = DateTime.now();
+        descripcionRango = '${_mesLargoEs(ahora)} ${ahora.year}';
         break;
       case RangoPeriodoCitas.fechaEspecifica:
         descripcionRango = _fechaEspecifica != null
@@ -1461,7 +1500,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 .toString()
                 .trim();
             final fechaTxt = (c['fecha_cita'] ?? c['fecha'] ?? '').toString();
-            final horaTxt = (c['hora_cita'] ?? '').toString();
+            final horaRaw = (c['hora_cita'] ?? '').toString();
+            final horaTxt =
+                horaRaw.length >= 5 ? horaRaw.substring(0, 5) : horaRaw;
             final proc =
                 (c['procedimiento'] ?? c['motivo'] ?? c['servicio'] ?? 'Consulta')
                     .toString();
@@ -1510,16 +1551,17 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 DataCell(Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      tooltip: 'Atender en Historia Clínica',
-                      icon: Icon(Icons.medical_services_rounded,
-                          color: tema.primary, size: 20),
-                      onPressed: () {
-                        if (widget.onNavegarModulo != null) {
-                          widget.onNavegarModulo!(4, cita: c);
-                        }
-                      },
-                    ),
+                    if (est != 'completada')
+                      IconButton(
+                        tooltip: 'Atender en Historia Clínica',
+                        icon: Icon(Icons.medical_services_rounded,
+                            color: tema.primary, size: 20),
+                        onPressed: () {
+                          if (widget.onNavegarModulo != null) {
+                            widget.onNavegarModulo!(4, cita: c);
+                          }
+                        },
+                      ),
                     PopupMenuButton<String>(
                       tooltip: 'Cambiar estatus',
                       icon: const Icon(Icons.more_vert_rounded, size: 20),
@@ -1560,7 +1602,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             .toString()
             .trim();
         final fechaTxt = (c['fecha_cita'] ?? c['fecha'] ?? '').toString();
-        final horaTxt = (c['hora_cita'] ?? '').toString();
+        final horaRaw = (c['hora_cita'] ?? '').toString();
+        final horaTxt =
+            horaRaw.length >= 5 ? horaRaw.substring(0, 5) : horaRaw;
         final proc =
             (c['procedimiento'] ?? c['motivo'] ?? c['servicio'] ?? 'Consulta')
                 .toString();
@@ -1615,15 +1659,16 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  TextButton.icon(
-                    onPressed: () {
-                      if (widget.onNavegarModulo != null) {
-                        widget.onNavegarModulo!(4, cita: c);
-                      }
-                    },
-                    icon: const Icon(Icons.medical_services_rounded, size: 17),
-                    label: const Text('Atender'),
-                  ),
+                  if (est != 'completada')
+                    TextButton.icon(
+                      onPressed: () {
+                        if (widget.onNavegarModulo != null) {
+                          widget.onNavegarModulo!(4, cita: c);
+                        }
+                      },
+                      icon: const Icon(Icons.medical_services_rounded, size: 17),
+                      label: const Text('Atender'),
+                    ),
                   PopupMenuButton<String>(
                     onSelected: (nuevo) => _cambiarEstatusCita(c, nuevo),
                     itemBuilder: (_) => const [
