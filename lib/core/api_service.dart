@@ -161,10 +161,11 @@ class ApiService {
 
   static Future agendarCitaBiolink(Map datos) async {
     try {
+      final payload = _prepararPayloadCitaConServicios(datos);
       final response = await http.post(
         Uri.parse('$baseUrl/publico/biolink/agendar'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(datos),
+        body: jsonEncode(payload),
       );
       return jsonDecode(response.body);
     } catch (e) {
@@ -258,9 +259,12 @@ class ApiService {
   static Future obtenerCitasPaciente(int pacienteId) async {
     try {
       final response = await http.get(
-        Uri.parse('$baseUrl/citas?paciente_id=$pacienteId&user_id=$pacienteId'),
+        Uri.parse(
+          '$baseUrl/citas?paciente_id=$pacienteId&user_id=$pacienteId&incluir_servicios=1&with_servicios=1',
+        ),
       );
-      return jsonDecode(response.body);
+      final decoded = jsonDecode(response.body);
+      return await _enriquecerRespuestaCitasConServicios(decoded);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error al obtener citas: $e'};
     }
@@ -268,10 +272,11 @@ class ApiService {
 
   static Future agendarCitaPaciente(Map payload) async {
     try {
+      final limpio = _prepararPayloadCitaConServicios(payload);
       final response = await http.post(
         Uri.parse('$baseUrl/citas'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
+        body: jsonEncode(limpio),
       );
       return jsonDecode(response.body);
     } catch (e) {
@@ -281,10 +286,11 @@ class ApiService {
 
   static Future modificarCitaPaciente(Map payload) async {
     try {
+      final limpio = _prepararPayloadCitaConServicios(payload);
       final response = await http.put(
         Uri.parse('$baseUrl/citas'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
+        body: jsonEncode(limpio),
       );
       return jsonDecode(response.body);
     } catch (e) {
@@ -509,6 +515,280 @@ class ApiService {
     }
   }
 
+  // --- HELPERS DE ENRIQUECIMIENTO DE SERVICIOS Y COMBOS EN CITAS ---
+  static Map<String, dynamic> _prepararPayloadCitaConServicios(Map datos) {
+    final payload = Map<String, dynamic>.from(datos);
+
+    final proc = (payload['procedimiento'] ??
+            payload['servicio_nombre'] ??
+            payload['motivo_consulta'] ??
+            '')
+        .toString()
+        .trim();
+
+    if (proc.isNotEmpty && proc.toLowerCase() != 'servicio') {
+      payload['procedimiento'] = proc;
+      payload['servicio_nombre'] = proc;
+      payload['motivo_consulta'] = proc;
+      payload['descripcion_servicio'] = proc;
+    }
+
+    final rawIds = payload['servicios_ids'];
+    final List<dynamic> idsLista = [];
+    if (rawIds is List) {
+      idsLista.addAll(rawIds.where((e) => e != null && e.toString().trim().isNotEmpty));
+    } else if (rawIds is String && rawIds.trim().isNotEmpty) {
+      final limpio = rawIds.replaceAll('[', '').replaceAll(']', '').replaceAll('"', '');
+      idsLista.addAll(limpio.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty));
+    }
+
+    if (idsLista.isNotEmpty) {
+      payload['servicios_ids'] = idsLista;
+      payload['servicios_ids_csv'] = idsLista.join(',');
+      if (payload['servicio_id'] == null || payload['servicio_id'].toString().trim().isEmpty) {
+        payload['servicio_id'] = idsLista.first;
+      }
+    }
+
+    return payload;
+  }
+
+  static bool _esNombreServicioGenerico(String valor) {
+    final limpio = valor.trim().toLowerCase();
+    return limpio.isEmpty ||
+        limpio == 'servicio' ||
+        limpio == 'servicios' ||
+        limpio == 'consulta' ||
+        limpio == 'null' ||
+        limpio == '-';
+  }
+
+  static String _extraerNombreServicioObjeto(Map<dynamic, dynamic> s) {
+    return (s['nombre'] ??
+            s['servicio_nombre'] ??
+            s['nombre_servicio'] ??
+            s['combo_nombre'] ??
+            s['titulo'] ??
+            '')
+        .toString()
+        .trim();
+  }
+
+  static double _extraerPrecioServicioObjeto(Map<dynamic, dynamic> s) {
+    final raw = s['precio_usd'] ??
+        s['precio'] ??
+        s['monto_usd'] ??
+        s['monto'] ??
+        s['total_usd'] ??
+        s['tarifa'] ??
+        0;
+    return double.tryParse(raw.toString()) ?? 0.0;
+  }
+
+  static List<String> _extraerIdsServiciosDeCita(Map<dynamic, dynamic> cita) {
+    final List<String> ids = [];
+
+    void agregarId(dynamic val) {
+      if (val == null) return;
+      final str = val.toString().trim();
+      if (str.isNotEmpty && str != '0' && str.toLowerCase() != 'null' && !ids.contains(str)) {
+        ids.add(str);
+      }
+    }
+
+    agregarId(cita['servicio_id']);
+    agregarId(cita['combo_id']);
+    agregarId(cita['id_servicio']);
+
+    final rawIds = cita['servicios_ids'] ?? cita['servicios_ids_csv'] ?? cita['ids_servicios'];
+    if (rawIds is List) {
+      for (final item in rawIds) {
+        if (item is Map) {
+          agregarId(item['id'] ?? item['servicio_id']);
+        } else {
+          agregarId(item);
+        }
+      }
+    } else if (rawIds is String && rawIds.trim().isNotEmpty) {
+      final limpio = rawIds.replaceAll('[', '').replaceAll(']', '').replaceAll('"', '');
+      for (final parte in limpio.split(',')) {
+        agregarId(parte);
+      }
+    }
+
+    final rawServicios = cita['servicios'] ?? cita['servicios_detalle'] ?? cita['items'];
+    if (rawServicios is List) {
+      for (final item in rawServicios) {
+        if (item is Map) {
+          agregarId(item['id'] ?? item['servicio_id']);
+        }
+      }
+    }
+
+    return ids;
+  }
+
+  static String _resolverProcedimientoCita(
+    Map<dynamic, dynamic> cita,
+    List<Map<dynamic, dynamic>> catalogoServicios,
+  ) {
+    final candidatosDirectos = [
+      cita['procedimiento'],
+      cita['servicio_nombre'],
+      cita['nombre_servicio'],
+      cita['combo_nombre'],
+      cita['servicio'],
+      cita['detalle_servicio'],
+    ];
+
+    for (final cand in candidatosDirectos) {
+      if (cand is Map) {
+        final nom = _extraerNombreServicioObjeto(cand);
+        if (!_esNombreServicioGenerico(nom)) return nom;
+      } else if (cand != null) {
+        final txt = cand.toString().trim();
+        if (!_esNombreServicioGenerico(txt)) return txt;
+      }
+    }
+
+    final listaDirecta =
+        cita['servicios'] ?? cita['servicios_detalle'] ?? cita['servicios_nombres'];
+    if (listaDirecta is List && listaDirecta.isNotEmpty) {
+      final nombres = listaDirecta
+          .map((item) {
+            if (item is Map) return _extraerNombreServicioObjeto(item);
+            return item.toString().trim();
+          })
+          .where((n) => !_esNombreServicioGenerico(n))
+          .toList();
+      if (nombres.isNotEmpty) return nombres.join(' + ');
+    } else if (listaDirecta is String && !_esNombreServicioGenerico(listaDirecta)) {
+      return listaDirecta.trim();
+    }
+
+    if (catalogoServicios.isNotEmpty) {
+      // 1. Cruce exacto por IDs de servicios / combos
+      final idsCita = _extraerIdsServiciosDeCita(cita);
+      if (idsCita.isNotEmpty) {
+        final nombresPorId = <String>[];
+        for (final idBuscado in idsCita) {
+          for (final serv in catalogoServicios) {
+            final sId = (serv['id'] ?? serv['servicio_id'] ?? serv['combo_id'] ?? '')
+                .toString()
+                .trim();
+            if (sId == idBuscado) {
+              final nom = _extraerNombreServicioObjeto(serv);
+              if (!_esNombreServicioGenerico(nom) && !nombresPorId.contains(nom)) {
+                nombresPorId.add(nom);
+              }
+              break;
+            }
+          }
+        }
+        if (nombresPorId.isNotEmpty) {
+          return nombresPorId.join(' + ');
+        }
+      }
+
+      // 2. Respaldo inteligente cuando la BD guardó literalmente "Servicio" sin servicio_id:
+      //    busca coincidencia única por monto/precio USD del catálogo activo del médico
+      final montoCita = double.tryParse(
+            (cita['total_usd'] ?? cita['monto_usd'] ?? cita['monto'] ?? cita['precio'] ?? 0)
+                .toString(),
+          ) ??
+          0.0;
+
+      if (montoCita > 0) {
+        final coincidenciasPrecio = catalogoServicios.where((serv) {
+          final estado = (serv['estado'] ?? serv['activo'] ?? 'activo').toString().toLowerCase();
+          if (estado == 'inactivo' || estado == '0' || estado == 'false') return false;
+          final p = _extraerPrecioServicioObjeto(serv);
+          return (p - montoCita).abs() < 0.01;
+        }).toList();
+
+        if (coincidenciasPrecio.length == 1) {
+          final nomUnico = _extraerNombreServicioObjeto(coincidenciasPrecio.first);
+          if (!_esNombreServicioGenerico(nomUnico)) {
+            return nomUnico;
+          }
+        } else if (coincidenciasPrecio.length > 1) {
+          // Priorizar si alguno es tipo combo o servicio principal
+          final combos = coincidenciasPrecio.where((s) {
+            final tipo = (s['tipo'] ?? s['categoria'] ?? '').toString().toLowerCase();
+            final nom = _extraerNombreServicioObjeto(s).toLowerCase();
+            return tipo.contains('combo') || nom.contains('combo');
+          }).toList();
+          if (combos.length == 1) {
+            final nomCombo = _extraerNombreServicioObjeto(combos.first);
+            if (!_esNombreServicioGenerico(nomCombo)) return nomCombo;
+          }
+        }
+      }
+    }
+
+    final fallback = (cita['procedimiento'] ?? cita['servicio_nombre'] ?? '').toString().trim();
+    return fallback.isNotEmpty ? fallback : 'Consulta Médica';
+  }
+
+  static Future _enriquecerRespuestaCitasConServicios(
+    dynamic decoded, {
+    int? medicoIdForzado,
+  }) async {
+    if (decoded is! Map) return decoded;
+
+    final claveLista = decoded['data'] is List
+        ? 'data'
+        : (decoded['citas'] is List ? 'citas' : null);
+    if (claveLista == null) return decoded;
+
+    final listaOriginal = List<dynamic>.from(decoded[claveLista] as List);
+    if (listaOriginal.isEmpty) return decoded;
+
+    final Set<int> medicosIds = {};
+    if (medicoIdForzado != null && medicoIdForzado > 0) {
+      medicosIds.add(medicoIdForzado);
+    }
+    for (final item in listaOriginal) {
+      if (item is Map<String, dynamic>) {
+        final mid = int.tryParse((item['medico_id'] ?? '0').toString()) ?? 0;
+        if (mid > 0) medicosIds.add(mid);
+      }
+    }
+
+    final Map<int, List<Map<String, dynamic>>> catalogoPorMedico = {};
+    for (final mid in medicosIds) {
+      try {
+        final resServ = await obtenerServiciosMedico(mid);
+        if (resServ is Map && resServ['status'] == 'success') {
+          final rawServ = resServ['data'] ?? resServ['servicios'] ?? [];
+          if (rawServ is List) {
+            catalogoPorMedico[mid] = rawServ
+                .whereType<Map<String, dynamic>>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
+          }
+        }
+      } catch (_) {}
+    }
+
+    final listaEnriquecida = listaOriginal.map((item) {
+      if (item is! Map) return item;
+      final copia = Map<String, dynamic>.from(item);
+      final mid = int.tryParse((copia['medico_id'] ?? medicoIdForzado ?? '0').toString()) ?? 0;
+      final catalogo = catalogoPorMedico[mid] ?? const <Map<String, dynamic>>[];
+      final procResuelto = _resolverProcedimientoCita(copia, catalogo);
+      copia['procedimiento'] = procResuelto;
+      if (_esNombreServicioGenerico((copia['servicio_nombre'] ?? '').toString())) {
+        copia['servicio_nombre'] = procResuelto;
+      }
+      return copia;
+    }).toList();
+
+    final copiaRespuesta = Map<String, dynamic>.from(decoded);
+    copiaRespuesta[claveLista] = listaEnriquecida;
+    return copiaRespuesta;
+  }
+
   // --- MÓDULO MIS CITAS Y CALENDARIOS ---
   static Future obtenerCitasMedico({
     required int medicoId,
@@ -519,6 +799,8 @@ class ApiService {
     try {
       final query = {
         'medico_id': medicoId.toString(),
+        'incluir_servicios': '1',
+        'with_servicios': '1',
       };
       if (fecha.trim().isNotEmpty) query['fecha'] = fecha.trim();
       if (estado.trim().isNotEmpty) query['estado'] = estado.trim();
@@ -526,7 +808,11 @@ class ApiService {
 
       final uri = Uri.parse('$baseUrl/citas').replace(queryParameters: query);
       final response = await http.get(uri);
-      return jsonDecode(response.body);
+      final decoded = jsonDecode(response.body);
+      return await _enriquecerRespuestaCitasConServicios(
+        decoded,
+        medicoIdForzado: medicoId,
+      );
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
     }
@@ -585,10 +871,11 @@ class ApiService {
 
   static Future crearCitaMedico(Map datos) async {
     try {
+      final payload = _prepararPayloadCitaConServicios(datos);
       final response = await http.post(
         Uri.parse('$baseUrl/citas'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(datos),
+        body: jsonEncode(payload),
       );
       return jsonDecode(response.body);
     } catch (e) {
@@ -602,9 +889,11 @@ class ApiService {
     required String estadoCita,
     String? fechaCita,
     String? horaCita,
+    String? procedimiento,
+    double? totalUsd,
   }) async {
     try {
-      final payload = {
+      final payload = <String, dynamic>{
         'id': citaId,
         'cita_id': citaId,
         'medico_id': medicoId,
@@ -613,6 +902,14 @@ class ApiService {
       };
       if (fechaCita != null && fechaCita.isNotEmpty) payload['fecha_cita'] = fechaCita;
       if (horaCita != null && horaCita.isNotEmpty) payload['hora_cita'] = horaCita;
+      if (procedimiento != null && procedimiento.trim().isNotEmpty) {
+        payload['procedimiento'] = procedimiento.trim();
+        payload['servicio_nombre'] = procedimiento.trim();
+      }
+      if (totalUsd != null && totalUsd > 0) {
+        payload['total_usd'] = totalUsd;
+        payload['monto_usd'] = totalUsd;
+      }
 
       final response = await http.put(
         Uri.parse('$baseUrl/citas'),
