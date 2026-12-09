@@ -74,10 +74,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       ) ??
       0;
 
-  List<Map<String, dynamic>> _aListaMapas(List src) => src
-      .whereType<Map<String, dynamic>>()
-      .map((e) => Map<String, dynamic>.from(e))
-      .toList();
+  List<Map<String, dynamic>> _aListaMapas(List src) =>
+      src.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
 
   List<String> _aListaStrings(List src) =>
       src.map((e) => e.toString()).toList();
@@ -175,13 +173,18 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       if (decoded is! Map || !mounted) return;
 
       setState(() {
-        if (decoded['citas'] is List) _citas = List.from(decoded['citas']);
-        if (decoded['pacientes'] is List)
-          _pacientes = List.from(decoded['pacientes']);
-        if (decoded['servicios'] is List)
-          _servicios = List.from(decoded['servicios']);
-        if (decoded['ajustes'] is Map)
-          _ajustesMedico = Map.from(decoded['ajustes']);
+        if (decoded['citas'] is List) {
+          _citas = _aListaMapas(decoded['citas'] as List);
+        }
+        if (decoded['pacientes'] is List) {
+          _pacientes = _aListaMapas(decoded['pacientes'] as List);
+        }
+        if (decoded['servicios'] is List) {
+          _servicios = _aListaMapas(decoded['servicios'] as List);
+        }
+        if (decoded['ajustes'] is Map) {
+          _ajustesMedico = Map<String, dynamic>.from(decoded['ajustes'] as Map);
+        }
         _ultimaActualizacion = decoded['ultima_actualizacion']?.toString();
         _pendientesSync =
             kIsWeb ? 0 : OfflineSyncService.instance.pendientesCount;
@@ -210,8 +213,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       final resAjustes = resultados[3];
       if (resAjustes is Map) {
         nuevosAjustes = resAjustes['data'] is Map
-            ? Map.from(resAjustes['data'])
-            : Map.from(resAjustes);
+            ? Map<String, dynamic>.from(resAjustes['data'] as Map)
+            : Map<String, dynamic>.from(resAjustes);
       }
 
       final ahoraStr = DateFormat('dd/MM/yyyy hh:mm a').format(DateTime.now());
@@ -271,7 +274,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   List<Map<String, dynamic>> get _serviciosActivosMedico {
     final activos = <Map<String, dynamic>>[];
     for (final raw in _servicios) {
-      if (raw is! Map) continue;
       final s = Map<String, dynamic>.from(raw);
       final est = (s['activo'] ?? s['estado'] ?? 1).toString().toLowerCase();
       if (est == '0' || est == 'false' || est == 'inactivo') continue;
@@ -330,7 +332,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
 
   Map<String, dynamic>? _buscarPacientePorId(int id) {
     for (final raw in _pacientes) {
-      if (raw is! Map) continue;
       final pid = int.tryParse(
               (raw['user_id'] ?? raw['paciente_id'] ?? raw['id'] ?? '0')
                   .toString()) ??
@@ -340,36 +341,40 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     return null;
   }
 
-  Map get _diasSemanaConfig {
+  Map<String, dynamic> get _diasSemanaConfig {
     final raw = _ajustesMedico['dias_semana'] ??
         _ajustesMedico['horario_semanal'] ??
         _ajustesMedico['dias_config'] ??
         _ajustesMedico['horarios'];
-    if (raw is Map) return Map.from(raw);
+    if (raw is Map) {
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    }
     if (raw is String && raw.trim().startsWith('{')) {
       try {
         final d = jsonDecode(raw);
-        if (d is Map) return Map.from(d);
+        if (d is Map) return d.map((k, v) => MapEntry(k.toString(), v));
       } catch (_) {}
     }
     return {};
   }
 
-  Map get _excepcionesFechas {
+  Map<String, dynamic> get _excepcionesFechas {
     final raw = _ajustesMedico['excepciones_fechas'] ??
         _ajustesMedico['dias_especiales'] ??
         _ajustesMedico['fechas_bloqueadas'];
-    if (raw is Map) return Map.from(raw);
+    if (raw is Map) {
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    }
     if (raw is String && raw.trim().startsWith('{')) {
       try {
         final d = jsonDecode(raw);
-        if (d is Map) return Map.from(d);
+        if (d is Map) return d.map((k, v) => MapEntry(k.toString(), v));
       } catch (_) {}
     }
     return {};
   }
 
-  Map? _configDiaSemana(DateTime fecha) {
+  Map<String, dynamic>? _configDiaSemana(DateTime fecha) {
     final cfg = _diasSemanaConfig;
     if (cfg.isEmpty) return null;
     final en = (CitasHelpers.diasInglesFull[fecha.weekday] ?? '').toLowerCase();
@@ -377,31 +382,34 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final numStr = fecha.weekday.toString();
 
     for (final entry in cfg.entries) {
-      final k = entry.key.toString().toLowerCase().trim();
+      final k = entry.key.toLowerCase().trim();
       if ((k == en || k.startsWith(es) || k == numStr) && entry.value is Map) {
-        return Map.from(entry.value);
+        return Map<String, dynamic>.from(entry.value as Map);
       }
     }
     return null;
   }
 
-  Map? _excepcionParaFecha(DateTime fecha) {
+  Map<String, dynamic>? _excepcionParaFecha(DateTime fecha) {
     final iso = CitasHelpers.formatearFechaIso(fecha);
     final exc = _excepcionesFechas;
-    return exc[iso] is Map ? Map.from(exc[iso]) : null;
+    return exc[iso] is Map ? Map<String, dynamic>.from(exc[iso] as Map) : null;
   }
 
   bool _medicoLaboraEnFecha(DateTime fecha) {
     final exc = _excepcionParaFecha(fecha);
-    if (exc != null && exc.containsKey('labora'))
+    if (exc != null && exc.containsKey('labora')) {
       return exc['labora'] == true || exc['labora'] == 1;
-    if (exc != null && exc.containsKey('activo'))
+    }
+    if (exc != null && exc.containsKey('activo')) {
       return exc['activo'] == true || exc['activo'] == 1;
+    }
     final cfg = _configDiaSemana(fecha);
-    if (cfg != null)
+    if (cfg != null) {
       return cfg['activo'] == true ||
           cfg['activo'] == 1 ||
           cfg['labora'] == true;
+    }
     return _diasSemanaConfig.isEmpty ? fecha.weekday != DateTime.sunday : false;
   }
 
@@ -459,14 +467,14 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final iso = CitasHelpers.formatearFechaIso(fecha);
     int total = 0;
     for (final raw in _citas) {
-      if (raw is! Map) continue;
       final f = (raw['fecha_cita'] ?? '').toString().trim().split(' ').first;
       if (f != iso) continue;
       final est =
           CitasHelpers.normalizarEstado(raw['estado_cita'] ?? raw['estado'])
               .toLowerCase();
-      if (est != 'cancelada' && est != 'no asistió' && est != 'no asistio')
+      if (est != 'cancelada' && est != 'no asistió' && est != 'no asistio') {
         total++;
+      }
     }
     return total;
   }
@@ -475,8 +483,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     if (!_medicoLaboraEnFecha(fecha)) return 0;
     final exc = _excepcionParaFecha(fecha);
     if (_esOrdenLlegadaEnFecha(fecha)) {
-      if (exc != null && exc['cupos_max'] != null)
+      if (exc != null && exc['cupos_max'] != null) {
         return int.tryParse(exc['cupos_max'].toString()) ?? 10;
+      }
       final cfg = _configDiaSemana(fecha);
       return int.tryParse(
               (cfg?['cupos_max'] ?? _ajustesMedico['cupos_dia'] ?? '10')
@@ -529,7 +538,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
     final candidatas = <DateTime>[];
     for (final raw in _citas) {
-      if (raw is! Map) continue;
       final est =
           CitasHelpers.normalizarEstado(raw['estado_cita'] ?? raw['estado']);
       if (CitasHelpers.esCitaCerradaOFinalizada(est)) continue;
@@ -549,8 +557,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
 
   Future<List<String>> _obtenerBloquesDisponibles(DateTime fecha,
       {int? excluirCitaId}) async {
-    if (!_medicoLaboraEnFecha(fecha) || _esOrdenLlegadaEnFecha(fecha))
+    if (!_medicoLaboraEnFecha(fecha) || _esOrdenLlegadaEnFecha(fecha)) {
       return [];
+    }
     final iso = CitasHelpers.formatearFechaIso(fecha);
     final base = _bloquesBaseDelDia(fecha);
     final exc = _excepcionParaFecha(fecha);
@@ -562,9 +571,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     }
     final ocupados = <String>{};
     for (final raw in _citas) {
-      if (raw is! Map) continue;
-      if ((raw['fecha_cita'] ?? '').toString().trim().split(' ').first != iso)
+      if ((raw['fecha_cita'] ?? '').toString().trim().split(' ').first != iso) {
         continue;
+      }
       final cId =
           int.tryParse((raw['id'] ?? raw['cita_id'] ?? '0').toString()) ?? 0;
       if (excluirCitaId != null && cId == excluirCitaId) continue;
@@ -622,7 +631,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final iso = CitasHelpers.formatearFechaIso(_diaEditando!);
     final cupos =
         int.tryParse(_cuposDiaEditCtrl.text.trim()) ?? _diaEditandoCuposMax;
-    final excepcionesActualizadas = Map.from(_excepcionesFechas);
+    final excepcionesActualizadas =
+        Map<String, dynamic>.from(_excepcionesFechas);
     excepcionesActualizadas[iso] = {
       'labora': _diaEditandoLabora,
       'activo': _diaEditandoLabora,
@@ -667,7 +677,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final servList = _aListaMapas(_servicios);
 
     final lista = _citas.where((raw) {
-      if (raw is! Map) return false;
       final c = Map<String, dynamic>.from(raw);
       final dt = DateTime.tryParse(
           (c['fecha_cita'] ?? '').toString().trim().split(' ').first);
@@ -679,15 +688,22 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       if (fecha != null) {
         if (_rangoSeleccionado == RangoPeriodoCitas.proximoDiaLaboral &&
             proximoDia != null &&
-            fecha != proximoDia) return false;
-        if (_rangoSeleccionado == RangoPeriodoCitas.estaSemana &&
-            (fecha.isBefore(lunesSemana) || fecha.isAfter(domingoSemana)))
+            fecha != proximoDia) {
           return false;
+        }
+        if (_rangoSeleccionado == RangoPeriodoCitas.estaSemana &&
+            (fecha.isBefore(lunesSemana) || fecha.isAfter(domingoSemana))) {
+          return false;
+        }
         if (_rangoSeleccionado == RangoPeriodoCitas.esteMes &&
-            (fecha.year != hoy.year || fecha.month != hoy.month)) return false;
+            (fecha.year != hoy.year || fecha.month != hoy.month)) {
+          return false;
+        }
         if (_rangoSeleccionado == RangoPeriodoCitas.fechaEspecifica &&
             _fechaEspecifica != null &&
-            fecha != _fechaEspecifica) return false;
+            fecha != _fechaEspecifica) {
+          return false;
+        }
       }
 
       if (_filtroEstatus == 'proximas' && esCerrada) return false;
@@ -695,7 +711,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       if (_filtroEstatus != 'proximas' &&
           _filtroEstatus != 'historial' &&
           _filtroEstatus != 'todos' &&
-          estNorm.toLowerCase() != _filtroEstatus.toLowerCase()) return false;
+          estNorm.toLowerCase() != _filtroEstatus.toLowerCase()) {
+        return false;
+      }
 
       if (query.isNotEmpty) {
         final nombre = _primerNombreYApellido(c).toLowerCase();
@@ -718,10 +736,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     }).toList();
 
     lista.sort((a, b) {
-      final da = CitasHelpers.parsearFechaHoraCita(
-          Map<String, dynamic>.from(a as Map));
-      final db = CitasHelpers.parsearFechaHoraCita(
-          Map<String, dynamic>.from(b as Map));
+      final da = CitasHelpers.parsearFechaHoraCita(a);
+      final db = CitasHelpers.parsearFechaHoraCita(b);
       return _filtroEstatus == 'historial'
           ? db.compareTo(da)
           : da.compareTo(db);
@@ -743,7 +759,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     }
 
     final nombresServicios = _serviciosSeleccionados
-        .whereType<Map<String, dynamic>>()
         .map((s) => (s['nombre'] ?? s['servicio_nombre'] ?? s['titulo'] ?? '')
             .toString()
             .trim())
@@ -757,14 +772,11 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             : _procedimientoCtrl.text.trim());
 
     final idsServicios = _serviciosSeleccionados
-        .whereType<Map<String, dynamic>>()
         .map((s) => s['id'] ?? s['servicio_id'])
         .where((id) => id != null)
         .toList();
 
-    final montoTotal = _serviciosSeleccionados
-        .whereType<Map<String, dynamic>>()
-        .fold(0.0, (acc, s) {
+    final montoTotal = _serviciosSeleccionados.fold(0.0, (acc, s) {
       final raw =
           s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
       return acc + (double.tryParse(raw.toString()) ?? 0.0);
@@ -819,7 +831,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
           'id': tempId,
           'cita_id': tempId,
           'estado_cita': 'Reservada',
-          'pendiente_sync': true
+          'pendiente_sync': true,
         });
         _guardandoCita = false;
         _mostrarFormAgendar = false;
@@ -847,11 +859,10 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     setState(() {
       final idx = _citas.indexWhere(
         (item) =>
-            item is Map &&
             (item['id'] ?? item['cita_id']).toString() == citaId.toString(),
       );
       if (idx != -1) {
-        final copia = Map<String, dynamic>.from(_citas[idx] as Map);
+        final copia = Map<String, dynamic>.from(_citas[idx]);
         copia['estado_cita'] = nuevoEstado;
         copia['estado'] = nuevoEstado;
         copia['pendiente_sync'] = !online;
@@ -879,7 +890,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         payload: {
           'cita_id': citaId,
           'medico_id': _medicoId,
-          'estado_cita': nuevoEstado
+          'estado_cita': nuevoEstado,
         },
       );
       _actualizarConteoPendientes();
@@ -1050,7 +1061,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                       _serviciosSeleccionados.add(serv);
                     } else {
                       _serviciosSeleccionados.removeWhere((e) =>
-                          e is Map &&
                           e['id'] == serv['id'] &&
                           e['nombre'] == serv['nombre']);
                     }
