@@ -107,7 +107,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   List<dynamic> get _serviciosActivos {
     return _serviciosMedico
         .whereType<Map<String, dynamic>>()
-                .map((e) => Map<String, dynamic>.from(e))
+        .map((e) => Map<String, dynamic>.from(e))
         .where((s) {
           final estado = (s['estado'] ?? s['activo'] ?? 'activo').toString().toLowerCase().trim();
           return estado != 'inactivo' && estado != '0' && estado != 'false';
@@ -284,6 +284,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       }
 
       if (huboDatos) {
+        _enriquecerProcedimientosEnCitas();
         setState(() {
           _cargando = false;
         });
@@ -438,7 +439,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       final rawData = resCitas['data'] ?? resCitas['citas'] ?? [];
       if (rawData is List) {
         _citas = List<dynamic>.from(rawData);
-        await _persistirSnapshotCitasLocal();
       }
     } else {
       falloRed = true;
@@ -470,6 +470,11 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         _inicializarServicioPorDefectoSiVacio();
         await _persistirSnapshotServiciosLocal();
       }
+    }
+
+    _enriquecerProcedimientosEnCitas();
+    if (citasOk) {
+      await _persistirSnapshotCitasLocal();
     }
 
     setState(() {
@@ -1118,6 +1123,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       'fecha_cita': payload['fecha_cita'],
       'hora_cita': payload['hora_cita'],
       'procedimiento': payload['procedimiento'],
+      if (payload['servicios_ids'] != null) 'servicios_ids': payload['servicios_ids'],
       'total_usd': payload['total_usd'] ?? 0.0,
       'monto_usd': payload['monto_usd'] ?? 0.0,
       'estado_cita': 'Reservada',
@@ -1377,7 +1383,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final horaOriginal = _formatearHoraSinSegundos(cita['hora_cita']);
     String? horaEdit = horaOriginal != '-' ? horaOriginal : null;
 
-    final procOriginal = (cita['procedimiento'] ?? cita['servicio_nombre'] ?? 'Consulta Médica').toString().trim();
+    final procOriginal = _obtenerTextoProcedimientoCita(cita);
     final procEditCtrl = TextEditingController(text: procOriginal);
     final montoOriginal = _obtenerMontoNumericoUsd(cita);
     final montoEditCtrl = TextEditingController(text: montoOriginal > 0 ? montoOriginal.toStringAsFixed(2) : '');
@@ -1722,7 +1728,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                         if (hayRed && citaId > 0) {
                           dynamic res;
                           try {
-                          try {
                             res = await ApiService.actualizarEstadoCitaMedico(
                               citaId: citaId,
                               medicoId: _medicoId,
@@ -1730,9 +1735,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                               fechaCita: nuevaFechaIso,
                               horaCita: nuevaHora,
                             );
-                          } catch (_) {
-                            res = null;
-                          }
                           } catch (_) {
                             res = null;
                           }
@@ -1982,18 +1984,102 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     return lower == 'completada' || lower == 'cancelada' || lower == 'no asistió' || lower == 'no asistio';
   }
 
+  DateTime _parsearFechaHoraCita(Map<dynamic, dynamic> cita) {
+    final rawFecha = (cita['fecha_cita'] ?? '').toString().trim().split(' ').first;
+    final fecha = DateTime.tryParse(rawFecha) ?? DateTime(2099, 12, 31);
+    final rawHora = _formatearHoraSinSegundos(cita['hora_cita']);
+    final partes = rawHora.split(':');
+    final hh = partes.length >= 2 ? (int.tryParse(partes[0]) ?? 0) : 0;
+    final mm = partes.length >= 2 ? (int.tryParse(partes[1]) ?? 0) : 0;
+    return DateTime(fecha.year, fecha.month, fecha.day, hh, mm);
+  }
+
+  String _obtenerTextoProcedimientoCita(Map<dynamic, dynamic> cita) {
+    final procActual = (cita['procedimiento'] ?? cita['servicio_nombre'] ?? '').toString().trim();
+    final esGenerico = procActual.isEmpty ||
+        procActual.toLowerCase() == 'servicio' ||
+        procActual.toLowerCase() == 'servicios';
+
+    if (!esGenerico) {
+      return procActual;
+    }
+
+    final listaDirecta = cita['servicios'] ?? cita['servicios_detalle'] ?? cita['servicios_nombres'];
+    if (listaDirecta is List && listaDirecta.isNotEmpty) {
+      final nombres = listaDirecta
+          .map((item) {
+            if (item is Map) {
+              return (item['nombre'] ?? item['servicio_nombre'] ?? item['titulo'] ?? '').toString().trim();
+            }
+            return item.toString().trim();
+          })
+          .where((n) => n.isNotEmpty && n.toLowerCase() != 'servicio')
+          .toList();
+      if (nombres.isNotEmpty) return nombres.join(' + ');
+    } else if (listaDirecta is String &&
+        listaDirecta.trim().isNotEmpty &&
+        listaDirecta.trim().toLowerCase() != 'servicio') {
+      return listaDirecta.trim();
+    }
+
+    final List<String> idsBuscar = [];
+    final rawIds = cita['servicios_ids'];
+    if (rawIds is List) {
+      idsBuscar.addAll(rawIds.map((e) => e.toString().trim()));
+    } else if (rawIds is String && rawIds.trim().isNotEmpty) {
+      final limpio = rawIds.replaceAll('[', '').replaceAll(']', '').replaceAll('"', '');
+      idsBuscar.addAll(limpio.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty));
+    }
+    final singleId = (cita['servicio_id'] ?? '').toString().trim();
+    if (singleId.isNotEmpty && singleId != '0' && !idsBuscar.contains(singleId)) {
+      idsBuscar.add(singleId);
+    }
+
+    if (idsBuscar.isNotEmpty && _serviciosMedico.isNotEmpty) {
+      final nombresMapeados = <String>[];
+      for (final idBuscado in idsBuscar) {
+        for (final s in _serviciosMedico) {
+          if (s is Map) {
+            final sId = (s['id'] ?? s['servicio_id'] ?? '').toString().trim();
+            if (sId == idBuscado) {
+              final nom = (s['nombre'] ?? s['servicio_nombre'] ?? s['titulo'] ?? '').toString().trim();
+              if (nom.isNotEmpty) nombresMapeados.add(nom);
+              break;
+            }
+          }
+        }
+      }
+      if (nombresMapeados.isNotEmpty) {
+        return nombresMapeados.join(' + ');
+      }
+    }
+
+    return procActual.isNotEmpty ? procActual : 'Consulta Médica';
+  }
+
+  void _enriquecerProcedimientosEnCitas() {
+    for (int i = 0; i < _citas.length; i++) {
+      final item = _citas[i];
+      if (item is Map) {
+        final copia = Map<String, dynamic>.from(item);
+        copia['procedimiento'] = _obtenerTextoProcedimientoCita(copia);
+        _citas[i] = copia;
+      }
+    }
+  }
+
   List<dynamic> get _citasFiltradas {
     final q = _busquedaCtrl.text.trim().toLowerCase();
     final fechaQ = _fechaFiltroCtrl.text.trim();
 
-    return _citas.where((c) {
+    final filtradas = _citas.where((c) {
       if (c is! Map) return false;
       final estado = _normalizarEstado(c['estado_cita'] ?? c['estado']);
       final nombrePac = '${c['paciente_nombre'] ?? c['nombre'] ?? ''} ${c['paciente_apellido'] ?? c['apellido'] ?? ''}'
           .trim()
           .toLowerCase();
       final cedula = (c['cedula'] ?? '').toString().toLowerCase();
-      final proc = (c['procedimiento'] ?? c['servicio_nombre'] ?? '').toString().toLowerCase();
+      final proc = _obtenerTextoProcedimientoCita(c).toLowerCase();
       final fechaCita = (c['fecha_cita'] ?? '').toString();
 
       if (q.isNotEmpty && !nombrePac.contains(q) && !cedula.contains(q) && !proc.contains(q)) {
@@ -2016,6 +2102,14 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
 
       return true;
     }).toList();
+
+    filtradas.sort((a, b) {
+      final dtA = _parsearFechaHoraCita(a as Map);
+      final dtB = _parsearFechaHoraCita(b as Map);
+      return dtA.compareTo(dtB);
+    });
+
+    return filtradas;
   }
 
   Color _colorEstado(String estado, AppThemeController tema) {
@@ -2112,6 +2206,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     final montoUsd = _obtenerMontoNumericoUsd(cita);
     final citaConMonto = {
       ...cita,
+      'procedimiento': _obtenerTextoProcedimientoCita(cita),
       'total_usd': montoUsd,
       'monto_usd': montoUsd,
     };
@@ -3423,6 +3518,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             final cedula = (cita['cedula'] ?? '').toString();
             final whatsapp = _obtenerWhatsappPaciente(cita);
             final monto = _formatearMontoUsd(cita);
+            final procedimientoTexto = _obtenerTextoProcedimientoCita(cita);
 
             return TableRow(
               decoration: BoxDecoration(border: Border(top: BorderSide(color: tema.borderSoft))),
@@ -3451,7 +3547,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 ),
                 Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Text((cita['procedimiento'] ?? cita['servicio_nombre'] ?? 'Consulta').toString(), style: const TextStyle(fontSize: 13)),
+                  child: Text(procedimientoTexto, style: const TextStyle(fontSize: 13)),
                 ),
                 Padding(
                   padding: const EdgeInsets.all(12),
@@ -3547,6 +3643,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         final nombrePac = '${cita['paciente_nombre'] ?? cita['nombre'] ?? ''} ${cita['paciente_apellido'] ?? cita['apellido'] ?? ''}'.trim();
         final whatsapp = _obtenerWhatsappPaciente(cita);
         final monto = _formatearMontoUsd(cita);
+        final procedimientoTexto = _obtenerTextoProcedimientoCita(cita);
 
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -3574,7 +3671,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
               ),
               const SizedBox(height: 6),
               Text(
-                '${_formatearFechaVisible(cita['fecha_cita'])} • ${_formatearHoraSinSegundos(cita['hora_cita'])} • ${(cita['procedimiento'] ?? 'Consulta').toString()}',
+                '${_formatearFechaVisible(cita['fecha_cita'])} • ${_formatearHoraSinSegundos(cita['hora_cita'])} • $procedimientoTexto',
                 style: TextStyle(fontSize: 13, color: tema.textSecondary),
               ),
               const SizedBox(height: 4),
