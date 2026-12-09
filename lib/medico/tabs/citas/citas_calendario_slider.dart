@@ -71,8 +71,12 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
     super.dispose();
   }
 
+  DateTime _normalizarDia(DateTime f) => DateTime(f.year, f.month, f.day);
+
   void _centrarEnHoy({bool animado = false}) {
-    if (!_scrollCtrl.hasClients || _ultimoAncho <= 0) return;
+    if (!_scrollCtrl.hasClients || !_scrollCtrl.position.hasContentDimensions || _ultimoAncho <= 0) {
+      return;
+    }
     const pasoItem = _anchoTarjeta + _margenTarjeta;
     final centroHoy = (_indiceHoy * pasoItem) + (_anchoTarjeta / 2);
     final destino = (centroHoy - (_ultimoAncho / 2))
@@ -90,7 +94,7 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
   }
 
   void _desplazarPor(double delta) {
-    if (!_scrollCtrl.hasClients) return;
+    if (!_scrollCtrl.hasClients || !_scrollCtrl.position.hasContentDimensions) return;
     final destino = (_scrollCtrl.offset + delta)
         .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
     _scrollCtrl.animateTo(
@@ -103,8 +107,11 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
-    final baseHoy = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+    final ahora = DateTime.now();
+    final baseHoy = DateTime(ahora.year, ahora.month, ahora.day);
     final inicioRango = baseHoy.subtract(const Duration(days: _diasAnteriores));
+    final diaEditandoNorm =
+        widget.diaEditando != null ? _normalizarDia(widget.diaEditando!) : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -127,7 +134,11 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
                 children: [
                   Text(
                     'Desliza los días • Toca uno para gestionar disponibilidad y cupos',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: tema.textPrimary,
+                    ),
                   ),
                   Wrap(
                     spacing: 10,
@@ -201,11 +212,12 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
                             physics: const BouncingScrollPhysics(),
                             child: Row(
                               children: List.generate(_totalDias, (i) {
-                                final fecha = inicioRango.add(Duration(days: i));
-                                final fechaIso = CitasHelpers.formatearFechaIso(fecha);
+                                final fecha = _normalizarDia(
+                                  inicioRango.add(Duration(days: i)),
+                                );
                                 final esHoy = fecha == baseHoy;
-                                final seleccionadoParaEditar = widget.diaEditando != null &&
-                                    CitasHelpers.formatearFechaIso(widget.diaEditando!) == fechaIso;
+                                final seleccionadoParaEditar =
+                                    diaEditandoNorm != null && diaEditandoNorm == fecha;
                                 final labora = widget.medicoLaboraEnFecha(fecha);
                                 final esOrdenLlegada = widget.esOrdenLlegadaEnFecha(fecha);
                                 final registradas = widget.citasRegistradasEnFecha(fecha);
@@ -269,7 +281,9 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
                                                   style: TextStyle(
                                                     fontSize: 12,
                                                     fontWeight: FontWeight.bold,
-                                                    color: esHoy ? tema.primaryDark : tema.textPrimary,
+                                                    color: esHoy
+                                                        ? tema.primaryDark
+                                                        : tema.textPrimary,
                                                   ),
                                                 ),
                                                 if (esHoy) ...[
@@ -404,9 +418,9 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
             ],
           ),
         ),
-        if (widget.diaEditando != null) ...[
+        if (diaEditandoNorm != null) ...[
           const SizedBox(height: 16),
-          _construirPanelEdicionDia(tema),
+          _construirPanelEdicionDia(tema, diaEditandoNorm),
         ],
       ],
     );
@@ -427,8 +441,7 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
     );
   }
 
-  Widget _construirPanelEdicionDia(AppThemeController tema) {
-    final dia = widget.diaEditando!;
+  Widget _construirPanelEdicionDia(AppThemeController tema, DateTime dia) {
     final esOrdenLlegada = widget.esOrdenLlegadaEnFecha(dia);
     final registradas = widget.citasRegistradasEnFecha(dia);
     final bloques = widget.bloquesBaseDelDia(dia);
@@ -454,7 +467,11 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
                   children: [
                     Text(
                       'Editar Día: ${CitasHelpers.formatearFechaVisible(dia)}',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: tema.primaryDark),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: tema.primaryDark,
+                      ),
                     ),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -464,7 +481,11 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
                       ),
                       child: Text(
                         esOrdenLlegada ? 'Modalidad: Orden de Llegada' : 'Modalidad: Por Bloques',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: tema.primary),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: tema.primary,
+                        ),
                       ),
                     ),
                   ],
@@ -478,7 +499,10 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Día laboral habilitado', style: TextStyle(fontWeight: FontWeight.w600)),
+            title: const Text(
+              'Día laboral habilitado',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
             subtitle: Text(
               widget.diaEditandoLabora
                   ? (esOrdenLlegada
@@ -495,15 +519,19 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
             if (esOrdenLlegada) ...[
               Text(
                 'Ajustar cantidad máxima de cupos para este día (Citas ya agendadas: $registradas):',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tema.textPrimary),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: tema.textPrimary,
+                ),
               ),
               const SizedBox(height: 10),
               Row(
                 children: [
                   IconButton.outlined(
                     onPressed: () {
-                      final actual =
-                          int.tryParse(widget.cuposDiaEditCtrl.text.trim()) ?? widget.diaEditandoCuposMax;
+                      final actual = int.tryParse(widget.cuposDiaEditCtrl.text.trim()) ??
+                          widget.diaEditandoCuposMax;
                       if (actual > registradas) {
                         widget.onCambiarCuposMaxDia(actual - 1);
                       }
@@ -517,6 +545,12 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
                       controller: widget.cuposDiaEditCtrl,
                       textAlign: TextAlign.center,
                       keyboardType: TextInputType.number,
+                      onChanged: (val) {
+                        final parsed = int.tryParse(val.trim());
+                        if (parsed != null && parsed >= 0) {
+                          widget.onCambiarCuposMaxDia(parsed);
+                        }
+                      },
                       decoration: InputDecoration(
                         labelText: 'Cupos día',
                         isDense: true,
@@ -529,8 +563,8 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
                   const SizedBox(width: 8),
                   IconButton.outlined(
                     onPressed: () {
-                      final actual =
-                          int.tryParse(widget.cuposDiaEditCtrl.text.trim()) ?? widget.diaEditandoCuposMax;
+                      final actual = int.tryParse(widget.cuposDiaEditCtrl.text.trim()) ??
+                          widget.diaEditandoCuposMax;
                       widget.onCambiarCuposMaxDia(actual + 1);
                     },
                     icon: const Icon(Icons.add),
@@ -540,7 +574,11 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
             ] else ...[
               Text(
                 'Bloquear / desbloquear bloques del día (para que no agenden más):',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: tema.textPrimary),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: tema.textPrimary,
+                ),
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -611,7 +649,10 @@ class _CitasCalendarioSliderState extends State<CitasCalendarioSlider> {
                 ),
                 onPressed: widget.onGuardarEdicionDia,
                 icon: const Icon(Icons.save_outlined, size: 18),
-                label: const Text('Guardar Cambios del Día', style: TextStyle(fontWeight: FontWeight.bold)),
+                label: const Text(
+                  'Guardar Cambios del Día',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
               ),
               OutlinedButton(
                 onPressed: widget.onCerrarEditorDia,
