@@ -75,13 +75,123 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       ) ??
       0;
 
-  List<Map<String, dynamic>> _aListaMapas(List src) => src
-      .whereType<Map<String, dynamic>>()
-      .map((e) => Map<String, dynamic>.from(e))
-      .toList();
+  List<Map<String, dynamic>> _aListaMapas(List<dynamic> src) =>
+      src.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
 
-  List<String> _aListaStrings(List src) =>
+  List<String> _aListaStrings(List<dynamic> src) =>
       src.map((e) => e.toString()).toList();
+
+  String _nombreDeServicio(Map s) => (s['nombre_servicio'] ??
+          s['nombre'] ??
+          s['servicio_nombre'] ??
+          s['titulo'] ??
+          '')
+      .toString()
+      .trim();
+
+  double _precioDeServicio(Map s) {
+    final raw =
+        s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
+    return double.tryParse(raw.toString()) ?? 0.0;
+  }
+
+  Map<String, dynamic> _normalizarServicio(Map raw) {
+    final s = Map<String, dynamic>.from(raw);
+    final nom = _nombreDeServicio(s);
+    final precio = _precioDeServicio(s);
+    if (nom.isNotEmpty) {
+      s['nombre'] = nom;
+      s['nombre_servicio'] = nom;
+      s['servicio_nombre'] = nom;
+    }
+    s['precio'] = precio;
+    s['precio_usd'] = precio;
+    return s;
+  }
+
+  String _resolverProcedimientoCita(
+      Map<String, dynamic> cita, List<Map<String, dynamic>> servList) {
+    final base =
+        CitasHelpers.obtenerTextoProcedimientoCita(cita, servList).trim();
+    final esGenerico = base.isEmpty ||
+        base.toLowerCase() == 'servicio' ||
+        base.toLowerCase() == 'servicios' ||
+        base.toLowerCase() == 'consulta médica' ||
+        base.toLowerCase() == 'consulta medica';
+
+    if (!esGenerico) return base;
+
+    // 1. Buscar en listas embebidas de la cita
+    final embebidos =
+        cita['servicios'] ?? cita['servicios_detalle'] ?? cita['items'];
+    if (embebidos is List && embebidos.isNotEmpty) {
+      final nombres = embebidos
+          .map((e) => e is Map ? _nombreDeServicio(e) : e.toString().trim())
+          .where((n) => n.isNotEmpty && n.toLowerCase() != 'servicio')
+          .toList();
+      if (nombres.isNotEmpty) return nombres.join(' + ');
+    }
+
+    // 2. Buscar por IDs (servicios_ids / servicio_id)
+    final ids = <String>[];
+    final rawIds = cita['servicios_ids'];
+    if (rawIds is List) {
+      ids.addAll(rawIds.map((e) => e.toString().trim()));
+    } else if (rawIds is String && rawIds.trim().isNotEmpty) {
+      final limpio =
+          rawIds.replaceAll('[', '').replaceAll(']', '').replaceAll('"', '');
+      ids.addAll(
+          limpio.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty));
+    }
+    final singleId = (cita['servicio_id'] ?? '').toString().trim();
+    if (singleId.isNotEmpty && singleId != '0' && !ids.contains(singleId)) {
+      ids.add(singleId);
+    }
+
+    if (ids.isNotEmpty && servList.isNotEmpty) {
+      final encontrados = <String>[];
+      for (final id in ids) {
+        for (final s in servList) {
+          final sid = (s['id'] ?? s['servicio_id'] ?? '').toString().trim();
+          if (sid == id) {
+            final nom = _nombreDeServicio(s);
+            if (nom.isNotEmpty) encontrados.add(nom);
+            break;
+          }
+        }
+      }
+      if (encontrados.isNotEmpty) return encontrados.join(' + ');
+    }
+
+    // 3. Respaldo por coincidencia exacta de monto USD cuando el backend guardó "Servicio"
+    final montoCita = double.tryParse(
+            (cita['total_usd'] ?? cita['monto_usd'] ?? cita['monto'] ?? 0)
+                .toString()) ??
+        0.0;
+    if (montoCita > 0 && servList.isNotEmpty) {
+      final coincidencias = servList.where((s) {
+        final p = _precioDeServicio(s);
+        return p > 0 && (p - montoCita).abs() < 0.01;
+      }).toList();
+      if (coincidencias.length == 1) {
+        final nom = _nombreDeServicio(coincidencias.first);
+        if (nom.isNotEmpty) return nom;
+      }
+    }
+
+    return base.isNotEmpty ? base : 'Consulta Médica';
+  }
+
+  List<Map<String, dynamic>> get _citasEnriquecidas {
+    final servNorm = _servicios.map(_normalizarServicio).toList();
+    return _citas.map((raw) {
+      final c = Map<String, dynamic>.from(raw);
+      final procReal = _resolverProcedimientoCita(c, servNorm);
+      c['procedimiento'] = procReal;
+      c['servicio_nombre'] = procReal;
+      return c;
+    }).toList();
+  }
 
   @override
   void initState() {
@@ -184,7 +294,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
           _pacientes = _aListaMapas(decoded['pacientes'] as List);
         }
         if (decoded['servicios'] is List) {
-          _servicios = _aListaMapas(decoded['servicios'] as List);
+          _servicios = _aListaMapas(decoded['servicios'] as List)
+              .map(_normalizarServicio)
+              .toList();
         }
         if (decoded['calendarios'] is List) {
           _calendarios = _aListaMapas(decoded['calendarios'] as List);
@@ -214,7 +326,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       final nuevosPacientes =
           _extraerLista(resultados[1], ['pacientes', 'data']);
       final nuevosServicios =
-          _extraerLista(resultados[2], ['servicios', 'data']);
+          _extraerLista(resultados[2], ['servicios', 'data'])
+              .map(_normalizarServicio)
+              .toList();
       final nuevosCalendarios =
           _extraerLista(resultados[4], ['calendarios', 'data']);
 
@@ -261,7 +375,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   List<Map<String, dynamic>> _extraerLista(dynamic res, List<String> keys) {
     if (res is List) {
       return res
-          .whereType<Map<String, dynamic>>()
+          .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
     }
@@ -269,7 +383,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       for (final k in keys) {
         if (res[k] is List) {
           return (res[k] as List)
-              .whereType<Map<String, dynamic>>()
+              .whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
         }
@@ -279,7 +393,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         for (final k in keys) {
           if (d[k] is List) {
             return (d[k] as List)
-                .whereType<Map<String, dynamic>>()
+                .whereType<Map>()
                 .map((e) => Map<String, dynamic>.from(e))
                 .toList();
           }
@@ -292,13 +406,15 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   List<Map<String, dynamic>> get _serviciosActivosMedico {
     final activos = <Map<String, dynamic>>[];
     for (final raw in _servicios) {
-      final s = Map<String, dynamic>.from(raw);
-      final est = (s['activo'] ?? s['estado'] ?? 1).toString().toLowerCase();
-      if (est == '0' || est == 'false' || est == 'inactivo') continue;
-      final nom = (s['nombre'] ?? s['servicio_nombre'] ?? s['titulo'] ?? '')
+      final s = _normalizarServicio(raw);
+      final est = (s['activo'] ?? s['estado'] ?? 'activo')
           .toString()
-          .trim();
-      if (nom.isNotEmpty) activos.add(s);
+          .trim()
+          .toLowerCase();
+      if (est == '0' || est == 'false' || est == 'inactivo') continue;
+      if (_nombreDeServicio(s).isNotEmpty) {
+        activos.add(s);
+      }
     }
     return activos;
   }
@@ -800,9 +916,9 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         ? _calcularProximoDiaLaboralConCitas()
         : null;
     final pacList = _aListaMapas(_pacientes);
-    final servList = _aListaMapas(_servicios);
+    final servList = _serviciosActivosMedico;
 
-    final lista = _aListaMapas(_citas).where((c) {
+    final lista = _citasEnriquecidas.where((c) {
       final dt = DateTime.tryParse(
           (c['fecha_cita'] ?? '').toString().trim().split(' ').first);
       final fecha = dt != null ? DateTime(dt.year, dt.month, dt.day) : null;
@@ -848,8 +964,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
             .toLowerCase();
         final wa =
             CitasHelpers.obtenerWhatsappPaciente(c, pacList).toLowerCase();
-        final serv = CitasHelpers.obtenerTextoProcedimientoCita(c, servList)
-            .toLowerCase();
+        final serv = _resolverProcedimientoCita(c, servList).toLowerCase();
         if (!nombre.contains(query) &&
             !ced.contains(query) &&
             !wa.contains(query) &&
@@ -884,12 +999,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     }
 
     final servSelList = _aListaMapas(_serviciosSeleccionados);
-    final nombresServicios = servSelList
-        .map((s) => (s['nombre'] ?? s['servicio_nombre'] ?? s['titulo'] ?? '')
-            .toString()
-            .trim())
-        .where((n) => n.isNotEmpty)
-        .toList();
+    final nombresServicios =
+        servSelList.map(_nombreDeServicio).where((n) => n.isNotEmpty).toList();
 
     final procedimientoFinal = nombresServicios.isNotEmpty
         ? nombresServicios.join(' + ')
@@ -903,9 +1014,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
         .toList();
 
     final montoTotal = servSelList.fold(0.0, (acc, s) {
-      final raw =
-          s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
-      return acc + (double.tryParse(raw.toString()) ?? 0.0);
+      return acc + _precioDeServicio(s);
     });
 
     final cfgFecha = _configDiaSemana(_fechaNuevaCita);
@@ -925,6 +1034,8 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       'fecha_cita': CitasHelpers.formatearFechaIso(_fechaNuevaCita),
       'hora_cita': esOrdenLlegada ? horaInicioOrden : _bloqueSeleccionado!,
       'procedimiento': procedimientoFinal,
+      'servicio_nombre': procedimientoFinal,
+      if (idsServicios.isNotEmpty) 'servicio_id': idsServicios.first,
       'servicios_ids': idsServicios,
       'servicios': servSelList,
       'total_usd': montoTotal,
@@ -1066,6 +1177,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
+    final serviciosNorm = _servicios.map(_normalizarServicio).toList();
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1192,12 +1304,16 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                   onCambiarBloque: (val) =>
                       setState(() => _bloqueSeleccionado = val),
                   onToggleServicio: (serv, sel) => setState(() {
+                    final servNormItem = _normalizarServicio(serv);
                     if (sel) {
-                      _serviciosSeleccionados.add(serv);
+                      _serviciosSeleccionados.add(servNormItem);
                     } else {
                       _serviciosSeleccionados.removeWhere((e) =>
-                          e['id'] == serv['id'] &&
-                          e['nombre'] == serv['nombre']);
+                          (e['id'] ?? e['servicio_id']) ==
+                              (servNormItem['id'] ??
+                                  servNormItem['servicio_id']) &&
+                          _nombreDeServicio(e) ==
+                              _nombreDeServicio(servNormItem));
                     }
                   }),
                   onConfirmarCita: _confirmarNuevaCita,
@@ -1211,7 +1327,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                 cargando: _cargando,
                 citasFiltradas: _citasFiltradas,
                 pacientes: _pacientes,
-                servicios: _servicios,
+                servicios: serviciosNorm,
                 busquedaCtrl: _busquedaCtrl,
                 rangoSeleccionado: _rangoSeleccionado,
                 fechaEspecifica: _fechaEspecifica,
@@ -1276,7 +1392,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
                   context: context,
                   cita: c,
                   serviciosActivos: _serviciosActivosMedico,
-                  serviciosMedico: _aListaMapas(_servicios),
+                  serviciosMedico: serviciosNorm,
                   medicoLaboraEnFecha: _medicoLaboraEnFecha,
                   esOrdenLlegadaEnFecha: _esOrdenLlegadaEnFecha,
                   fechaEsAgendable: _fechaEsAgendable,
