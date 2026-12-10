@@ -476,29 +476,6 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
     return (h * 60) + m;
   }
 
-  String _minutosAHora(int totalMin) {
-    final h = (totalMin ~/ 60).toString().padLeft(2, '0');
-    final m = (totalMin % 60).toString().padLeft(2, '0');
-    return '$h:$m';
-  }
-
-  List _generarBloquesDesdeConfig(Map cfgDia) {
-    final hIni = (cfgDia['hora_inicio'] ?? '08:00').toString();
-    final hFin = (cfgDia['hora_fin'] ?? '12:00').toString();
-    final duracion = int.tryParse((cfgDia['duracion_bloque'] ?? '30').toString()) ?? 30;
-    if (hIni.isEmpty || hFin.isEmpty || duracion <= 0) return [];
-
-    final minIni = _horaAMinutos(hIni);
-    final minFin = _horaAMinutos(hFin);
-    final lista = [];
-    int actual = minIni;
-    while ((actual + duracion) <= minFin) {
-      lista.add(_minutosAHora(actual));
-      actual += duracion;
-    }
-    return lista;
-  }
-
   Future _cargarDisponibilidadMensual() async {
     if (widget.medicoId <= 0) return;
     setState(() => _cargandoMes = true);
@@ -571,6 +548,7 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
 
     final nuevosCupos = Map.from(mapaLocalCupos);
     final nuevasSedes = Map.from(mapaLocalSede);
+    final nuevosCfg = Map.from(mapaLocalCfg);
 
     for (final item in resultados) {
       if (item is Map) {
@@ -579,9 +557,17 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
         if (res is Map) {
           final data = res['data'] is Map ? res['data'] as Map : res;
           final estadoDia = (data['estado'] ?? res['estado'] ?? '').toString().toLowerCase();
+          final bloqueadoFlag = data['bloqueado'] == true ||
+              res['bloqueado'] == true ||
+              data['disponible'] == false ||
+              res['disponible'] == false;
 
-          if (estadoDia == 'bloqueado' || estadoDia == 'agotado' || estadoDia == 'no_laboral') {
+          if (bloqueadoFlag ||
+              estadoDia == 'bloqueado' ||
+              estadoDia == 'agotado' ||
+              estadoDia == 'no_laboral') {
             nuevosCupos.remove(iso);
+            nuevosCfg.remove(iso);
             continue;
           }
 
@@ -594,7 +580,9 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
               if (lista is List) {
                 for (final slot in lista) {
                   if (slot is Map) {
-                    final ocupado = slot['ocupado'] == true || slot['disponible'] == false;
+                    final ocupado = slot['ocupado'] == true ||
+                        slot['bloqueado'] == true ||
+                        slot['disponible'] == false;
                     if (!ocupado) {
                       cupos += int.tryParse((slot['cupos_disponibles'] ?? '1').toString()) ?? 1;
                     }
@@ -607,8 +595,10 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
 
             if (cupos > 0) {
               nuevosCupos[iso] = cupos;
-            } else if (data['cupos_disponibles'] != null && cupos == 0) {
+            } else {
               nuevosCupos.remove(iso);
+              nuevosCfg.remove(iso);
+              continue;
             }
 
             final sedeNombre = (data['sede'] ?? data['nombre_sede'] ?? nuevasSedes[iso]?['nombre'] ?? _nombreSedeActiva).toString();
@@ -627,13 +617,21 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
     setState(() {
       _configDiaPorFechaIso
         ..clear()
-        ..addAll(mapaLocalCfg);
+        ..addAll(nuevosCfg);
       _cuposPorFechaIso
         ..clear()
         ..addAll(nuevosCupos);
       _sedePorFechaIso
         ..clear()
         ..addAll(nuevasSedes);
+      if (_fechaSeleccionada != null) {
+        final selIso = AgendarHelpers.formatearIso(_fechaSeleccionada!);
+        if (!nuevosCupos.containsKey(selIso)) {
+          _fechaSeleccionada = null;
+          _bloquesHorarios = [];
+          _horaSeleccionada = null;
+        }
+      }
       _cargandoMes = false;
     });
   }
@@ -668,12 +666,27 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
     String rango = '';
     String? horaAuto;
     final bloques = [];
+    bool diaNoDisponible = false;
+    String mensajeBloqueo = '';
 
     String hIni = (cfgLocal['hora_inicio'] ?? '').toString();
     String hFin = (cfgLocal['hora_fin'] ?? '').toString();
 
     if (res is Map) {
       final data = res['data'] is Map ? res['data'] as Map : res;
+      final estadoDia = (data['estado'] ?? res['estado'] ?? '').toString().toLowerCase();
+
+      if (data['bloqueado'] == true ||
+          res['bloqueado'] == true ||
+          data['disponible'] == false ||
+          res['disponible'] == false ||
+          estadoDia == 'bloqueado' ||
+          estadoDia == 'agotado' ||
+          estadoDia == 'no_laboral') {
+        diaNoDisponible = true;
+        mensajeBloqueo = (data['mensaje'] ?? res['mensaje'] ?? 'Este día ya no tiene cupos o fue bloqueado por el médico.').toString();
+      }
+
       final modApi = (data['modalidad'] ?? res['modalidad'] ?? '').toString().toLowerCase();
       if (modApi == 'orden_llegada' || data['orden_llegada'] == true) {
         ordenLlegada = true;
@@ -698,37 +711,57 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
         hFin = data['hora_fin'].toString();
       }
 
-      final lista = data['bloques'] ?? data['horarios'] ?? data['horas'] ?? data['slots'] ?? data['disponibles'] ?? [];
-      if (lista is List) {
-        for (final slot in lista) {
-          if (slot is Map) {
-            final ocupado = slot['ocupado'] == true || slot['disponible'] == false;
-            if (ocupado) continue;
+      if (!diaNoDisponible) {
+        final lista = data['bloques'] ?? data['horarios'] ?? data['horas'] ?? data['slots'] ?? data['disponibles'] ?? [];
+        if (lista is List) {
+          for (final slot in lista) {
+            if (slot is Map) {
+              final ocupado = slot['ocupado'] == true ||
+                  slot['bloqueado'] == true ||
+                  slot['disponible'] == false;
+              if (ocupado) continue;
 
-            final modSlot = (slot['modalidad'] ?? '').toString().toLowerCase();
-            final horaStr = (slot['hora'] ?? slot['hora_inicio'] ?? slot['label'] ?? '').toString();
-            if (modSlot == 'orden_llegada') {
-              ordenLlegada = true;
-              if (horaStr.isNotEmpty) horaAuto = horaStr;
-            } else if (horaStr.isNotEmpty) {
-              bloques.add(horaStr.length >= 5 ? horaStr.substring(0, 5) : horaStr);
-            }
-          } else {
-            final s = slot.toString();
-            if (s.isNotEmpty) {
-              bloques.add(s.length >= 5 ? s.substring(0, 5) : s);
+              final modSlot = (slot['modalidad'] ?? '').toString().toLowerCase();
+              final horaStr = (slot['hora'] ?? slot['hora_inicio'] ?? slot['label'] ?? '').toString();
+              if (modSlot == 'orden_llegada') {
+                ordenLlegada = true;
+                if (horaStr.isNotEmpty) horaAuto = horaStr;
+              } else if (horaStr.isNotEmpty) {
+                bloques.add(horaStr.length >= 5 ? horaStr.substring(0, 5) : horaStr);
+              }
+            } else {
+              final s = slot.toString();
+              if (s.isNotEmpty) {
+                bloques.add(s.length >= 5 ? s.substring(0, 5) : s);
+              }
             }
           }
         }
       }
     }
 
-    if (hIni.isNotEmpty && hFin.isNotEmpty) {
-      rango = '${hIni.substring(0, hIni.length >= 5 ? 5 : hIni.length)} a ${hFin.substring(0, hFin.length >= 5 ? 5 : hFin.length)}';
+    if (diaNoDisponible || (!ordenLlegada && bloques.isEmpty)) {
+      setState(() {
+        _cuposPorFechaIso.remove(iso);
+        _configDiaPorFechaIso.remove(iso);
+        _fechaSeleccionada = null;
+        _bloquesHorarios = [];
+        _horaSeleccionada = null;
+        _esOrdenLlegada = false;
+        _rangoOrdenLlegada = '';
+        _cargandoHorasDia = false;
+      });
+      widget.onMostrarSnack(
+        mensajeBloqueo.isNotEmpty
+            ? mensajeBloqueo
+            : 'No hay horarios disponibles para esta fecha.',
+        esError: true,
+      );
+      return;
     }
 
-    if (!ordenLlegada && bloques.isEmpty && cfgLocal.isNotEmpty) {
-      bloques.addAll(_generarBloquesDesdeConfig(cfgLocal));
+    if (hIni.isNotEmpty && hFin.isNotEmpty) {
+      rango = '${hIni.substring(0, hIni.length >= 5 ? 5 : hIni.length)} a ${hFin.substring(0, hFin.length >= 5 ? 5 : hFin.length)}';
     }
 
     if (ordenLlegada && horaAuto == null) {
@@ -753,7 +786,7 @@ class _BiolinkAgendarCitaWidgetState extends State<BiolinkAgendarCitaWidget> {
       widget.onMostrarSnack('Selecciona un día disponible en el calendario.', esError: true);
       return;
     }
-    if (!_esOrdenLlegada && _bloquesHorarios.isNotEmpty && (_horaSeleccionada == null || _horaSeleccionada!.isEmpty)) {
+    if (!_esOrdenLlegada && (_horaSeleccionada == null || _horaSeleccionada!.isEmpty)) {
       widget.onMostrarSnack('Selecciona un bloque horario para continuar.', esError: true);
       return;
     }
