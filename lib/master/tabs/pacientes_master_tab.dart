@@ -356,15 +356,14 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
     );
   }
 
-  Future<void> _buscarPacienteRapido() async {
+Future<void> _buscarPacienteRapido() async {
     final doc = _rapidoCedulaCtrl.text
         .trim()
         .replaceAll(RegExp(r'[^0-9A-Za-z]'), '')
         .toUpperCase();
 
     if (doc.isEmpty) {
-      _notificar('Ingresa o dicta el documento de identidad del paciente.',
-          esError: true);
+      _notificar('Ingresa o dicta el documento de identidad del paciente.', esError: true);
       return;
     }
 
@@ -378,62 +377,69 @@ class _PacientesMasterTabState extends State<PacientesMasterTab> {
       _rapidoPacienteEncontrado = null;
     });
 
-    try {
-      final res = await ApiService.obtenerUsuariosMaster(
-        masterId: _masterId,
-        rol: 'gm_paciente',
-        q: doc,
-      );
+    Map<String, dynamic>? buscarEnLista(List lista) {
+      Map<String, dynamic>? coincidenciaSinTipo;
+      for (final item in lista) {
+        if (item is Map) {
+          final cedItem = (item['cedula'] ?? '')
+              .toString()
+              .trim()
+              .replaceAll(RegExp(r'[^0-9A-Za-z]'), '')
+              .toUpperCase();
+          final tipoRaw = (item['tipo_identificacion'] ?? '')
+              .toString()
+              .trim()
+              .toUpperCase();
+          final tipoItem = tipoRaw.isEmpty ? 'V' : tipoRaw;
 
-      if (!mounted) return;
-
-      Map<String, dynamic>? coincidencia;
-      if (res is Map && res['status'] == 'success' && res['usuarios'] is List) {
-        final lista = res['usuarios'] as List;
-        for (final item in lista) {
-          if (item is Map) {
-            final cedItem = (item['cedula'] ?? '')
-                .toString()
-                .trim()
-                .replaceAll(RegExp(r'[^0-9A-Za-z]'), '')
-                .toUpperCase();
-            final tipoItem = (item['tipo_identificacion'] ?? 'V')
-                .toString()
-                .trim()
-                .toUpperCase();
-
-            if (cedItem == doc && tipoItem == _rapidoNacionalidad) {
-              coincidencia = Map<String, dynamic>.from(item);
-              break;
+          if (cedItem == doc) {
+            if (tipoItem == _rapidoNacionalidad) {
+              return Map<String, dynamic>.from(item);
             }
+            coincidenciaSinTipo ??= Map<String, dynamic>.from(item);
           }
         }
       }
-
-      if (coincidencia == null) {
-        setState(() => _rapidoBuscando = false);
-        _notificar(
-          'No se encontró ningún paciente registrado con $_rapidoNacionalidad-$doc.',
-          esError: true,
-        );
-        return;
-      }
-
-      final waActual = (coincidencia['whatsapp'] ?? '').toString();
-      final descompuesto = _descomponerWhatsappMundial(waActual);
-
-      setState(() {
-        _rapidoPacienteEncontrado = coincidencia;
-        _rapidoPaisWaId = descompuesto['paisId'] ?? 'VE';
-        _rapidoWhatsappCtrl.text = descompuesto['numero'] ?? '';
-        _rapidoBuscando = false;
-      });
-    } catch (_) {
-      if (mounted) {
-        setState(() => _rapidoBuscando = false);
-        _notificar('Error de conexión al buscar el paciente.', esError: true);
-      }
+      return coincidenciaSinTipo;
     }
+
+    // 1. Buscar primero en los pacientes ya cargados en el directorio
+    Map<String, dynamic>? coincidencia = buscarEnLista(_pacientes);
+
+    // 2. Si no está en memoria, consultar al backend
+    if (coincidencia == null) {
+      try {
+        final res = await ApiService.obtenerUsuariosMaster(
+          masterId: _masterId,
+          rol: 'gm_paciente',
+          q: doc,
+        );
+        if (res is Map && res['status'] == 'success' && res['usuarios'] is List) {
+          coincidencia = buscarEnLista(res['usuarios'] as List);
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+
+    if (coincidencia == null) {
+      setState(() => _rapidoBuscando = false);
+      _notificar(
+        'No se encontró ningún paciente registrado con $_rapidoNacionalidad-$doc.',
+        esError: true,
+      );
+      return;
+    }
+
+    final waActual = (coincidencia['whatsapp'] ?? '').toString();
+    final descompuesto = _descomponerWhatsappMundial(waActual);
+
+    setState(() {
+      _rapidoPacienteEncontrado = coincidencia;
+      _rapidoPaisWaId = descompuesto['paisId'] ?? 'VE';
+      _rapidoWhatsappCtrl.text = descompuesto['numero'] ?? '';
+      _rapidoBuscando = false;
+    });
   }
 
   Future<void> _guardarWhatsappRapido() async {
