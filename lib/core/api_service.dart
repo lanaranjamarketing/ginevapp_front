@@ -1083,14 +1083,13 @@ class ApiService {
       }
 
       final uri =
-          Uri.parse('$baseUrl/historias').replace(queryParameters: query);
+          Uri.parse('$baseUrl/archivo').replace(queryParameters: query);
       final response = await http.get(uri);
       return jsonDecode(response.body);
     } catch (e) {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
     }
   }
-
   static Future obtenerUltimoAntecedentePaciente(int pacienteId) async {
     try {
       final uri = Uri.parse('$baseUrl/historias/ultimo-antecedente')
