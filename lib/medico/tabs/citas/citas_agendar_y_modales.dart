@@ -1,12 +1,10 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/api_service.dart';
 import '../../../core/theme_service.dart';
 import 'citas_helpers.dart';
 
-class FormularioAgendarCitaMedico extends StatefulWidget {
+class FormularioAgendarCitaMedico extends StatelessWidget {
   final bool esEscritorio;
-  final int? medicoId;
   final List<dynamic> pacientes;
   final int? pacienteSeleccionadoId;
   final TextEditingController pacienteBusquedaFormCtrl;
@@ -40,7 +38,6 @@ class FormularioAgendarCitaMedico extends StatefulWidget {
   const FormularioAgendarCitaMedico({
     super.key,
     required this.esEscritorio,
-    this.medicoId,
     required this.pacientes,
     required this.pacienteSeleccionadoId,
     required this.pacienteBusquedaFormCtrl,
@@ -69,180 +66,9 @@ class FormularioAgendarCitaMedico extends StatefulWidget {
     required this.onCerrarFormulario,
   });
 
-  @override
-  State<FormularioAgendarCitaMedico> createState() =>
-      _FormularioAgendarCitaMedicoState();
-}
-
-class _FormularioAgendarCitaMedicoState
-    extends State<FormularioAgendarCitaMedico> {
-  final Map<String, Map<String, dynamic>> _cachePacientes = {};
-  bool _buscandoPacientes = false;
-  Timer? _debounceBusqueda;
-  String _ultimaConsultaRemota = '';
-  TextEditingController? _autocompleteCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _incorporarListaAlCache(widget.pacientes);
-    _consultarPacientesServidor(search: '');
-  }
-
-  @override
-  void didUpdateWidget(covariant FormularioAgendarCitaMedico oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.pacientes != widget.pacientes) {
-      _incorporarListaAlCache(widget.pacientes);
-    }
-    if (oldWidget.medicoId != widget.medicoId) {
-      _consultarPacientesServidor(search: '');
-    }
-  }
-
-  @override
-  void dispose() {
-    _debounceBusqueda?.cancel();
-    super.dispose();
-  }
-
-  int _resolverMedicoId() {
-    if (widget.medicoId != null && widget.medicoId! > 0) {
-      return widget.medicoId!;
-    }
-    for (final raw in widget.pacientes) {
-      if (raw is Map) {
-        final mid = int.tryParse((raw['medico_id'] ?? '0').toString()) ?? 0;
-        if (mid > 0) return mid;
-      }
-    }
-    return 0;
-  }
-
-  String _claveUnicaPaciente(Map<String, dynamic> item) {
-    final idStr = (item['user_id'] ?? item['paciente_id'] ?? item['id'] ?? '')
-        .toString()
-        .trim();
-    final cedStr = (item['cedula'] ?? '').toString().trim();
-    if (idStr.isNotEmpty && idStr != '0') return 'id_$idStr';
-    if (cedStr.isNotEmpty) return 'ci_$cedStr';
-    return 'hash_${item.hashCode}';
-  }
-
-  void _incorporarListaAlCache(Iterable<dynamic> origen) {
-    for (final raw in origen) {
-      if (raw is Map) {
-        final item = Map<String, dynamic>.from(raw);
-        _cachePacientes[_claveUnicaPaciente(item)] = item;
-      }
-    }
-  }
-
-  List<Map<String, dynamic>> _extraerPacientesDeRespuesta(dynamic res) {
-    final lista = <Map<String, dynamic>>[];
-    if (res is List) {
-      for (final item in res) {
-        if (item is Map) lista.add(Map<String, dynamic>.from(item));
-      }
-    } else if (res is Map) {
-      final rawList = res['data'] ?? res['pacientes'];
-      if (rawList is List) {
-        for (final item in rawList) {
-          if (item is Map) lista.add(Map<String, dynamic>.from(item));
-        }
-      }
-    }
-    return lista;
-  }
-
-  Future<void> _consultarPacientesServidor({required String search}) async {
-    final mid = _resolverMedicoId();
-    if (mid <= 0) return;
-
-    final queryLimpia = search.trim();
-    if (mounted) setState(() => _buscandoPacientes = true);
-
-    try {
-      final res = await ApiService.obtenerPacientesMedico(
-        medicoId: mid,
-        search: queryLimpia,
-        limit: queryLimpia.isEmpty ? 'todos' : '25',
-      );
-      final encontrados = _extraerPacientesDeRespuesta(res);
-
-      if (!mounted) return;
-      setState(() {
-        _incorporarListaAlCache(encontrados);
-        _buscandoPacientes = false;
-      });
-
-      // Fuerza al Autocomplete a refrescar su lista de opciones con los nuevos datos
-      if (_autocompleteCtrl != null &&
-          queryLimpia.isNotEmpty &&
-          _autocompleteCtrl!.text.trim() == queryLimpia) {
-        final textoActual = _autocompleteCtrl!.text;
-        _autocompleteCtrl!.value = TextEditingValue(
-          text: textoActual,
-          selection: TextSelection.collapsed(offset: textoActual.length),
-        );
-      }
-    } catch (_) {
-      if (mounted) setState(() => _buscandoPacientes = false);
-    }
-  }
-
-  void _programarBusquedaRemota(String valor) {
-    final q = valor.trim();
-    _debounceBusqueda?.cancel();
-
-    if (q.length < 2) return;
-    if (q == _ultimaConsultaRemota && _buscandoPacientes) return;
-
-    _debounceBusqueda = Timer(const Duration(milliseconds: 280), () {
-      if (!mounted) return;
-      _ultimaConsultaRemota = q;
-      _consultarPacientesServidor(search: q);
-    });
-  }
-
-  List<Map<String, dynamic>> get _pacientesConsolidados {
-    _incorporarListaAlCache(widget.pacientes);
-    final lista = _cachePacientes.values.toList();
-    lista.sort((a, b) {
-      final apeA =
-          '${a['apellido'] ?? ''} ${a['nombre'] ?? ''}'.trim().toLowerCase();
-      final apeB =
-          '${b['apellido'] ?? ''} ${b['nombre'] ?? ''}'.trim().toLowerCase();
-      return apeA.compareTo(apeB);
-    });
-    return lista;
-  }
-
-  Map<String, dynamic>? _buscarEnConsolidados(int id) {
-    final desdePadre = widget.buscarPacientePorId(id);
-    if (desdePadre != null) return desdePadre;
-
-    for (final p in _pacientesConsolidados) {
-      final pid = int.tryParse(
-              (p['user_id'] ?? p['paciente_id'] ?? p['id'] ?? '0')
-                  .toString()) ??
-          0;
-      if (pid == id) return p;
-    }
-    return null;
-  }
-
-  String _limpiarWhatsapp(dynamic rawWa) {
-    final wa = (rawWa ?? '').toString().trim();
-    if (wa.isEmpty || wa.toUpperCase().startsWith('PENDIENTE')) {
-      return '';
-    }
-    return wa;
-  }
-
   double get _montoTotalSeleccionado {
     double total = 0.0;
-    for (final s in widget.serviciosSeleccionados) {
+    for (final s in serviciosSeleccionados) {
       final raw =
           s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
       total += double.tryParse(raw.toString()) ?? 0.0;
@@ -250,16 +76,24 @@ class _FormularioAgendarCitaMedicoState
     return total;
   }
 
+  String _limpiarWhatsapp(dynamic rawWa) {
+    final wa = (rawWa ?? '').toString().trim();
+    if (wa.isEmpty || wa.toUpperCase().startsWith('PENDIENTE')) return '';
+    return wa;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
-    final diaHabilitado = widget.medicoLaboraEnFecha(widget.fechaNuevaCita);
-    final esOrdenLlegada = widget.esOrdenLlegadaEnFecha(widget.fechaNuevaCita);
-    final cuposLibres = widget.cuposDisponiblesEnFecha(widget.fechaNuevaCita);
-    final cuposTotales = widget.cuposTotalesEnFecha(widget.fechaNuevaCita);
-    final registradasHoy =
-        widget.citasRegistradasEnFecha(widget.fechaNuevaCita);
-    final pacientesTotales = _pacientesConsolidados;
+    final diaHabilitado = medicoLaboraEnFecha(fechaNuevaCita);
+    final esOrdenLlegada = esOrdenLlegadaEnFecha(fechaNuevaCita);
+    final cuposLibres = cuposDisponiblesEnFecha(fechaNuevaCita);
+    final cuposTotales = cuposTotalesEnFecha(fechaNuevaCita);
+    final registradasHoy = citasRegistradasEnFecha(fechaNuevaCita);
+    final listaPacientes = pacientes
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -298,7 +132,7 @@ class _FormularioAgendarCitaMedicoState
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8)),
                     ),
-                    onPressed: widget.onAbrirRegistroRapido,
+                    onPressed: onAbrirRegistroRapido,
                     icon: const Icon(Icons.person_add_alt_1, size: 16),
                     label: const Text(
                       'Nuevo Paciente (C.I.)',
@@ -306,10 +140,9 @@ class _FormularioAgendarCitaMedicoState
                           fontSize: 12.5, fontWeight: FontWeight.bold),
                     ),
                   ),
-                  if (pacientesTotales.isEmpty &&
-                      widget.onIrAMisPacientes != null)
+                  if (listaPacientes.isEmpty && onIrAMisPacientes != null)
                     TextButton.icon(
-                      onPressed: widget.onIrAMisPacientes,
+                      onPressed: onIrAMisPacientes,
                       icon: const Icon(Icons.groups_outlined, size: 17),
                       label: const Text('Ir a Mis Pacientes'),
                     ),
@@ -323,9 +156,9 @@ class _FormularioAgendarCitaMedicoState
             runSpacing: 12,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              _construirBuscadorPaciente(tema, pacientesTotales),
+              _construirBuscadorPaciente(tema, listaPacientes),
               SizedBox(
-                width: widget.esEscritorio ? 225 : double.infinity,
+                width: esEscritorio ? 225 : double.infinity,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     backgroundColor: tema.surface,
@@ -337,16 +170,16 @@ class _FormularioAgendarCitaMedicoState
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10)),
                   ),
-                  onPressed: widget.onSeleccionarFecha,
+                  onPressed: onSeleccionarFecha,
                   icon:
                       Icon(Icons.calendar_today, size: 17, color: tema.primary),
                   label: Text(
-                    'Fecha: ${CitasHelpers.formatearFechaVisible(widget.fechaNuevaCita)}',
+                    'Fecha: ${CitasHelpers.formatearFechaVisible(fechaNuevaCita)}',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
-              if (widget.cargandoHorarios)
+              if (cargandoHorarios)
                 const SizedBox(
                     width: 24,
                     height: 24,
@@ -392,25 +225,25 @@ class _FormularioAgendarCitaMedicoState
                     ),
                   ),
                 )
-              else if (widget.bloquesDisponibles.isNotEmpty)
+              else if (bloquesDisponibles.isNotEmpty)
                 SizedBox(
-                  width: widget.esEscritorio ? 195 : double.infinity,
+                  width: esEscritorio ? 195 : double.infinity,
                   child: DropdownButtonFormField<String>(
-                    initialValue: widget.bloqueSeleccionado,
+                    initialValue: bloqueSeleccionado,
                     isExpanded: true,
                     decoration: InputDecoration(
                       labelText:
-                          'Horario (${widget.bloquesDisponibles.length} disp.) *',
+                          'Horario (${bloquesDisponibles.length} disp.) *',
                       filled: true,
                       fillColor: tema.surface,
                       border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10)),
                     ),
-                    items: widget.bloquesDisponibles
+                    items: bloquesDisponibles
                         .map((b) => DropdownMenuItem<String>(
                             value: b.toString(), child: Text(b.toString())))
                         .toList(),
-                    onChanged: widget.onCambiarBloque,
+                    onChanged: onCambiarBloque,
                   ),
                 )
               else
@@ -448,13 +281,13 @@ class _FormularioAgendarCitaMedicoState
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10)),
                 ),
-                onPressed: (widget.guardandoCita ||
+                onPressed: (guardandoCita ||
                         !diaHabilitado ||
                         cuposLibres <= 0 ||
-                        (!esOrdenLlegada && widget.bloquesDisponibles.isEmpty))
+                        (!esOrdenLlegada && bloquesDisponibles.isEmpty))
                     ? null
-                    : widget.onConfirmarCita,
-                icon: widget.guardandoCita
+                    : onConfirmarCita,
+                icon: guardandoCita
                     ? const SizedBox(
                         width: 16,
                         height: 16,
@@ -463,7 +296,7 @@ class _FormularioAgendarCitaMedicoState
                       )
                     : const Icon(Icons.check_circle_outline, size: 18),
                 label: Text(
-                  widget.guardandoCita ? 'Guardando...' : 'Confirmar Cita',
+                  guardandoCita ? 'Guardando...' : 'Confirmar Cita',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
@@ -474,7 +307,7 @@ class _FormularioAgendarCitaMedicoState
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10)),
                 ),
-                onPressed: widget.onCerrarFormulario,
+                onPressed: onCerrarFormulario,
                 child: const Text('Cancelar'),
               ),
             ],
@@ -489,20 +322,17 @@ class _FormularioAgendarCitaMedicoState
     List<Map<String, dynamic>> listaPacientes,
   ) {
     return SizedBox(
-      width: widget.esEscritorio ? 360 : double.infinity,
+      width: esEscritorio ? 360 : double.infinity,
       child: Autocomplete<Map<String, dynamic>>(
-        initialValue:
-            TextEditingValue(text: widget.pacienteBusquedaFormCtrl.text),
-        displayStringForOption: widget.etiquetaPaciente,
+        initialValue: TextEditingValue(text: pacienteBusquedaFormCtrl.text),
+        displayStringForOption: etiquetaPaciente,
         optionsBuilder: (TextEditingValue textEditingValue) {
           final raw = textEditingValue.text.trim().toLowerCase();
           final digitsOnly = raw.replaceAll(RegExp(r'[^0-9]'), '');
-          final fuente = _pacientesConsolidados;
 
-          if (raw.isEmpty) {
-            return fuente;
-          }
-          final coincidencias = fuente.where((p) {
+          if (raw.isEmpty) return listaPacientes;
+
+          return listaPacientes.where((p) {
             final nombreCompleto =
                 '${p['nombre'] ?? ''} ${p['segundo_nombre'] ?? ''} ${p['apellido'] ?? ''} ${p['segundo_apellido'] ?? ''}'
                     .replaceAll(RegExp(r'\s+'), ' ')
@@ -511,39 +341,16 @@ class _FormularioAgendarCitaMedicoState
             final tipoId =
                 (p['tipo_identificacion'] ?? 'V').toString().toLowerCase();
             final ced = (p['cedula'] ?? '').toString().toLowerCase();
-            final cedConTipo = '$tipoId-$ced';
             final cedDigits = ced.replaceAll(RegExp(r'[^0-9]'), '');
             final wa =
                 _limpiarWhatsapp(p['whatsapp'] ?? p['telefono']).toLowerCase();
 
             return nombreCompleto.contains(raw) ||
                 ced.contains(raw) ||
-                cedConTipo.contains(raw) ||
+                '$tipoId-$ced'.contains(raw) ||
                 wa.contains(raw) ||
                 (digitsOnly.isNotEmpty && cedDigits.contains(digitsOnly));
-          }).toList();
-
-          coincidencias.sort((a, b) {
-            final cedA = (a['cedula'] ?? '').toString().toLowerCase();
-            final cedB = (b['cedula'] ?? '').toString().toLowerCase();
-            final nomA =
-                '${a['nombre'] ?? ''} ${a['apellido'] ?? ''}'.toLowerCase();
-            final nomB =
-                '${b['nombre'] ?? ''} ${b['apellido'] ?? ''}'.toLowerCase();
-
-            final startsA =
-                (digitsOnly.isNotEmpty && cedA.startsWith(digitsOnly)) ||
-                    nomA.startsWith(raw);
-            final startsB =
-                (digitsOnly.isNotEmpty && cedB.startsWith(digitsOnly)) ||
-                    nomB.startsWith(raw);
-
-            if (startsA && !startsB) return -1;
-            if (!startsA && startsB) return 1;
-            return nomA.compareTo(nomB);
           });
-
-          return coincidencias;
         },
         onSelected: (Map<String, dynamic> seleccionado) {
           final id = int.tryParse(
@@ -554,8 +361,8 @@ class _FormularioAgendarCitaMedicoState
                     .toString(),
               ) ??
               0;
-          widget.onSeleccionarPaciente(
-              id > 0 ? id : null, widget.etiquetaPaciente(seleccionado));
+          onSeleccionarPaciente(
+              id > 0 ? id : null, etiquetaPaciente(seleccionado));
         },
         optionsViewBuilder: (context, onSelected, options) {
           return Align(
@@ -567,7 +374,7 @@ class _FormularioAgendarCitaMedicoState
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxHeight: 260,
-                  maxWidth: widget.esEscritorio
+                  maxWidth: esEscritorio
                       ? 360
                       : MediaQuery.of(context).size.width - 72,
                 ),
@@ -623,13 +430,11 @@ class _FormularioAgendarCitaMedicoState
         },
         fieldViewBuilder:
             (context, textController, focusNode, onFieldSubmitted) {
-          _autocompleteCtrl = textController;
-          if (widget.pacienteBusquedaFormCtrl.text != textController.text &&
+          if (pacienteBusquedaFormCtrl.text != textController.text &&
               !focusNode.hasFocus) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted &&
-                  textController.text != widget.pacienteBusquedaFormCtrl.text) {
-                textController.text = widget.pacienteBusquedaFormCtrl.text;
+              if (textController.text != pacienteBusquedaFormCtrl.text) {
+                textController.text = pacienteBusquedaFormCtrl.text;
               }
             });
           }
@@ -637,50 +442,36 @@ class _FormularioAgendarCitaMedicoState
             controller: textController,
             focusNode: focusNode,
             onChanged: (val) {
-              widget.pacienteBusquedaFormCtrl.text = val;
-              if (widget.pacienteSeleccionadoId != null) {
-                final actual =
-                    _buscarEnConsolidados(widget.pacienteSeleccionadoId!);
-                if (actual != null &&
-                    widget.etiquetaPaciente(actual) != val.trim()) {
-                  widget.onSeleccionarPaciente(null, val);
+              pacienteBusquedaFormCtrl.text = val;
+              if (pacienteSeleccionadoId != null) {
+                final actual = buscarPacientePorId(pacienteSeleccionadoId!);
+                if (actual != null && etiquetaPaciente(actual) != val.trim()) {
+                  onSeleccionarPaciente(null, val);
                 }
               }
-              _programarBusquedaRemota(val);
             },
             decoration: InputDecoration(
-              labelText: _buscandoPacientes
-                  ? 'Paciente (Buscando en base de datos...)*'
-                  : 'Paciente (${listaPacientes.length} disponibles) *',
+              labelText: 'Paciente (${listaPacientes.length} disponibles) *',
               hintText: 'Escribe C.I. o nombre...',
               prefixIcon:
                   Icon(Icons.badge_outlined, color: tema.primary, size: 20),
               suffixIcon: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (_buscandoPacientes)
-                    const Padding(
-                      padding: EdgeInsets.only(right: 6),
-                      child: SizedBox(
-                        width: 15,
-                        height: 15,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
                   if (textController.text.isNotEmpty)
                     IconButton(
                       tooltip: 'Limpiar búsqueda',
                       icon: const Icon(Icons.clear, size: 17),
                       onPressed: () {
                         textController.clear();
-                        widget.onSeleccionarPaciente(null, '');
+                        onSeleccionarPaciente(null, '');
                       },
                     ),
                   IconButton(
                     tooltip: 'Registrar paciente nuevo por C.I.',
                     icon: Icon(Icons.person_add_alt_1,
                         color: tema.primary, size: 20),
-                    onPressed: widget.onAbrirRegistroRapido,
+                    onPressed: onAbrirRegistroRapido,
                   ),
                 ],
               ),
@@ -696,11 +487,11 @@ class _FormularioAgendarCitaMedicoState
   }
 
   Widget _construirSelectorServicios(AppThemeController tema) {
-    if (widget.serviciosActivos.isEmpty) {
+    if (serviciosActivos.isEmpty) {
       return SizedBox(
-        width: widget.esEscritorio ? 270 : double.infinity,
+        width: esEscritorio ? 270 : double.infinity,
         child: TextField(
-          controller: widget.procedimientoCtrl,
+          controller: procedimientoCtrl,
           decoration: InputDecoration(
             labelText: 'Consulta / Procedimiento',
             filled: true,
@@ -766,7 +557,7 @@ class _FormularioAgendarCitaMedicoState
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: widget.serviciosActivos.map((rawServ) {
+            children: serviciosActivos.map((rawServ) {
               final serv = Map<String, dynamic>.from(rawServ as Map);
               final idServ = serv['id'] ?? serv['servicio_id'];
               final nombreServ = (serv['nombre'] ??
@@ -780,7 +571,7 @@ class _FormularioAgendarCitaMedicoState
                   serv['tarifa'] ??
                   0;
               final precio = double.tryParse(precioRaw.toString()) ?? 0.0;
-              final estaSeleccionado = widget.serviciosSeleccionados.any(
+              final estaSeleccionado = serviciosSeleccionados.any(
                 (item) =>
                     (item['id'] ?? item['servicio_id']) == idServ &&
                     nombreServ ==
@@ -808,7 +599,7 @@ class _FormularioAgendarCitaMedicoState
                     color: estaSeleccionado ? Colors.white : tema.textPrimary,
                   ),
                 ),
-                onSelected: (sel) => widget.onToggleServicio(serv, sel),
+                onSelected: (sel) => onToggleServicio(serv, sel),
               );
             }).toList(),
           ),

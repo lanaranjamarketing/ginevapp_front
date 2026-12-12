@@ -121,7 +121,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
 
     if (!esGenerico) return base;
 
-    // 1. Buscar en listas embebidas de la cita
     final embebidos =
         cita['servicios'] ?? cita['servicios_detalle'] ?? cita['items'];
     if (embebidos is List && embebidos.isNotEmpty) {
@@ -132,7 +131,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       if (nombres.isNotEmpty) return nombres.join(' + ');
     }
 
-    // 2. Buscar por IDs (servicios_ids / servicio_id)
     final ids = <String>[];
     final rawIds = cita['servicios_ids'];
     if (rawIds is List) {
@@ -163,7 +161,6 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
       if (encontrados.isNotEmpty) return encontrados.join(' + ');
     }
 
-    // 3. Respaldo por coincidencia exacta de monto USD cuando el backend guardó "Servicio"
     final montoCita = double.tryParse(
             (cita['total_usd'] ?? cita['monto_usd'] ?? cita['monto'] ?? 0)
                 .toString()) ??
@@ -316,7 +313,7 @@ class _CitasMedicoTabState extends State<CitasMedicoTab> {
     try {
       final resultados = await Future.wait([
         ApiService.obtenerCitasMedico(medicoId: _medicoId),
-        ApiService.obtenerPacientesMedico(medicoId: _medicoId),
+        ApiService.obtenerPacientesMedico(medicoId: _medicoId, limit: 'todos'),
         ApiService.obtenerServiciosMedico(_medicoId),
         ApiService.obtenerAjustesMedico(_medicoId),
         ApiService.obtenerCalendariosMedico(_medicoId),
