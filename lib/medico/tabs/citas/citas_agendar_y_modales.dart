@@ -188,6 +188,14 @@ class _FormularioAgendarCitaMedicoState
     return null;
   }
 
+  String _limpiarWhatsapp(dynamic rawWa) {
+    final wa = (rawWa ?? '').toString().trim();
+    if (wa.isEmpty || wa.toUpperCase().startsWith('PENDIENTE')) {
+      return '';
+    }
+    return wa;
+  }
+
   double get _montoTotalSeleccionado {
     double total = 0.0;
     for (final s in widget.serviciosSeleccionados) {
@@ -448,7 +456,7 @@ class _FormularioAgendarCitaMedicoState
           if (raw.isEmpty) {
             return listaPacientes;
           }
-          return listaPacientes.where((p) {
+          final coincidencias = listaPacientes.where((p) {
             final nombreCompleto =
                 '${p['nombre'] ?? ''} ${p['segundo_nombre'] ?? ''} ${p['apellido'] ?? ''} ${p['segundo_apellido'] ?? ''}'
                     .replaceAll(RegExp(r'\s+'), ' ')
@@ -459,15 +467,35 @@ class _FormularioAgendarCitaMedicoState
             final ced = (p['cedula'] ?? '').toString().toLowerCase();
             final cedConTipo = '$tipoId-$ced';
             final cedDigits = ced.replaceAll(RegExp(r'[^0-9]'), '');
-            final wa =
-                (p['whatsapp'] ?? p['telefono'] ?? '').toString().toLowerCase();
+            final wa = _limpiarWhatsapp(p['whatsapp'] ?? p['telefono'])
+                .toLowerCase();
 
             return nombreCompleto.contains(raw) ||
                 ced.contains(raw) ||
                 cedConTipo.contains(raw) ||
                 wa.contains(raw) ||
                 (digitsOnly.isNotEmpty && cedDigits.contains(digitsOnly));
+          }).toList();
+
+          coincidencias.sort((a, b) {
+            final cedA = (a['cedula'] ?? '').toString().toLowerCase();
+            final cedB = (b['cedula'] ?? '').toString().toLowerCase();
+            final nomA =
+                '${a['nombre'] ?? ''} ${a['apellido'] ?? ''}'.toLowerCase();
+            final nomB =
+                '${b['nombre'] ?? ''} ${b['apellido'] ?? ''}'.toLowerCase();
+
+            final startsA = (digitsOnly.isNotEmpty && cedA.startsWith(digitsOnly)) ||
+                nomA.startsWith(raw);
+            final startsB = (digitsOnly.isNotEmpty && cedB.startsWith(digitsOnly)) ||
+                nomB.startsWith(raw);
+
+            if (startsA && !startsB) return -1;
+            if (!startsA && startsB) return 1;
+            return nomA.compareTo(nomB);
           });
+
+          return coincidencias;
         },
         onSelected: (Map<String, dynamic> seleccionado) {
           final id = int.tryParse(
@@ -510,9 +538,8 @@ class _FormularioAgendarCitaMedicoState
                     final tipoId =
                         (opt['tipo_identificacion'] ?? 'V').toString().trim();
                     final ced = (opt['cedula'] ?? '').toString().trim();
-                    final wa = (opt['whatsapp'] ?? opt['telefono'] ?? '')
-                        .toString()
-                        .trim();
+                    final wa =
+                        _limpiarWhatsapp(opt['whatsapp'] ?? opt['telefono']);
                     return ListTile(
                       dense: true,
                       leading: CircleAvatar(
@@ -548,9 +575,14 @@ class _FormularioAgendarCitaMedicoState
         },
         fieldViewBuilder:
             (context, textController, focusNode, onFieldSubmitted) {
-          if (widget.pacienteBusquedaFormCtrl.text.isNotEmpty &&
-              textController.text.isEmpty) {
-            textController.text = widget.pacienteBusquedaFormCtrl.text;
+          if (widget.pacienteBusquedaFormCtrl.text != textController.text &&
+              !focusNode.hasFocus) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted &&
+                  textController.text != widget.pacienteBusquedaFormCtrl.text) {
+                textController.text = widget.pacienteBusquedaFormCtrl.text;
+              }
+            });
           }
           return TextField(
             controller: textController,
@@ -1305,7 +1337,6 @@ class CitasModales {
                               : fechaEdit;
                           final picked = await showDatePicker(
                             context: ctx,
-                            locale: const Locale('es', 'ES'),
                             initialDate: inicial,
                             firstDate: hoy,
                             lastDate: hoy.add(const Duration(days: 365)),
