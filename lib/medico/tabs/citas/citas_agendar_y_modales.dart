@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/api_service.dart';
 import '../../../core/theme_service.dart';
@@ -75,22 +76,34 @@ class FormularioAgendarCitaMedico extends StatefulWidget {
 
 class _FormularioAgendarCitaMedicoState
     extends State<FormularioAgendarCitaMedico> {
-  List<Map<String, dynamic>> _pacientesRemotos = [];
-  bool _cargandoPacientes = false;
+  final Map<String, Map<String, dynamic>> _cachePacientes = {};
+  bool _buscandoPacientes = false;
+  Timer? _debounceBusqueda;
+  String _ultimaConsultaRemota = '';
+  TextEditingController? _autocompleteCtrl;
 
   @override
   void initState() {
     super.initState();
-    _cargarTodosPacientesMedico();
+    _incorporarListaAlCache(widget.pacientes);
+    _consultarPacientesServidor(search: '');
   }
 
   @override
   void didUpdateWidget(covariant FormularioAgendarCitaMedico oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.medicoId != widget.medicoId ||
-        oldWidget.pacientes.length != widget.pacientes.length) {
-      _cargarTodosPacientesMedico();
+    if (oldWidget.pacientes != widget.pacientes) {
+      _incorporarListaAlCache(widget.pacientes);
     }
+    if (oldWidget.medicoId != widget.medicoId) {
+      _consultarPacientesServidor(search: '');
+    }
+  }
+
+  @override
+  void dispose() {
+    _debounceBusqueda?.cancel();
+    super.dispose();
   }
 
   int _resolverMedicoId() {
@@ -106,68 +119,95 @@ class _FormularioAgendarCitaMedicoState
     return 0;
   }
 
-  Future<void> _cargarTodosPacientesMedico() async {
-    final mid = _resolverMedicoId();
-    if (mid <= 0) return;
+  String _claveUnicaPaciente(Map<String, dynamic> item) {
+    final idStr = (item['user_id'] ?? item['paciente_id'] ?? item['id'] ?? '')
+        .toString()
+        .trim();
+    final cedStr = (item['cedula'] ?? '').toString().trim();
+    if (idStr.isNotEmpty && idStr != '0') return 'id_$idStr';
+    if (cedStr.isNotEmpty) return 'ci_$cedStr';
+    return 'hash_${item.hashCode}';
+  }
 
-    if (mounted) setState(() => _cargandoPacientes = true);
-    try {
-      final res = await ApiService.obtenerPacientesMedico(
-        medicoId: mid,
-        limit: 'todos',
-        incluirTodosPacientes: true,
-      );
-      final List<Map<String, dynamic>> extraidos = [];
-
-      if (res is List) {
-        for (final item in res) {
-          if (item is Map) extraidos.add(Map<String, dynamic>.from(item));
-        }
-      } else if (res is Map) {
-        final rawList = res['data'] ?? res['pacientes'];
-        if (rawList is List) {
-          for (final item in rawList) {
-            if (item is Map) extraidos.add(Map<String, dynamic>.from(item));
-          }
-        }
+  void _incorporarListaAlCache(Iterable<dynamic> origen) {
+    for (final raw in origen) {
+      if (raw is Map) {
+        final item = Map<String, dynamic>.from(raw);
+        _cachePacientes[_claveUnicaPaciente(item)] = item;
       }
-
-      if (!mounted) return;
-      setState(() {
-        if (extraidos.isNotEmpty) {
-          _pacientesRemotos = extraidos;
-        }
-        _cargandoPacientes = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _cargandoPacientes = false);
     }
   }
 
+  List<Map<String, dynamic>> _extraerPacientesDeRespuesta(dynamic res) {
+    final lista = <Map<String, dynamic>>[];
+    if (res is List) {
+      for (final item in res) {
+        if (item is Map) lista.add(Map<String, dynamic>.from(item));
+      }
+    } else if (res is Map) {
+      final rawList = res['data'] ?? res['pacientes'];
+      if (rawList is List) {
+        for (final item in rawList) {
+          if (item is Map) lista.add(Map<String, dynamic>.from(item));
+        }
+      }
+    }
+    return lista;
+  }
+
+  Future<void> _consultarPacientesServidor({required String search}) async {
+    final mid = _resolverMedicoId();
+    if (mid <= 0) return;
+
+    final queryLimpia = search.trim();
+    if (mounted) setState(() => _buscandoPacientes = true);
+
+    try {
+      final res = await ApiService.obtenerPacientesMedico(
+        medicoId: mid,
+        search: queryLimpia,
+        limit: queryLimpia.isEmpty ? 'todos' : '25',
+      );
+      final encontrados = _extraerPacientesDeRespuesta(res);
+
+      if (!mounted) return;
+      setState(() {
+        _incorporarListaAlCache(encontrados);
+        _buscandoPacientes = false;
+      });
+
+      // Fuerza al Autocomplete a refrescar su lista de opciones con los nuevos datos
+      if (_autocompleteCtrl != null &&
+          queryLimpia.isNotEmpty &&
+          _autocompleteCtrl!.text.trim() == queryLimpia) {
+        final textoActual = _autocompleteCtrl!.text;
+        _autocompleteCtrl!.value = TextEditingValue(
+          text: textoActual,
+          selection: TextSelection.collapsed(offset: textoActual.length),
+        );
+      }
+    } catch (_) {
+      if (mounted) setState(() => _buscandoPacientes = false);
+    }
+  }
+
+  void _programarBusquedaRemota(String valor) {
+    final q = valor.trim();
+    _debounceBusqueda?.cancel();
+
+    if (q.length < 2) return;
+    if (q == _ultimaConsultaRemota && _buscandoPacientes) return;
+
+    _debounceBusqueda = Timer(const Duration(milliseconds: 280), () {
+      if (!mounted) return;
+      _ultimaConsultaRemota = q;
+      _consultarPacientesServidor(search: q);
+    });
+  }
+
   List<Map<String, dynamic>> get _pacientesConsolidados {
-    final mapa = <String, Map<String, dynamic>>{};
-
-    void agregar(dynamic raw) {
-      if (raw is! Map) return;
-      final item = Map<String, dynamic>.from(raw);
-      final idStr = (item['user_id'] ?? item['paciente_id'] ?? item['id'] ?? '')
-          .toString()
-          .trim();
-      final cedStr = (item['cedula'] ?? '').toString().trim();
-      final clave = idStr.isNotEmpty && idStr != '0'
-          ? 'id_$idStr'
-          : (cedStr.isNotEmpty ? 'ci_$cedStr' : 'hash_${item.hashCode}');
-      mapa[clave] = item;
-    }
-
-    for (final p in widget.pacientes) {
-      agregar(p);
-    }
-    for (final p in _pacientesRemotos) {
-      agregar(p);
-    }
-
-    final lista = mapa.values.toList();
+    _incorporarListaAlCache(widget.pacientes);
+    final lista = _cachePacientes.values.toList();
     lista.sort((a, b) {
       final apeA =
           '${a['apellido'] ?? ''} ${a['nombre'] ?? ''}'.trim().toLowerCase();
@@ -457,10 +497,12 @@ class _FormularioAgendarCitaMedicoState
         optionsBuilder: (TextEditingValue textEditingValue) {
           final raw = textEditingValue.text.trim().toLowerCase();
           final digitsOnly = raw.replaceAll(RegExp(r'[^0-9]'), '');
+          final fuente = _pacientesConsolidados;
+
           if (raw.isEmpty) {
-            return listaPacientes;
+            return fuente;
           }
-          final coincidencias = listaPacientes.where((p) {
+          final coincidencias = fuente.where((p) {
             final nombreCompleto =
                 '${p['nombre'] ?? ''} ${p['segundo_nombre'] ?? ''} ${p['apellido'] ?? ''} ${p['segundo_apellido'] ?? ''}'
                     .replaceAll(RegExp(r'\s+'), ' ')
@@ -581,6 +623,7 @@ class _FormularioAgendarCitaMedicoState
         },
         fieldViewBuilder:
             (context, textController, focusNode, onFieldSubmitted) {
+          _autocompleteCtrl = textController;
           if (widget.pacienteBusquedaFormCtrl.text != textController.text &&
               !focusNode.hasFocus) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -603,17 +646,27 @@ class _FormularioAgendarCitaMedicoState
                   widget.onSeleccionarPaciente(null, val);
                 }
               }
+              _programarBusquedaRemota(val);
             },
             decoration: InputDecoration(
-              labelText: _cargandoPacientes
-                  ? 'Paciente (Cargando pacientes...)*'
-                  : 'Paciente (${listaPacientes.length} registrados) *',
+              labelText: _buscandoPacientes
+                  ? 'Paciente (Buscando en base de datos...)*'
+                  : 'Paciente (${listaPacientes.length} disponibles) *',
               hintText: 'Escribe C.I. o nombre...',
               prefixIcon:
                   Icon(Icons.badge_outlined, color: tema.primary, size: 20),
               suffixIcon: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (_buscandoPacientes)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 6),
+                      child: SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
                   if (textController.text.isNotEmpty)
                     IconButton(
                       tooltip: 'Limpiar búsqueda',
