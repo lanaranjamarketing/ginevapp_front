@@ -525,6 +525,7 @@ class ApiService {
     String orden = 'apellido_asc',
     String limit = '25',
     int page = 1,
+    bool incluirTodosPacientes = false,
   }) async {
     try {
       final uri = Uri.parse('$baseUrl/pacientes').replace(queryParameters: {
@@ -533,6 +534,7 @@ class ApiService {
         'orden': orden,
         'limit': limit,
         'page': page.toString(),
+        if (incluirTodosPacientes) 'incluir_todos_pacientes': '1',
       });
       final response = await http.get(uri);
       return jsonDecode(response.body);
@@ -719,7 +721,6 @@ class ApiService {
     }
 
     if (catalogoServicios.isNotEmpty) {
-      // 1. Cruce exacto por IDs de servicios / combos
       final idsCita = _extraerIdsServiciosDeCita(cita);
       if (idsCita.isNotEmpty) {
         final nombresPorId = <String>[];
@@ -744,8 +745,6 @@ class ApiService {
         }
       }
 
-      // 2. Respaldo inteligente cuando la BD guardó literalmente "Servicio" sin servicio_id:
-      //    busca coincidencia única por monto/precio USD del catálogo activo del médico
       final montoCita = double.tryParse(
             (cita['total_usd'] ??
                     cita['monto_usd'] ??
@@ -761,8 +760,9 @@ class ApiService {
           final estado = (serv['estado'] ?? serv['activo'] ?? 'activo')
               .toString()
               .toLowerCase();
-          if (estado == 'inactivo' || estado == '0' || estado == 'false')
+          if (estado == 'inactivo' || estado == '0' || estado == 'false') {
             return false;
+          }
           final p = _extraerPrecioServicioObjeto(serv);
           return (p - montoCita).abs() < 0.01;
         }).toList();
@@ -774,7 +774,6 @@ class ApiService {
             return nomUnico;
           }
         } else if (coincidenciasPrecio.length > 1) {
-          // Priorizar si alguno es tipo combo o servicio principal
           final combos = coincidenciasPrecio.where((s) {
             final tipo =
                 (s['tipo'] ?? s['categoria'] ?? '').toString().toLowerCase();
@@ -842,7 +841,8 @@ class ApiService {
       final mid = int.tryParse(
               (copia['medico_id'] ?? medicoIdForzado ?? '0').toString()) ??
           0;
-      final catalogo = catalogoPorMedico[mid] ?? const <Map<String, dynamic>>[];
+      final catalogo =
+          catalogoPorMedico[mid] ?? const <Map<String, dynamic>>[];
       final procResuelto = _resolverProcedimientoCita(copia, catalogo);
       copia['procedimiento'] = procResuelto;
       if (_esNombreServicioGenerico(
@@ -1003,10 +1003,12 @@ class ApiService {
         'estado_cita': estadoCita,
         'estado': estadoCita,
       };
-      if (fechaCita != null && fechaCita.isNotEmpty)
+      if (fechaCita != null && fechaCita.isNotEmpty) {
         payload['fecha_cita'] = fechaCita;
-      if (horaCita != null && horaCita.isNotEmpty)
+      }
+      if (horaCita != null && horaCita.isNotEmpty) {
         payload['hora_cita'] = horaCita;
+      }
       if (procedimiento != null && procedimiento.trim().isNotEmpty) {
         payload['procedimiento'] = procedimiento.trim();
         payload['servicio_nombre'] = procedimiento.trim();
@@ -1090,6 +1092,7 @@ class ApiService {
       return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
     }
   }
+
   static Future obtenerUltimoAntecedentePaciente(int pacienteId) async {
     try {
       final uri = Uri.parse('$baseUrl/historias/ultimo-antecedente')
@@ -1161,9 +1164,7 @@ class ApiService {
           if (refinado.isNotEmpty) return refinado;
         }
       }
-    } catch (_) {
-      // Si falla la red o hay timeout, conserva el texto transcrito original
-    }
+    } catch (_) {}
     return texto;
   }
 

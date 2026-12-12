@@ -112,7 +112,11 @@ class _FormularioAgendarCitaMedicoState
 
     if (mounted) setState(() => _cargandoPacientes = true);
     try {
-      final res = await ApiService.obtenerPacientesMedico(medicoId: mid);
+      final res = await ApiService.obtenerPacientesMedico(
+        medicoId: mid,
+        limit: 'todos',
+        incluirTodosPacientes: true,
+      );
       final List<Map<String, dynamic>> extraidos = [];
 
       if (res is List) {
@@ -467,8 +471,8 @@ class _FormularioAgendarCitaMedicoState
             final ced = (p['cedula'] ?? '').toString().toLowerCase();
             final cedConTipo = '$tipoId-$ced';
             final cedDigits = ced.replaceAll(RegExp(r'[^0-9]'), '');
-            final wa = _limpiarWhatsapp(p['whatsapp'] ?? p['telefono'])
-                .toLowerCase();
+            final wa =
+                _limpiarWhatsapp(p['whatsapp'] ?? p['telefono']).toLowerCase();
 
             return nombreCompleto.contains(raw) ||
                 ced.contains(raw) ||
@@ -485,10 +489,12 @@ class _FormularioAgendarCitaMedicoState
             final nomB =
                 '${b['nombre'] ?? ''} ${b['apellido'] ?? ''}'.toLowerCase();
 
-            final startsA = (digitsOnly.isNotEmpty && cedA.startsWith(digitsOnly)) ||
-                nomA.startsWith(raw);
-            final startsB = (digitsOnly.isNotEmpty && cedB.startsWith(digitsOnly)) ||
-                nomB.startsWith(raw);
+            final startsA =
+                (digitsOnly.isNotEmpty && cedA.startsWith(digitsOnly)) ||
+                    nomA.startsWith(raw);
+            final startsB =
+                (digitsOnly.isNotEmpty && cedB.startsWith(digitsOnly)) ||
+                    nomB.startsWith(raw);
 
             if (startsA && !startsB) return -1;
             if (!startsA && startsB) return 1;
@@ -1342,7 +1348,9 @@ class CitasModales {
                             lastDate: hoy.add(const Duration(days: 365)),
                             selectableDayPredicate: (DateTime day) {
                               if (CitasHelpers.formatearFechaIso(day) ==
-                                  rawFecha) return true;
+                                  rawFecha) {
+                                return true;
+                              }
                               return fechaEsAgendable(day);
                             },
                           );
