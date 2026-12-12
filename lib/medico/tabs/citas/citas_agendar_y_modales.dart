@@ -31,7 +31,8 @@ class FormularioAgendarCitaMedico extends StatefulWidget {
   final VoidCallback? onIrAMisPacientes;
   final VoidCallback onSeleccionarFecha;
   final ValueChanged<String?> onCambiarBloque;
-  final void Function(Map<String, dynamic> servicio, bool seleccionado) onToggleServicio;
+  final void Function(Map<String, dynamic> servicio, bool seleccionado)
+      onToggleServicio;
   final VoidCallback onConfirmarCita;
   final VoidCallback onCerrarFormulario;
 
@@ -68,11 +69,13 @@ class FormularioAgendarCitaMedico extends StatefulWidget {
   });
 
   @override
-  State<FormularioAgendarCitaMedico> createState() => _FormularioAgendarCitaMedicoState();
+  State<FormularioAgendarCitaMedico> createState() =>
+      _FormularioAgendarCitaMedicoState();
 }
 
-class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedico> {
-  List> _pacientesRemotos = [];
+class _FormularioAgendarCitaMedicoState
+    extends State<FormularioAgendarCitaMedico> {
+  List<Map<String, dynamic>> _pacientesRemotos = [];
   bool _cargandoPacientes = false;
 
   @override
@@ -110,7 +113,7 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
     if (mounted) setState(() => _cargandoPacientes = true);
     try {
       final res = await ApiService.obtenerPacientesMedico(medicoId: mid);
-      final extraidos = >[];
+      final List<Map<String, dynamic>> extraidos = [];
 
       if (res is List) {
         for (final item in res) {
@@ -137,13 +140,15 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
     }
   }
 
-  List> get _pacientesConsolidados {
+  List<Map<String, dynamic>> get _pacientesConsolidados {
     final mapa = <String, Map<String, dynamic>>{};
 
     void agregar(dynamic raw) {
       if (raw is! Map) return;
       final item = Map<String, dynamic>.from(raw);
-      final idStr = (item['user_id'] ?? item['paciente_id'] ?? item['id'] ?? '').toString().trim();
+      final idStr = (item['user_id'] ?? item['paciente_id'] ?? item['id'] ?? '')
+          .toString()
+          .trim();
       final cedStr = (item['cedula'] ?? '').toString().trim();
       final clave = idStr.isNotEmpty && idStr != '0'
           ? 'id_$idStr'
@@ -160,8 +165,10 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
 
     final lista = mapa.values.toList();
     lista.sort((a, b) {
-      final apeA = '${a['apellido'] ?? ''} ${a['nombre'] ?? ''}'.trim().toLowerCase();
-      final apeB = '${b['apellido'] ?? ''} ${b['nombre'] ?? ''}'.trim().toLowerCase();
+      final apeA =
+          '${a['apellido'] ?? ''} ${a['nombre'] ?? ''}'.trim().toLowerCase();
+      final apeB =
+          '${b['apellido'] ?? ''} ${b['nombre'] ?? ''}'.trim().toLowerCase();
       return apeA.compareTo(apeB);
     });
     return lista;
@@ -172,7 +179,10 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
     if (desdePadre != null) return desdePadre;
 
     for (final p in _pacientesConsolidados) {
-      final pid = int.tryParse((p['user_id'] ?? p['paciente_id'] ?? p['id'] ?? '0').toString()) ?? 0;
+      final pid = int.tryParse(
+              (p['user_id'] ?? p['paciente_id'] ?? p['id'] ?? '0')
+                  .toString()) ??
+          0;
       if (pid == id) return p;
     }
     return null;
@@ -181,7 +191,8 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
   double get _montoTotalSeleccionado {
     double total = 0.0;
     for (final s in widget.serviciosSeleccionados) {
-      final raw = s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
+      final raw =
+          s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
       total += double.tryParse(raw.toString()) ?? 0.0;
     }
     return total;
@@ -194,7 +205,8 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
     final esOrdenLlegada = widget.esOrdenLlegadaEnFecha(widget.fechaNuevaCita);
     final cuposLibres = widget.cuposDisponiblesEnFecha(widget.fechaNuevaCita);
     final cuposTotales = widget.cuposTotalesEnFecha(widget.fechaNuevaCita);
-    final registradasHoy = widget.citasRegistradasEnFecha(widget.fechaNuevaCita);
+    final registradasHoy =
+        widget.citasRegistradasEnFecha(widget.fechaNuevaCita);
     final pacientesTotales = _pacientesConsolidados;
 
     return Container(
@@ -215,7 +227,10 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
             children: [
               Text(
                 'Agendar Nueva Cita',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: tema.primaryDark),
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: tema.primaryDark),
               ),
               Wrap(
                 spacing: 8,
@@ -226,17 +241,21 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                       foregroundColor: tema.primary,
                       side: BorderSide(color: tema.borderSoft),
                       backgroundColor: tema.surface,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
                     ),
                     onPressed: widget.onAbrirRegistroRapido,
                     icon: const Icon(Icons.person_add_alt_1, size: 16),
                     label: const Text(
                       'Nuevo Paciente (C.I.)',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.bold),
                     ),
                   ),
-                  if (pacientesTotales.isEmpty && widget.onIrAMisPacientes != null)
+                  if (pacientesTotales.isEmpty &&
+                      widget.onIrAMisPacientes != null)
                     TextButton.icon(
                       onPressed: widget.onIrAMisPacientes,
                       icon: const Icon(Icons.groups_outlined, size: 17),
@@ -259,12 +278,16 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                   style: OutlinedButton.styleFrom(
                     backgroundColor: tema.surface,
                     foregroundColor: tema.textPrimary,
-                    side: BorderSide(color: tema.primary.withValues(alpha: 0.5)),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    side:
+                        BorderSide(color: tema.primary.withValues(alpha: 0.5)),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 16),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
                   ),
                   onPressed: widget.onSeleccionarFecha,
-                  icon: Icon(Icons.calendar_today, size: 17, color: tema.primary),
+                  icon:
+                      Icon(Icons.calendar_today, size: 17, color: tema.primary),
                   label: Text(
                     'Fecha: ${CitasHelpers.formatearFechaVisible(widget.fechaNuevaCita)}',
                     style: const TextStyle(fontWeight: FontWeight.w700),
@@ -272,10 +295,14 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                 ),
               ),
               if (widget.cargandoHorarios)
-                const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2))
               else if (!diaHabilitado)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   decoration: BoxDecoration(
                     color: Colors.red.shade50,
                     borderRadius: BorderRadius.circular(10),
@@ -283,16 +310,23 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                   ),
                   child: Text(
                     'Día no laboral · Selecciona otra fecha',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.red.shade800),
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.red.shade800),
                   ),
                 )
               else if (esOrdenLlegada)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   decoration: BoxDecoration(
                     color: cuposLibres > 0 ? tema.surface : Colors.red.shade50,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: cuposLibres > 0 ? tema.borderSoft : Colors.red.shade300),
+                    border: Border.all(
+                        color: cuposLibres > 0
+                            ? tema.borderSoft
+                            : Colors.red.shade300),
                   ),
                   child: Text(
                     cuposLibres > 0
@@ -301,7 +335,8 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.bold,
-                      color: cuposLibres > 0 ? tema.primary : Colors.red.shade800,
+                      color:
+                          cuposLibres > 0 ? tema.primary : Colors.red.shade800,
                     ),
                   ),
                 )
@@ -312,20 +347,24 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                     initialValue: widget.bloqueSeleccionado,
                     isExpanded: true,
                     decoration: InputDecoration(
-                      labelText: 'Horario (${widget.bloquesDisponibles.length} disp.) *',
+                      labelText:
+                          'Horario (${widget.bloquesDisponibles.length} disp.) *',
                       filled: true,
                       fillColor: tema.surface,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10)),
                     ),
                     items: widget.bloquesDisponibles
-                        .map((b) => DropdownMenuItem<String>(value: b.toString(), child: Text(b.toString())))
+                        .map((b) => DropdownMenuItem<String>(
+                            value: b.toString(), child: Text(b.toString())))
                         .toList(),
                     onChanged: widget.onCambiarBloque,
                   ),
                 )
               else
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   decoration: BoxDecoration(
                     color: Colors.orange.shade50,
                     borderRadius: BorderRadius.circular(10),
@@ -333,7 +372,10 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                   ),
                   child: Text(
                     'Sin horarios disponibles en este día',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.orange.shade900),
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.orange.shade900),
                   ),
                 ),
             ],
@@ -349,8 +391,10 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                 style: ElevatedButton.styleFrom(
                   backgroundColor: tema.primary,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
                 ),
                 onPressed: (widget.guardandoCita ||
                         !diaHabilitado ||
@@ -362,7 +406,8 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2),
                       )
                     : const Icon(Icons.check_circle_outline, size: 18),
                 label: Text(
@@ -372,8 +417,10 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
               ),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
                 ),
                 onPressed: widget.onCerrarFormulario,
                 child: const Text('Cancelar'),
@@ -387,12 +434,13 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
 
   Widget _construirBuscadorPaciente(
     AppThemeController tema,
-    List> listaPacientes,
+    List<Map<String, dynamic>> listaPacientes,
   ) {
     return SizedBox(
       width: widget.esEscritorio ? 360 : double.infinity,
-      child: Autocomplete>(
-        initialValue: TextEditingValue(text: widget.pacienteBusquedaFormCtrl.text),
+      child: Autocomplete<Map<String, dynamic>>(
+        initialValue:
+            TextEditingValue(text: widget.pacienteBusquedaFormCtrl.text),
         displayStringForOption: widget.etiquetaPaciente,
         optionsBuilder: (TextEditingValue textEditingValue) {
           final raw = textEditingValue.text.trim().toLowerCase();
@@ -406,11 +454,13 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                     .replaceAll(RegExp(r'\s+'), ' ')
                     .trim()
                     .toLowerCase();
-            final tipoId = (p['tipo_identificacion'] ?? 'V').toString().toLowerCase();
+            final tipoId =
+                (p['tipo_identificacion'] ?? 'V').toString().toLowerCase();
             final ced = (p['cedula'] ?? '').toString().toLowerCase();
             final cedConTipo = '$tipoId-$ced';
             final cedDigits = ced.replaceAll(RegExp(r'[^0-9]'), '');
-            final wa = (p['whatsapp'] ?? p['telefono'] ?? '').toString().toLowerCase();
+            final wa =
+                (p['whatsapp'] ?? p['telefono'] ?? '').toString().toLowerCase();
 
             return nombreCompleto.contains(raw) ||
                 ced.contains(raw) ||
@@ -428,7 +478,8 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                     .toString(),
               ) ??
               0;
-          widget.onSeleccionarPaciente(id > 0 ? id : null, widget.etiquetaPaciente(seleccionado));
+          widget.onSeleccionarPaciente(
+              id > 0 ? id : null, widget.etiquetaPaciente(seleccionado));
         },
         optionsViewBuilder: (context, onSelected, options) {
           return Align(
@@ -440,22 +491,28 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxHeight: 260,
-                  maxWidth: widget.esEscritorio ? 360 : MediaQuery.of(context).size.width - 72,
+                  maxWidth: widget.esEscritorio
+                      ? 360
+                      : MediaQuery.of(context).size.width - 72,
                 ),
                 child: ListView.separated(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   shrinkWrap: true,
                   itemCount: options.length,
-                  separatorBuilder: (_, __) => Divider(height: 1, color: tema.borderSoft),
+                  separatorBuilder: (_, __) =>
+                      Divider(height: 1, color: tema.borderSoft),
                   itemBuilder: (ctx, index) {
                     final opt = options.elementAt(index);
                     final nombre =
                         '${opt['nombre'] ?? ''} ${opt['segundo_nombre'] ?? ''} ${opt['apellido'] ?? ''} ${opt['segundo_apellido'] ?? ''}'
                             .replaceAll(RegExp(r'\s+'), ' ')
                             .trim();
-                    final tipoId = (opt['tipo_identificacion'] ?? 'V').toString().trim();
+                    final tipoId =
+                        (opt['tipo_identificacion'] ?? 'V').toString().trim();
                     final ced = (opt['cedula'] ?? '').toString().trim();
-                    final wa = (opt['whatsapp'] ?? opt['telefono'] ?? '').toString().trim();
+                    final wa = (opt['whatsapp'] ?? opt['telefono'] ?? '')
+                        .toString()
+                        .trim();
                     return ListTile(
                       dense: true,
                       leading: CircleAvatar(
@@ -463,16 +520,23 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                         backgroundColor: tema.primary.withValues(alpha: 0.12),
                         child: Text(
                           (nombre.isNotEmpty ? nombre[0] : 'P').toUpperCase(),
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.primary),
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: tema.primary),
                         ),
                       ),
                       title: Text(
                         nombre.isEmpty ? 'Paciente' : nombre,
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tema.textPrimary),
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: tema.textPrimary),
                       ),
                       subtitle: Text(
                         '${ced.isNotEmpty ? 'CI: $tipoId-$ced' : 'Sin CI'}${wa.isNotEmpty ? ' • WA: $wa' : ''}',
-                        style: TextStyle(fontSize: 11.5, color: tema.textSecondary),
+                        style: TextStyle(
+                            fontSize: 11.5, color: tema.textSecondary),
                       ),
                       onTap: () => onSelected(opt),
                     );
@@ -482,8 +546,10 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
             ),
           );
         },
-        fieldViewBuilder: (context, textController, focusNode, onFieldSubmitted) {
-          if (widget.pacienteBusquedaFormCtrl.text.isNotEmpty && textController.text.isEmpty) {
+        fieldViewBuilder:
+            (context, textController, focusNode, onFieldSubmitted) {
+          if (widget.pacienteBusquedaFormCtrl.text.isNotEmpty &&
+              textController.text.isEmpty) {
             textController.text = widget.pacienteBusquedaFormCtrl.text;
           }
           return TextField(
@@ -492,8 +558,10 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
             onChanged: (val) {
               widget.pacienteBusquedaFormCtrl.text = val;
               if (widget.pacienteSeleccionadoId != null) {
-                final actual = _buscarEnConsolidados(widget.pacienteSeleccionadoId!);
-                if (actual != null && widget.etiquetaPaciente(actual) != val.trim()) {
+                final actual =
+                    _buscarEnConsolidados(widget.pacienteSeleccionadoId!);
+                if (actual != null &&
+                    widget.etiquetaPaciente(actual) != val.trim()) {
                   widget.onSeleccionarPaciente(null, val);
                 }
               }
@@ -503,7 +571,8 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                   ? 'Paciente (Cargando pacientes...)*'
                   : 'Paciente (${listaPacientes.length} registrados) *',
               hintText: 'Escribe C.I. o nombre...',
-              prefixIcon: Icon(Icons.badge_outlined, color: tema.primary, size: 20),
+              prefixIcon:
+                  Icon(Icons.badge_outlined, color: tema.primary, size: 20),
               suffixIcon: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -518,14 +587,16 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                     ),
                   IconButton(
                     tooltip: 'Registrar paciente nuevo por C.I.',
-                    icon: Icon(Icons.person_add_alt_1, color: tema.primary, size: 20),
+                    icon: Icon(Icons.person_add_alt_1,
+                        color: tema.primary, size: 20),
                     onPressed: widget.onAbrirRegistroRapido,
                   ),
                 ],
               ),
               filled: true,
               fillColor: tema.surface,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
           );
         },
@@ -571,23 +642,31 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.medical_services_outlined, size: 17, color: tema.primary),
+                  Icon(Icons.medical_services_outlined,
+                      size: 17, color: tema.primary),
                   const SizedBox(width: 6),
                   Text(
                     'Servicios / Procedimientos Activos (selecciona uno o varios) *',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: tema.textPrimary),
                   ),
                 ],
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
                   color: tema.primary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   'Total estimado: \$${totalUsd.toStringAsFixed(2)}',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: tema.primary),
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.bold,
+                      color: tema.primary),
                 ),
               ),
             ],
@@ -599,15 +678,26 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
             children: widget.serviciosActivos.map((rawServ) {
               final serv = Map<String, dynamic>.from(rawServ as Map);
               final idServ = serv['id'] ?? serv['servicio_id'];
-              final nombreServ =
-                  (serv['nombre'] ?? serv['servicio_nombre'] ?? serv['titulo'] ?? 'Servicio').toString();
-              final precioRaw = serv['precio_usd'] ?? serv['precio'] ?? serv['monto'] ?? serv['tarifa'] ?? 0;
+              final nombreServ = (serv['nombre'] ??
+                      serv['servicio_nombre'] ??
+                      serv['titulo'] ??
+                      'Servicio')
+                  .toString();
+              final precioRaw = serv['precio_usd'] ??
+                  serv['precio'] ??
+                  serv['monto'] ??
+                  serv['tarifa'] ??
+                  0;
               final precio = double.tryParse(precioRaw.toString()) ?? 0.0;
               final estaSeleccionado = widget.serviciosSeleccionados.any(
                 (item) =>
                     (item['id'] ?? item['servicio_id']) == idServ &&
                     nombreServ ==
-                        (item['nombre'] ?? item['servicio_nombre'] ?? item['titulo'] ?? 'Servicio').toString(),
+                        (item['nombre'] ??
+                                item['servicio_nombre'] ??
+                                item['titulo'] ??
+                                'Servicio')
+                            .toString(),
               );
 
               return FilterChip(
@@ -615,9 +705,12 @@ class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedic
                 selectedColor: tema.primary,
                 checkmarkColor: Colors.white,
                 backgroundColor: tema.background,
-                side: BorderSide(color: estaSeleccionado ? tema.primary : tema.borderSoft),
+                side: BorderSide(
+                    color: estaSeleccionado ? tema.primary : tema.borderSoft),
                 label: Text(
-                  precio > 0 ? '$nombreServ (\$${precio.toStringAsFixed(2)})' : nombreServ,
+                  precio > 0
+                      ? '$nombreServ (\$${precio.toStringAsFixed(2)})'
+                      : nombreServ,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -640,7 +733,8 @@ class CitasModales {
     required int medicoId,
     required String consultaInicial,
     required void Function(String msg, {bool esError}) onNotificar,
-    required Future<void> Function(Map<String, dynamic> nuevoPaciente) onPacienteCreado,
+    required Future<void> Function(Map<String, dynamic> nuevoPaciente)
+        onPacienteCreado,
   }) async {
     final tema = AppThemeController.instance;
     final soloDigitos = consultaInicial.replaceAll(RegExp(r'[^0-9]'), '');
@@ -652,7 +746,9 @@ class CitasModales {
       text: soloTexto.isNotEmpty ? soloTexto.split(' ').first : '',
     );
     final apellidoCtrl = TextEditingController(
-      text: soloTexto.split(' ').length > 1 ? soloTexto.split(' ').sublist(1).join(' ') : '',
+      text: soloTexto.split(' ').length > 1
+          ? soloTexto.split(' ').sublist(1).join(' ')
+          : '',
     );
     final whatsappCtrl = TextEditingController();
     bool guardandoPac = false;
@@ -662,7 +758,8 @@ class CitasModales {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           backgroundColor: tema.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           title: Row(
             children: [
               Icon(Icons.person_add_alt_1, color: tema.primary),
@@ -670,7 +767,10 @@ class CitasModales {
               Expanded(
                 child: Text(
                   'Registrar Paciente Rápido',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                  style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: tema.textPrimary),
                 ),
               ),
             ],
@@ -689,10 +789,12 @@ class CitasModales {
                           labelText: 'Tipo',
                           filled: true,
                           fillColor: tema.background,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10)),
                         ),
                         items: const ['V', 'E', 'J', 'P']
-                            .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                            .map((t) =>
+                                DropdownMenuItem(value: t, child: Text(t)))
                             .toList(),
                         onChanged: (v) {
                           if (v != null) setModalState(() => tipoId = v);
@@ -709,7 +811,8 @@ class CitasModales {
                           hintText: 'Ej. 17146370',
                           filled: true,
                           fillColor: tema.background,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10)),
                         ),
                       ),
                     ),
@@ -723,7 +826,8 @@ class CitasModales {
                     labelText: 'Nombre *',
                     filled: true,
                     fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -734,7 +838,8 @@ class CitasModales {
                     labelText: 'Apellido *',
                     filled: true,
                     fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -746,7 +851,8 @@ class CitasModales {
                     hintText: 'Ej. +584121234567',
                     filled: true,
                     fillColor: tema.background,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
               ],
@@ -761,7 +867,8 @@ class CitasModales {
               style: ElevatedButton.styleFrom(
                 backgroundColor: tema.primary,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: guardandoPac
                   ? null
@@ -770,8 +877,13 @@ class CitasModales {
                       final nom = nombreCtrl.text.trim();
                       final ape = apellidoCtrl.text.trim();
                       final wa = whatsappCtrl.text.trim();
-                      if (ced.isEmpty || nom.isEmpty || ape.isEmpty || wa.isEmpty) {
-                        onNotificar('Completa cédula, nombre, apellido y WhatsApp', esError: true);
+                      if (ced.isEmpty ||
+                          nom.isEmpty ||
+                          ape.isEmpty ||
+                          wa.isEmpty) {
+                        onNotificar(
+                            'Completa cédula, nombre, apellido y WhatsApp',
+                            esError: true);
                         return;
                       }
 
@@ -800,14 +912,19 @@ class CitasModales {
                             ? Map<String, dynamic>.from(res['data'])
                             : <String, dynamic>{
                                 ...payloadPac,
-                                'user_id': res['user_id'] ?? res['paciente_id'] ?? res['id'] ?? 0,
+                                'user_id': res['user_id'] ??
+                                    res['paciente_id'] ??
+                                    res['id'] ??
+                                    0,
                               };
                         await onPacienteCreado(dataPac);
                         if (ctx.mounted) Navigator.pop(ctx);
                         onNotificar('Paciente registrado y seleccionado');
                       } else {
                         onNotificar(
-                          ((res is Map ? res['mensaje'] : null) ?? 'No se pudo registrar el paciente').toString(),
+                          ((res is Map ? res['mensaje'] : null) ??
+                                  'No se pudo registrar el paciente')
+                              .toString(),
                           esError: true,
                         );
                       }
@@ -816,10 +933,12 @@ class CitasModales {
                   ? const SizedBox(
                       width: 15,
                       height: 15,
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 2),
                     )
                   : const Icon(Icons.check, size: 17),
-              label: Text(guardandoPac ? 'Guardando...' : 'Guardar y Seleccionar'),
+              label:
+                  Text(guardandoPac ? 'Guardando...' : 'Guardar y Seleccionar'),
             ),
           ],
         ),
@@ -838,14 +957,25 @@ class CitasModales {
         '${datos['paciente_nombre'] ?? datos['nombre'] ?? ''} ${datos['paciente_apellido'] ?? datos['apellido'] ?? ''}'
             .trim();
     final tipoId = (datos['tipo_identificacion'] ?? 'V').toString().trim();
-    final cedula = (datos['cedula'] ?? datos['paciente_cedula'] ?? '').toString().trim();
-    final identificacion = cedula.isNotEmpty ? '$tipoId-$cedula' : 'No registrada';
+    final cedula =
+        (datos['cedula'] ?? datos['paciente_cedula'] ?? '').toString().trim();
+    final identificacion =
+        cedula.isNotEmpty ? '$tipoId-$cedula' : 'No registrada';
     final whatsapp = CitasHelpers.obtenerWhatsappPaciente(cita, pacientes);
-    final email = (datos['email'] ?? datos['correo'] ?? datos['paciente_email'] ?? 'No registrado').toString().trim();
+    final email = (datos['email'] ??
+            datos['correo'] ??
+            datos['paciente_email'] ??
+            'No registrado')
+        .toString()
+        .trim();
     final sexo = (datos['sexo'] ?? 'No especificado').toString().trim();
-    final fechaNac = CitasHelpers.formatearFechaVisible(datos['fecha_nacimiento']);
+    final fechaNac =
+        CitasHelpers.formatearFechaVisible(datos['fecha_nacimiento']);
     final direccion = (datos['direccion'] ?? 'No registrada').toString().trim();
-    final alergias = (datos['alergias'] ?? datos['alergias_severas'] ?? 'Ninguna registrada').toString().trim();
+    final alergias =
+        (datos['alergias'] ?? datos['alergias_severas'] ?? 'Ninguna registrada')
+            .toString()
+            .trim();
 
     showDialog(
       context: context,
@@ -859,7 +989,10 @@ class CitasModales {
             Expanded(
               child: Text(
                 'Datos Personales del Paciente',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    color: tema.textPrimary),
               ),
             ),
           ],
@@ -869,7 +1002,12 @@ class CitasModales {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _filaDetalle(tema, 'Nombre Completo:', nombre.isEmpty ? 'Paciente #${cita['paciente_id'] ?? ''}' : nombre),
+              _filaDetalle(
+                  tema,
+                  'Nombre Completo:',
+                  nombre.isEmpty
+                      ? 'Paciente #${cita['paciente_id'] ?? ''}'
+                      : nombre),
               _filaDetalle(tema, 'Identificación:', identificacion),
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -877,24 +1015,33 @@ class CitasModales {
                   children: [
                     Text(
                       'WhatsApp / Teléfono: ',
-                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                          color: tema.textPrimary),
                     ),
                     Flexible(
                       child: ContactoWhatsappChip(
                         telefono: whatsapp,
                         nombrePaciente: nombre,
-                        fechaCitaVisible: CitasHelpers.formatearFechaVisible(cita['fecha_cita']),
-                        horaCita: CitasHelpers.formatearHoraSinSegundos(cita['hora_cita']),
+                        fechaCitaVisible: CitasHelpers.formatearFechaVisible(
+                            cita['fecha_cita']),
+                        horaCita: CitasHelpers.formatearHoraSinSegundos(
+                            cita['hora_cita']),
                       ),
                     ),
                   ],
                 ),
               ),
-              _filaDetalle(tema, 'Correo Electrónico:', email.isEmpty ? 'No registrado' : email),
-              _filaDetalle(tema, 'Sexo:', sexo.isEmpty ? 'No especificado' : sexo),
+              _filaDetalle(tema, 'Correo Electrónico:',
+                  email.isEmpty ? 'No registrado' : email),
+              _filaDetalle(
+                  tema, 'Sexo:', sexo.isEmpty ? 'No especificado' : sexo),
               _filaDetalle(tema, 'Fecha de Nacimiento:', fechaNac),
-              _filaDetalle(tema, 'Dirección:', direccion.isEmpty ? 'No registrada' : direccion),
-              _filaDetalle(tema, 'Alergias:', alergias.isEmpty ? 'Ninguna registrada' : alergias),
+              _filaDetalle(tema, 'Dirección:',
+                  direccion.isEmpty ? 'No registrada' : direccion),
+              _filaDetalle(tema, 'Alergias:',
+                  alergias.isEmpty ? 'Ninguna registrada' : alergias),
             ],
           ),
         ),
@@ -903,7 +1050,8 @@ class CitasModales {
             style: ElevatedButton.styleFrom(
               backgroundColor: tema.primary,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
             ),
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cerrar'),
@@ -913,14 +1061,17 @@ class CitasModales {
     );
   }
 
-  static Widget _filaDetalle(AppThemeController tema, String etiqueta, String valor) {
+  static Widget _filaDetalle(
+      AppThemeController tema, String etiqueta, String valor) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: RichText(
         text: TextSpan(
           style: TextStyle(fontSize: 13.5, color: tema.textPrimary),
           children: [
-            TextSpan(text: '$etiqueta ', style: const TextStyle(fontWeight: FontWeight.bold)),
+            TextSpan(
+                text: '$etiqueta ',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
             TextSpan(text: valor, style: TextStyle(color: tema.textSecondary)),
           ],
         ),
@@ -951,14 +1102,18 @@ class CitasModales {
             Expanded(
               child: Text(
                 'Eliminar / Cancelar Cita',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    color: tema.textPrimary),
               ),
             ),
           ],
         ),
         content: Text(
           '¿Deseas eliminar y cancelar la cita de ${nombrePac.isEmpty ? 'este paciente' : nombrePac} programada para el $fechaVis a las $horaVis?\n\nEl cupo quedará libre nuevamente en tu calendario.',
-          style: TextStyle(fontSize: 13.5, color: tema.textSecondary, height: 1.4),
+          style:
+              TextStyle(fontSize: 13.5, color: tema.textSecondary, height: 1.4),
         ),
         actions: [
           TextButton(
@@ -969,11 +1124,13 @@ class CitasModales {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red.shade700,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9)),
             ),
             onPressed: () => Navigator.pop(ctx, true),
             icon: const Icon(Icons.delete_forever, size: 17),
-            label: const Text('Sí, Eliminar Cita', style: TextStyle(fontWeight: FontWeight.bold)),
+            label: const Text('Sí, Eliminar Cita',
+                style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -990,7 +1147,8 @@ class CitasModales {
     required bool Function(DateTime fecha) esOrdenLlegadaEnFecha,
     required bool Function(DateTime fecha) fechaEsAgendable,
     required DateTime Function(DateTime desde) proximaFechaHabilitada,
-    required Future<List<String>> Function(DateTime fecha, {int? excluirCitaId}) obtenerBloquesDisponibles,
+    required Future<List<String>> Function(DateTime fecha, {int? excluirCitaId})
+        obtenerBloquesDisponibles,
     required Future<void> Function({
       required Map<String, dynamic> citaOriginal,
       required String nuevaFechaIso,
@@ -1001,30 +1159,41 @@ class CitasModales {
     }) onGuardarCambios,
   }) async {
     final tema = AppThemeController.instance;
-    final citaId = int.tryParse((cita['id'] ?? cita['cita_id'] ?? '0').toString()) ?? 0;
+    final citaId =
+        int.tryParse((cita['id'] ?? cita['cita_id'] ?? '0').toString()) ?? 0;
     final nombrePac =
         '${cita['paciente_nombre'] ?? cita['nombre'] ?? ''} ${cita['paciente_apellido'] ?? cita['apellido'] ?? ''}'
             .trim();
-    final estadoActual = CitasHelpers.normalizarEstado(cita['estado_cita'] ?? cita['estado']);
+    final estadoActual =
+        CitasHelpers.normalizarEstado(cita['estado_cita'] ?? cita['estado']);
 
-    final rawFecha = (cita['fecha_cita'] ?? '').toString().trim().split(' ').first;
-    DateTime fechaEdit = DateTime.tryParse(rawFecha) ?? proximaFechaHabilitada(DateTime.now());
+    final rawFecha =
+        (cita['fecha_cita'] ?? '').toString().trim().split(' ').first;
+    DateTime fechaEdit =
+        DateTime.tryParse(rawFecha) ?? proximaFechaHabilitada(DateTime.now());
     fechaEdit = DateTime(fechaEdit.year, fechaEdit.month, fechaEdit.day);
 
-    final horaOriginal = CitasHelpers.formatearHoraSinSegundos(cita['hora_cita']);
+    final horaOriginal =
+        CitasHelpers.formatearHoraSinSegundos(cita['hora_cita']);
     String? horaEdit = horaOriginal != '-' ? horaOriginal : null;
 
-    final procOriginal = CitasHelpers.obtenerTextoProcedimientoCita(cita, serviciosMedico);
+    final procOriginal =
+        CitasHelpers.obtenerTextoProcedimientoCita(cita, serviciosMedico);
     final procEditCtrl = TextEditingController(text: procOriginal);
     final montoOriginal = CitasHelpers.obtenerMontoNumericoUsd(cita);
-    final montoEditCtrl = TextEditingController(text: montoOriginal > 0 ? montoOriginal.toStringAsFixed(2) : '');
+    final montoEditCtrl = TextEditingController(
+        text: montoOriginal > 0 ? montoOriginal.toStringAsFixed(2) : '');
 
-    final List> serviciosEditSeleccionados = [];
+    final List<Map<String, dynamic>> serviciosEditSeleccionados = [];
     if (serviciosActivos.isNotEmpty) {
-      final partesProc = procOriginal.split('+').map((e) => e.trim().toLowerCase()).toList();
+      final partesProc =
+          procOriginal.split('+').map((e) => e.trim().toLowerCase()).toList();
       for (final rawS in serviciosActivos) {
-        final s = Map<String, dynamic>.from(rawS as Map<String, dynamic>);
-        final nom = (s['nombre'] ?? s['servicio_nombre'] ?? s['titulo'] ?? '').toString().trim().toLowerCase();
+        final s = Map<String, dynamic>.from(rawS as Map);
+        final nom = (s['nombre'] ?? s['servicio_nombre'] ?? s['titulo'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
         if (nom.isNotEmpty && partesProc.contains(nom)) {
           serviciosEditSeleccionados.add(s);
         }
@@ -1041,7 +1210,8 @@ class CitasModales {
         !esOrdenLlegadaEnFecha(fechaEdit)) {
       bloquesEdit = [horaEdit, ...bloquesEdit];
     }
-    if ((horaEdit == null || !bloquesEdit.contains(horaEdit)) && bloquesEdit.isNotEmpty) {
+    if ((horaEdit == null || !bloquesEdit.contains(horaEdit)) &&
+        bloquesEdit.isNotEmpty) {
       horaEdit = bloquesEdit.first;
     }
 
@@ -1056,14 +1226,20 @@ class CitasModales {
         builder: (ctx, setModalState) {
           final diaHabilitado = medicoLaboraEnFecha(fechaEdit);
           final esOrdenLlegada = esOrdenLlegadaEnFecha(fechaEdit);
-          final totalServiciosEdit = serviciosEditSeleccionados.fold<double>(0.0, (acc, s) {
-            final raw = s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
+          final totalServiciosEdit =
+              serviciosEditSeleccionados.fold<double>(0.0, (acc, s) {
+            final raw = s['precio_usd'] ??
+                s['precio'] ??
+                s['monto'] ??
+                s['tarifa'] ??
+                0;
             return acc + (double.tryParse(raw.toString()) ?? 0.0);
           });
 
           return AlertDialog(
             backgroundColor: tema.surface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             title: Row(
               children: [
                 Icon(Icons.edit_calendar_outlined, color: tema.primary),
@@ -1074,11 +1250,19 @@ class CitasModales {
                     children: [
                       Text(
                         'Modificar / Reprogramar Cita',
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                        style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                            color: tema.textPrimary),
                       ),
                       Text(
-                        nombrePac.isEmpty ? 'Paciente #${cita['paciente_id'] ?? ''}' : nombrePac,
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: tema.textSecondary),
+                        nombrePac.isEmpty
+                            ? 'Paciente #${cita['paciente_id'] ?? ''}'
+                            : nombrePac,
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: tema.textSecondary),
                       ),
                     ],
                   ),
@@ -1094,7 +1278,10 @@ class CitasModales {
                   children: [
                     Text(
                       'Fecha de la cita *',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                          color: tema.textPrimary),
                     ),
                     const SizedBox(height: 6),
                     SizedBox(
@@ -1103,13 +1290,19 @@ class CitasModales {
                         style: OutlinedButton.styleFrom(
                           backgroundColor: tema.background,
                           foregroundColor: tema.textPrimary,
-                          side: BorderSide(color: tema.primary.withValues(alpha: 0.5)),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          side: BorderSide(
+                              color: tema.primary.withValues(alpha: 0.5)),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 14),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
                         ),
                         onPressed: () async {
-                          final hoy = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
-                          final inicial = fechaEdit.isBefore(hoy) ? proximaFechaHabilitada(hoy) : fechaEdit;
+                          final hoy = DateTime(DateTime.now().year,
+                              DateTime.now().month, DateTime.now().day);
+                          final inicial = fechaEdit.isBefore(hoy)
+                              ? proximaFechaHabilitada(hoy)
+                              : fechaEdit;
                           final picked = await showDatePicker(
                             context: ctx,
                             locale: const Locale('es', 'ES'),
@@ -1117,7 +1310,8 @@ class CitasModales {
                             firstDate: hoy,
                             lastDate: hoy.add(const Duration(days: 365)),
                             selectableDayPredicate: (DateTime day) {
-                              if (CitasHelpers.formatearFechaIso(day) == rawFecha) return true;
+                              if (CitasHelpers.formatearFechaIso(day) ==
+                                  rawFecha) return true;
                               return fechaEsAgendable(day);
                             },
                           );
@@ -1130,7 +1324,8 @@ class CitasModales {
                             picked,
                             excluirCitaId: citaId,
                           );
-                          if (CitasHelpers.formatearFechaIso(picked) == rawFecha &&
+                          if (CitasHelpers.formatearFechaIso(picked) ==
+                                  rawFecha &&
                               horaOriginal != '-' &&
                               !nuevosBloques.contains(horaOriginal) &&
                               !esOrdenLlegadaEnFecha(picked)) {
@@ -1139,11 +1334,14 @@ class CitasModales {
                           if (!ctx.mounted) return;
                           setModalState(() {
                             bloquesEdit = nuevosBloques;
-                            horaEdit = nuevosBloques.isNotEmpty ? nuevosBloques.first : null;
+                            horaEdit = nuevosBloques.isNotEmpty
+                                ? nuevosBloques.first
+                                : null;
                             cargandoBloquesModal = false;
                           });
                         },
-                        icon: Icon(Icons.calendar_today, size: 17, color: tema.primary),
+                        icon: Icon(Icons.calendar_today,
+                            size: 17, color: tema.primary),
                         label: Text(
                           'Fecha seleccionada: ${CitasHelpers.formatearFechaVisible(fechaEdit)}',
                           style: const TextStyle(fontWeight: FontWeight.w700),
@@ -1153,13 +1351,17 @@ class CitasModales {
                     const SizedBox(height: 14),
                     Text(
                       'Horario / Turno *',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                          color: tema.textPrimary),
                     ),
                     const SizedBox(height: 6),
                     if (cargandoBloquesModal)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 10),
-                        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                        child: Center(
+                            child: CircularProgressIndicator(strokeWidth: 2)),
                       )
                     else if (!diaHabilitado)
                       Container(
@@ -1172,7 +1374,10 @@ class CitasModales {
                         ),
                         child: Text(
                           'Día no laboral · Elige otra fecha',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.red.shade800),
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.red.shade800),
                         ),
                       )
                     else if (esOrdenLlegada)
@@ -1186,20 +1391,27 @@ class CitasModales {
                         ),
                         child: Text(
                           'Modalidad por orden de llegada (hora base: ${horaEdit ?? '08:00'})',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: tema.primary),
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: tema.primary),
                         ),
                       )
                     else if (bloquesEdit.isNotEmpty)
                       DropdownButtonFormField<String>(
-                        initialValue: bloquesEdit.contains(horaEdit) ? horaEdit : bloquesEdit.first,
+                        initialValue: bloquesEdit.contains(horaEdit)
+                            ? horaEdit
+                            : bloquesEdit.first,
                         isExpanded: true,
                         decoration: InputDecoration(
                           filled: true,
                           fillColor: tema.background,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10)),
                         ),
                         items: bloquesEdit
-                            .map((b) => DropdownMenuItem<String>(value: b, child: Text(b)))
+                            .map((b) => DropdownMenuItem<String>(
+                                value: b, child: Text(b)))
                             .toList(),
                         onChanged: (val) {
                           if (val != null) setModalState(() => horaEdit = val);
@@ -1216,7 +1428,10 @@ class CitasModales {
                         ),
                         child: Text(
                           'Sin bloques disponibles en esta fecha',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.orange.shade900),
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.orange.shade900),
                         ),
                       ),
                     const SizedBox(height: 14),
@@ -1226,12 +1441,18 @@ class CitasModales {
                         children: [
                           Text(
                             'Servicios / Procedimientos',
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: tema.textPrimary),
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: tema.textPrimary),
                           ),
                           if (totalServiciosEdit > 0)
                             Text(
                               'Total: \$${totalServiciosEdit.toStringAsFixed(2)}',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tema.primary),
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: tema.primary),
                             ),
                         ],
                       ),
@@ -1240,16 +1461,28 @@ class CitasModales {
                         spacing: 6,
                         runSpacing: 6,
                         children: serviciosActivos.map((rawServ) {
-                          final serv = Map<String, dynamic>.from(rawServ as Map);
+                          final serv =
+                              Map<String, dynamic>.from(rawServ as Map);
                           final idServ = serv['id'] ?? serv['servicio_id'];
-                          final nombreServ =
-                              (serv['nombre'] ?? serv['servicio_nombre'] ?? serv['titulo'] ?? 'Servicio').toString();
-                          final precioRaw = serv['precio_usd'] ?? serv['precio'] ?? serv['monto'] ?? serv['tarifa'] ?? 0;
-                          final precio = double.tryParse(precioRaw.toString()) ?? 0.0;
+                          final nombreServ = (serv['nombre'] ??
+                                  serv['servicio_nombre'] ??
+                                  serv['titulo'] ??
+                                  'Servicio')
+                              .toString();
+                          final precioRaw = serv['precio_usd'] ??
+                              serv['precio'] ??
+                              serv['monto'] ??
+                              serv['tarifa'] ??
+                              0;
+                          final precio =
+                              double.tryParse(precioRaw.toString()) ?? 0.0;
                           final sel = serviciosEditSeleccionados.any(
                             (item) =>
                                 (item['id'] ?? item['servicio_id']) == idServ &&
-                                (item['nombre'] ?? item['servicio_nombre'] ?? item['titulo'] ?? 'Servicio')
+                                (item['nombre'] ??
+                                            item['servicio_nombre'] ??
+                                            item['titulo'] ??
+                                            'Servicio')
                                         .toString() ==
                                     nombreServ,
                           );
@@ -1260,7 +1493,9 @@ class CitasModales {
                             checkmarkColor: Colors.white,
                             backgroundColor: tema.background,
                             label: Text(
-                              precio > 0 ? '$nombreServ (\$${precio.toStringAsFixed(2)})' : nombreServ,
+                              precio > 0
+                                  ? '$nombreServ (\$${precio.toStringAsFixed(2)})'
+                                  : nombreServ,
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
@@ -1274,24 +1509,38 @@ class CitasModales {
                                 } else {
                                   serviciosEditSeleccionados.removeWhere(
                                     (item) =>
-                                        (item['id'] ?? item['servicio_id']) == idServ &&
-                                        (item['nombre'] ?? item['servicio_nombre'] ?? item['titulo'] ?? 'Servicio')
+                                        (item['id'] ?? item['servicio_id']) ==
+                                            idServ &&
+                                        (item['nombre'] ??
+                                                    item['servicio_nombre'] ??
+                                                    item['titulo'] ??
+                                                    'Servicio')
                                                 .toString() ==
                                             nombreServ,
                                   );
                                 }
                                 if (serviciosEditSeleccionados.isNotEmpty) {
                                   procEditCtrl.text = serviciosEditSeleccionados
-                                      .map((e) => (e['nombre'] ?? e['servicio_nombre'] ?? e['titulo'] ?? '')
+                                      .map((e) => (e['nombre'] ??
+                                              e['servicio_nombre'] ??
+                                              e['titulo'] ??
+                                              '')
                                           .toString()
                                           .trim())
                                       .where((n) => n.isNotEmpty)
                                       .join(' + ');
-                                  final nuevoTot = serviciosEditSeleccionados.fold<double>(0.0, (acc, e) {
-                                    final r = e['precio_usd'] ?? e['precio'] ?? e['monto'] ?? e['tarifa'] ?? 0;
-                                    return acc + (double.tryParse(r.toString()) ?? 0.0);
+                                  final nuevoTot = serviciosEditSeleccionados
+                                      .fold<double>(0.0, (acc, e) {
+                                    final r = e['precio_usd'] ??
+                                        e['precio'] ??
+                                        e['monto'] ??
+                                        e['tarifa'] ??
+                                        0;
+                                    return acc +
+                                        (double.tryParse(r.toString()) ?? 0.0);
                                   });
-                                  montoEditCtrl.text = nuevoTot.toStringAsFixed(2);
+                                  montoEditCtrl.text =
+                                      nuevoTot.toStringAsFixed(2);
                                 }
                               });
                             },
@@ -1306,19 +1555,22 @@ class CitasModales {
                         labelText: 'Detalle de Procedimiento / Consulta',
                         filled: true,
                         fillColor: tema.background,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: montoEditCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
                       decoration: InputDecoration(
                         labelText: 'Monto Estimado (USD)',
                         prefixText: '\$ ',
                         filled: true,
                         fillColor: tema.background,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10)),
                       ),
                     ),
                   ],
@@ -1334,17 +1586,27 @@ class CitasModales {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: tema.primary,
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
                 ),
-                onPressed: (guardandoEdicion || !diaHabilitado || (!esOrdenLlegada && bloquesEdit.isEmpty))
+                onPressed: (guardandoEdicion ||
+                        !diaHabilitado ||
+                        (!esOrdenLlegada && bloquesEdit.isEmpty))
                     ? null
                     : () async {
-                        final nuevaFechaIso = CitasHelpers.formatearFechaIso(fechaEdit);
+                        final nuevaFechaIso =
+                            CitasHelpers.formatearFechaIso(fechaEdit);
                         final nuevaHora = (horaEdit ?? '08:00').trim();
-                        final nuevoProc =
-                            procEditCtrl.text.trim().isEmpty ? 'Consulta Médica' : procEditCtrl.text.trim();
-                        final nuevoMonto = double.tryParse(montoEditCtrl.text.trim()) ?? montoOriginal;
-                        final nuevoEstado = estadoActual.toLowerCase() == 'cancelada' ? 'Reservada' : estadoActual;
+                        final nuevoProc = procEditCtrl.text.trim().isEmpty
+                            ? 'Consulta Médica'
+                            : procEditCtrl.text.trim();
+                        final nuevoMonto =
+                            double.tryParse(montoEditCtrl.text.trim()) ??
+                                montoOriginal;
+                        final nuevoEstado =
+                            estadoActual.toLowerCase() == 'cancelada'
+                                ? 'Reservada'
+                                : estadoActual;
 
                         setModalState(() => guardandoEdicion = true);
                         await onGuardarCambios(
@@ -1361,10 +1623,12 @@ class CitasModales {
                     ? const SizedBox(
                         width: 15,
                         height: 15,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2),
                       )
                     : const Icon(Icons.save_outlined, size: 17),
-                label: Text(guardandoEdicion ? 'Guardando...' : 'Guardar Cambios'),
+                label:
+                    Text(guardandoEdicion ? 'Guardando...' : 'Guardar Cambios'),
               ),
             ],
           );
