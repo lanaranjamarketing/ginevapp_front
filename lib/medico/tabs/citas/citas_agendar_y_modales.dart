@@ -3,8 +3,9 @@ import '../../../core/api_service.dart';
 import '../../../core/theme_service.dart';
 import 'citas_helpers.dart';
 
-class FormularioAgendarCitaMedico extends StatelessWidget {
+class FormularioAgendarCitaMedico extends StatefulWidget {
   final bool esEscritorio;
+  final int? medicoId;
   final List<dynamic> pacientes;
   final int? pacienteSeleccionadoId;
   final TextEditingController pacienteBusquedaFormCtrl;
@@ -37,6 +38,7 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
   const FormularioAgendarCitaMedico({
     super.key,
     required this.esEscritorio,
+    this.medicoId,
     required this.pacientes,
     required this.pacienteSeleccionadoId,
     required this.pacienteBusquedaFormCtrl,
@@ -65,9 +67,120 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
     required this.onCerrarFormulario,
   });
 
+  @override
+  State<FormularioAgendarCitaMedico> createState() => _FormularioAgendarCitaMedicoState();
+}
+
+class _FormularioAgendarCitaMedicoState extends State<FormularioAgendarCitaMedico> {
+  List> _pacientesRemotos = [];
+  bool _cargandoPacientes = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarTodosPacientesMedico();
+  }
+
+  @override
+  void didUpdateWidget(covariant FormularioAgendarCitaMedico oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.medicoId != widget.medicoId ||
+        oldWidget.pacientes.length != widget.pacientes.length) {
+      _cargarTodosPacientesMedico();
+    }
+  }
+
+  int _resolverMedicoId() {
+    if (widget.medicoId != null && widget.medicoId! > 0) {
+      return widget.medicoId!;
+    }
+    for (final raw in widget.pacientes) {
+      if (raw is Map) {
+        final mid = int.tryParse((raw['medico_id'] ?? '0').toString()) ?? 0;
+        if (mid > 0) return mid;
+      }
+    }
+    return 0;
+  }
+
+  Future<void> _cargarTodosPacientesMedico() async {
+    final mid = _resolverMedicoId();
+    if (mid <= 0) return;
+
+    if (mounted) setState(() => _cargandoPacientes = true);
+    try {
+      final res = await ApiService.obtenerPacientesMedico(medicoId: mid);
+      final extraidos = >[];
+
+      if (res is List) {
+        for (final item in res) {
+          if (item is Map) extraidos.add(Map<String, dynamic>.from(item));
+        }
+      } else if (res is Map) {
+        final rawList = res['data'] ?? res['pacientes'];
+        if (rawList is List) {
+          for (final item in rawList) {
+            if (item is Map) extraidos.add(Map<String, dynamic>.from(item));
+          }
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        if (extraidos.isNotEmpty) {
+          _pacientesRemotos = extraidos;
+        }
+        _cargandoPacientes = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _cargandoPacientes = false);
+    }
+  }
+
+  List> get _pacientesConsolidados {
+    final mapa = <String, Map<String, dynamic>>{};
+
+    void agregar(dynamic raw) {
+      if (raw is! Map) return;
+      final item = Map<String, dynamic>.from(raw);
+      final idStr = (item['user_id'] ?? item['paciente_id'] ?? item['id'] ?? '').toString().trim();
+      final cedStr = (item['cedula'] ?? '').toString().trim();
+      final clave = idStr.isNotEmpty && idStr != '0'
+          ? 'id_$idStr'
+          : (cedStr.isNotEmpty ? 'ci_$cedStr' : 'hash_${item.hashCode}');
+      mapa[clave] = item;
+    }
+
+    for (final p in widget.pacientes) {
+      agregar(p);
+    }
+    for (final p in _pacientesRemotos) {
+      agregar(p);
+    }
+
+    final lista = mapa.values.toList();
+    lista.sort((a, b) {
+      final apeA = '${a['apellido'] ?? ''} ${a['nombre'] ?? ''}'.trim().toLowerCase();
+      final apeB = '${b['apellido'] ?? ''} ${b['nombre'] ?? ''}'.trim().toLowerCase();
+      return apeA.compareTo(apeB);
+    });
+    return lista;
+  }
+
+  Map<String, dynamic>? _buscarEnConsolidados(int id) {
+    final desdePadre = widget.buscarPacientePorId(id);
+    if (desdePadre != null) return desdePadre;
+
+    for (final p in _pacientesConsolidados) {
+      final pid = int.tryParse((p['user_id'] ?? p['paciente_id'] ?? p['id'] ?? '0').toString()) ?? 0;
+      if (pid == id) return p;
+    }
+    return null;
+  }
+
   double get _montoTotalSeleccionado {
     double total = 0.0;
-    for (final s in serviciosSeleccionados) {
+    for (final s in widget.serviciosSeleccionados) {
       final raw = s['precio_usd'] ?? s['precio'] ?? s['monto'] ?? s['tarifa'] ?? 0;
       total += double.tryParse(raw.toString()) ?? 0.0;
     }
@@ -77,11 +190,12 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tema = AppThemeController.instance;
-    final diaHabilitado = medicoLaboraEnFecha(fechaNuevaCita);
-    final esOrdenLlegada = esOrdenLlegadaEnFecha(fechaNuevaCita);
-    final cuposLibres = cuposDisponiblesEnFecha(fechaNuevaCita);
-    final cuposTotales = cuposTotalesEnFecha(fechaNuevaCita);
-    final registradasHoy = citasRegistradasEnFecha(fechaNuevaCita);
+    final diaHabilitado = widget.medicoLaboraEnFecha(widget.fechaNuevaCita);
+    final esOrdenLlegada = widget.esOrdenLlegadaEnFecha(widget.fechaNuevaCita);
+    final cuposLibres = widget.cuposDisponiblesEnFecha(widget.fechaNuevaCita);
+    final cuposTotales = widget.cuposTotalesEnFecha(widget.fechaNuevaCita);
+    final registradasHoy = widget.citasRegistradasEnFecha(widget.fechaNuevaCita);
+    final pacientesTotales = _pacientesConsolidados;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -115,16 +229,16 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
-                    onPressed: onAbrirRegistroRapido,
+                    onPressed: widget.onAbrirRegistroRapido,
                     icon: const Icon(Icons.person_add_alt_1, size: 16),
                     label: const Text(
                       'Nuevo Paciente (C.I.)',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
                     ),
                   ),
-                  if (pacientes.isEmpty && onIrAMisPacientes != null)
+                  if (pacientesTotales.isEmpty && widget.onIrAMisPacientes != null)
                     TextButton.icon(
-                      onPressed: onIrAMisPacientes,
+                      onPressed: widget.onIrAMisPacientes,
                       icon: const Icon(Icons.groups_outlined, size: 17),
                       label: const Text('Ir a Mis Pacientes'),
                     ),
@@ -138,9 +252,9 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
             runSpacing: 12,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              _construirBuscadorPaciente(tema),
+              _construirBuscadorPaciente(tema, pacientesTotales),
               SizedBox(
-                width: esEscritorio ? 225 : double.infinity,
+                width: widget.esEscritorio ? 225 : double.infinity,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     backgroundColor: tema.surface,
@@ -149,15 +263,15 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
-                  onPressed: onSeleccionarFecha,
+                  onPressed: widget.onSeleccionarFecha,
                   icon: Icon(Icons.calendar_today, size: 17, color: tema.primary),
                   label: Text(
-                    'Fecha: ${CitasHelpers.formatearFechaVisible(fechaNuevaCita)}',
+                    'Fecha: ${CitasHelpers.formatearFechaVisible(widget.fechaNuevaCita)}',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
-              if (cargandoHorarios)
+              if (widget.cargandoHorarios)
                 const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
               else if (!diaHabilitado)
                 Container(
@@ -191,22 +305,22 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                     ),
                   ),
                 )
-              else if (bloquesDisponibles.isNotEmpty)
+              else if (widget.bloquesDisponibles.isNotEmpty)
                 SizedBox(
-                  width: esEscritorio ? 195 : double.infinity,
+                  width: widget.esEscritorio ? 195 : double.infinity,
                   child: DropdownButtonFormField<String>(
-                    initialValue: bloqueSeleccionado,
+                    initialValue: widget.bloqueSeleccionado,
                     isExpanded: true,
                     decoration: InputDecoration(
-                      labelText: 'Horario (${bloquesDisponibles.length} disp.) *',
+                      labelText: 'Horario (${widget.bloquesDisponibles.length} disp.) *',
                       filled: true,
                       fillColor: tema.surface,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
-                    items: bloquesDisponibles
+                    items: widget.bloquesDisponibles
                         .map((b) => DropdownMenuItem<String>(value: b.toString(), child: Text(b.toString())))
                         .toList(),
-                    onChanged: onCambiarBloque,
+                    onChanged: widget.onCambiarBloque,
                   ),
                 )
               else
@@ -238,13 +352,13 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                onPressed: (guardandoCita ||
+                onPressed: (widget.guardandoCita ||
                         !diaHabilitado ||
                         cuposLibres <= 0 ||
-                        (!esOrdenLlegada && bloquesDisponibles.isEmpty))
+                        (!esOrdenLlegada && widget.bloquesDisponibles.isEmpty))
                     ? null
-                    : onConfirmarCita,
-                icon: guardandoCita
+                    : widget.onConfirmarCita,
+                icon: widget.guardandoCita
                     ? const SizedBox(
                         width: 16,
                         height: 16,
@@ -252,7 +366,7 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                       )
                     : const Icon(Icons.check_circle_outline, size: 18),
                 label: Text(
-                  guardandoCita ? 'Guardando...' : 'Confirmar Cita',
+                  widget.guardandoCita ? 'Guardando...' : 'Confirmar Cita',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
@@ -261,7 +375,7 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                onPressed: onCerrarFormulario,
+                onPressed: widget.onCerrarFormulario,
                 child: const Text('Cancelar'),
               ),
             ],
@@ -271,37 +385,50 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
     );
   }
 
-  Widget _construirBuscadorPaciente(AppThemeController tema) {
-    final listaPacientes = pacientes
-        .whereType<Map<String, dynamic>>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
-
+  Widget _construirBuscadorPaciente(
+    AppThemeController tema,
+    List> listaPacientes,
+  ) {
     return SizedBox(
-      width: esEscritorio ? 360 : double.infinity,
-      child: Autocomplete<Map<String, dynamic>>(
-        initialValue: TextEditingValue(text: pacienteBusquedaFormCtrl.text),
-        displayStringForOption: etiquetaPaciente,
+      width: widget.esEscritorio ? 360 : double.infinity,
+      child: Autocomplete>(
+        initialValue: TextEditingValue(text: widget.pacienteBusquedaFormCtrl.text),
+        displayStringForOption: widget.etiquetaPaciente,
         optionsBuilder: (TextEditingValue textEditingValue) {
           final raw = textEditingValue.text.trim().toLowerCase();
           final digitsOnly = raw.replaceAll(RegExp(r'[^0-9]'), '');
           if (raw.isEmpty) {
-            return listaPacientes.take(20);
+            return listaPacientes;
           }
           return listaPacientes.where((p) {
-            final nombre = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.toLowerCase();
+            final nombreCompleto =
+                '${p['nombre'] ?? ''} ${p['segundo_nombre'] ?? ''} ${p['apellido'] ?? ''} ${p['segundo_apellido'] ?? ''}'
+                    .replaceAll(RegExp(r'\s+'), ' ')
+                    .trim()
+                    .toLowerCase();
+            final tipoId = (p['tipo_identificacion'] ?? 'V').toString().toLowerCase();
             final ced = (p['cedula'] ?? '').toString().toLowerCase();
+            final cedConTipo = '$tipoId-$ced';
             final cedDigits = ced.replaceAll(RegExp(r'[^0-9]'), '');
             final wa = (p['whatsapp'] ?? p['telefono'] ?? '').toString().toLowerCase();
-            return nombre.contains(raw) ||
+
+            return nombreCompleto.contains(raw) ||
                 ced.contains(raw) ||
+                cedConTipo.contains(raw) ||
                 wa.contains(raw) ||
                 (digitsOnly.isNotEmpty && cedDigits.contains(digitsOnly));
           });
         },
         onSelected: (Map<String, dynamic> seleccionado) {
-          final id = int.tryParse((seleccionado['user_id'] ?? seleccionado['id'] ?? '0').toString()) ?? 0;
-          onSeleccionarPaciente(id > 0 ? id : null, etiquetaPaciente(seleccionado));
+          final id = int.tryParse(
+                (seleccionado['user_id'] ??
+                        seleccionado['paciente_id'] ??
+                        seleccionado['id'] ??
+                        '0')
+                    .toString(),
+              ) ??
+              0;
+          widget.onSeleccionarPaciente(id > 0 ? id : null, widget.etiquetaPaciente(seleccionado));
         },
         optionsViewBuilder: (context, onSelected, options) {
           return Align(
@@ -312,8 +439,8 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
               color: tema.surface,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: 230,
-                  maxWidth: esEscritorio ? 360 : MediaQuery.of(context).size.width - 72,
+                  maxHeight: 260,
+                  maxWidth: widget.esEscritorio ? 360 : MediaQuery.of(context).size.width - 72,
                 ),
                 child: ListView.separated(
                   padding: const EdgeInsets.symmetric(vertical: 6),
@@ -322,7 +449,10 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                   separatorBuilder: (_, __) => Divider(height: 1, color: tema.borderSoft),
                   itemBuilder: (ctx, index) {
                     final opt = options.elementAt(index);
-                    final nombre = '${opt['nombre'] ?? ''} ${opt['apellido'] ?? ''}'.trim();
+                    final nombre =
+                        '${opt['nombre'] ?? ''} ${opt['segundo_nombre'] ?? ''} ${opt['apellido'] ?? ''} ${opt['segundo_apellido'] ?? ''}'
+                            .replaceAll(RegExp(r'\s+'), ' ')
+                            .trim();
                     final tipoId = (opt['tipo_identificacion'] ?? 'V').toString().trim();
                     final ced = (opt['cedula'] ?? '').toString().trim();
                     final wa = (opt['whatsapp'] ?? opt['telefono'] ?? '').toString().trim();
@@ -353,23 +483,25 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
           );
         },
         fieldViewBuilder: (context, textController, focusNode, onFieldSubmitted) {
-          if (pacienteBusquedaFormCtrl.text.isNotEmpty && textController.text.isEmpty) {
-            textController.text = pacienteBusquedaFormCtrl.text;
+          if (widget.pacienteBusquedaFormCtrl.text.isNotEmpty && textController.text.isEmpty) {
+            textController.text = widget.pacienteBusquedaFormCtrl.text;
           }
           return TextField(
             controller: textController,
             focusNode: focusNode,
             onChanged: (val) {
-              pacienteBusquedaFormCtrl.text = val;
-              if (pacienteSeleccionadoId != null) {
-                final actual = buscarPacientePorId(pacienteSeleccionadoId!);
-                if (actual != null && etiquetaPaciente(actual) != val.trim()) {
-                  onSeleccionarPaciente(null, val);
+              widget.pacienteBusquedaFormCtrl.text = val;
+              if (widget.pacienteSeleccionadoId != null) {
+                final actual = _buscarEnConsolidados(widget.pacienteSeleccionadoId!);
+                if (actual != null && widget.etiquetaPaciente(actual) != val.trim()) {
+                  widget.onSeleccionarPaciente(null, val);
                 }
               }
             },
             decoration: InputDecoration(
-              labelText: 'Paciente (Buscar por C.I., Nombre o WhatsApp) *',
+              labelText: _cargandoPacientes
+                  ? 'Paciente (Cargando pacientes...)*'
+                  : 'Paciente (${listaPacientes.length} registrados) *',
               hintText: 'Escribe C.I. o nombre...',
               prefixIcon: Icon(Icons.badge_outlined, color: tema.primary, size: 20),
               suffixIcon: Row(
@@ -381,13 +513,13 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                       icon: const Icon(Icons.clear, size: 17),
                       onPressed: () {
                         textController.clear();
-                        onSeleccionarPaciente(null, '');
+                        widget.onSeleccionarPaciente(null, '');
                       },
                     ),
                   IconButton(
                     tooltip: 'Registrar paciente nuevo por C.I.',
                     icon: Icon(Icons.person_add_alt_1, color: tema.primary, size: 20),
-                    onPressed: onAbrirRegistroRapido,
+                    onPressed: widget.onAbrirRegistroRapido,
                   ),
                 ],
               ),
@@ -402,11 +534,11 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
   }
 
   Widget _construirSelectorServicios(AppThemeController tema) {
-    if (serviciosActivos.isEmpty) {
+    if (widget.serviciosActivos.isEmpty) {
       return SizedBox(
-        width: esEscritorio ? 270 : double.infinity,
+        width: widget.esEscritorio ? 270 : double.infinity,
         child: TextField(
-          controller: procedimientoCtrl,
+          controller: widget.procedimientoCtrl,
           decoration: InputDecoration(
             labelText: 'Consulta / Procedimiento',
             filled: true,
@@ -464,17 +596,18 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: serviciosActivos.map((rawServ) {
+            children: widget.serviciosActivos.map((rawServ) {
               final serv = Map<String, dynamic>.from(rawServ as Map);
               final idServ = serv['id'] ?? serv['servicio_id'];
               final nombreServ =
                   (serv['nombre'] ?? serv['servicio_nombre'] ?? serv['titulo'] ?? 'Servicio').toString();
               final precioRaw = serv['precio_usd'] ?? serv['precio'] ?? serv['monto'] ?? serv['tarifa'] ?? 0;
               final precio = double.tryParse(precioRaw.toString()) ?? 0.0;
-              final estaSeleccionado = serviciosSeleccionados.any(
+              final estaSeleccionado = widget.serviciosSeleccionados.any(
                 (item) =>
                     (item['id'] ?? item['servicio_id']) == idServ &&
-                    nombreServ == (item['nombre'] ?? item['servicio_nombre'] ?? item['titulo'] ?? 'Servicio').toString(),
+                    nombreServ ==
+                        (item['nombre'] ?? item['servicio_nombre'] ?? item['titulo'] ?? 'Servicio').toString(),
               );
 
               return FilterChip(
@@ -491,7 +624,7 @@ class FormularioAgendarCitaMedico extends StatelessWidget {
                     color: estaSeleccionado ? Colors.white : tema.textPrimary,
                   ),
                 ),
-                onSelected: (sel) => onToggleServicio(serv, sel),
+                onSelected: (sel) => widget.onToggleServicio(serv, sel),
               );
             }).toList(),
           ),
@@ -886,7 +1019,7 @@ class CitasModales {
     final montoOriginal = CitasHelpers.obtenerMontoNumericoUsd(cita);
     final montoEditCtrl = TextEditingController(text: montoOriginal > 0 ? montoOriginal.toStringAsFixed(2) : '');
 
-    final List<Map<String, dynamic>> serviciosEditSeleccionados = [];
+    final List> serviciosEditSeleccionados = [];
     if (serviciosActivos.isNotEmpty) {
       final partesProc = procOriginal.split('+').map((e) => e.trim().toLowerCase()).toList();
       for (final rawS in serviciosActivos) {
