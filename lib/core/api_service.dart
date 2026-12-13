@@ -841,8 +841,7 @@ class ApiService {
       final mid = int.tryParse(
               (copia['medico_id'] ?? medicoIdForzado ?? '0').toString()) ??
           0;
-      final catalogo =
-          catalogoPorMedico[mid] ?? const <Map<String, dynamic>>[];
+      final catalogo = catalogoPorMedico[mid] ?? const <Map<String, dynamic>>[];
       final procResuelto = _resolverProcedimientoCita(copia, catalogo);
       copia['procedimiento'] = procResuelto;
       if (_esNombreServicioGenerico(
@@ -1084,8 +1083,7 @@ class ApiService {
         query['search'] = search.trim();
       }
 
-      final uri =
-          Uri.parse('$baseUrl/archivo').replace(queryParameters: query);
+      final uri = Uri.parse('$baseUrl/archivo').replace(queryParameters: query);
       final response = await http.get(uri);
       return jsonDecode(response.body);
     } catch (e) {
@@ -1517,6 +1515,74 @@ class ApiService {
     }
   }
 
+  // --- CAJA Y COBRANZA DE PACIENTES DESDE MASTER ADMIN (REFLEJADO AL MÉDICO) ---
+  static Future obtenerCobranzaPacientesMaster({
+    required int masterId,
+    int? medicoId,
+    String q = '',
+  }) async {
+    try {
+      final query = {
+        'master_id': masterId.toString(),
+      };
+      if (medicoId != null && medicoId > 0) {
+        query['medico_id'] = medicoId.toString();
+      }
+      if (q.trim().isNotEmpty) query['q'] = q.trim();
+
+      final uri = Uri.parse('$baseUrl/master/cobranza-pacientes')
+          .replace(queryParameters: query);
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future registrarPagoPacienteMaster({
+    required int masterId,
+    required Map datos,
+  }) async {
+    try {
+      final payload = Map.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/cobranza-pacientes/registrar-pago'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future validarPagoPacienteMaster({
+    required int masterId,
+    required int medicoId,
+    required int pagoId,
+    required String accion,
+    String motivo = '',
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/cobranza-pacientes/validar-pago'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'master_id': masterId,
+          'medico_id': medicoId,
+          'pago_id': pagoId,
+          'id': pagoId,
+          'accion': accion,
+          'motivo': motivo,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
   static Future obtenerConfiguracionMaster(int masterId) async {
     try {
       final response = await http.get(
@@ -1694,70 +1760,6 @@ class ApiService {
           'master_id': masterId,
           'id': id,
           'estatus': estatus,
-        }),
-      );
-      return jsonDecode(response.body);
-    } catch (e) {
-      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
-    }
-  }
-
-  // --- MÓDULO FINANZAS DEL MASTER ADMIN ---
-  static Future obtenerFinanzasMaster({
-    required int masterId,
-    String estatus = '',
-    String q = '',
-    String desde = '',
-    String hasta = '',
-  }) async {
-    try {
-      final query = {
-        'master_id': masterId.toString(),
-      };
-      if (estatus.trim().isNotEmpty) query['estatus'] = estatus.trim();
-      if (q.trim().isNotEmpty) query['q'] = q.trim();
-      if (desde.trim().isNotEmpty) query['desde'] = desde.trim();
-      if (hasta.trim().isNotEmpty) query['hasta'] = hasta.trim();
-
-      final uri =
-          Uri.parse('$baseUrl/master/finanzas').replace(queryParameters: query);
-      final response = await http.get(uri);
-      return jsonDecode(response.body);
-    } catch (e) {
-      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
-    }
-  }
-
-  static Future registrarIngresoManualMaster(int masterId, Map datos) async {
-    try {
-      final payload = Map.from(datos);
-      payload['master_id'] = masterId;
-      final response = await http.post(
-        Uri.parse('$baseUrl/master/finanzas/ingreso'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
-      );
-      return jsonDecode(response.body);
-    } catch (e) {
-      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
-    }
-  }
-
-  static Future verificarPagoSuscripcionMaster({
-    required int masterId,
-    required int id,
-    required String accion,
-    String motivo = '',
-  }) async {
-    try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/master/finanzas/verificar'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'master_id': masterId,
-          'id': id,
-          'accion': accion,
-          'motivo': motivo,
         }),
       );
       return jsonDecode(response.body);

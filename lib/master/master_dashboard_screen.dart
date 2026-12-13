@@ -809,7 +809,7 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
     final List acciones = [
       {'icono': Icons.person_add_alt_1_outlined, 'label': 'Gestionar Médicos', 'tab': 1},
       {'icono': Icons.people_outline, 'label': 'Directorio Pacientes', 'tab': 2},
-      {'icono': Icons.account_balance_wallet_outlined, 'label': 'Finanzas y Cobros', 'tab': 4},
+      {'icono': Icons.account_balance_wallet_outlined, 'label': 'Cobranza Pacientes', 'tab': 4},
       {'icono': Icons.card_membership_outlined, 'label': 'Planes y Suscripciones', 'tab': 3},
     ];
 
