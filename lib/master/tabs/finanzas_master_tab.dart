@@ -24,6 +24,7 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
 
   double _tasaBcv = 1.0;
   List _medicos = [];
+  List _pacientes = [];
   List _cuentasPorCobrar = [];
   List _consultasPendientes = [];
   List _pagosPorVerificar = [];
@@ -56,6 +57,11 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
     return int.tryParse(val.toString()) ?? 0;
   }
 
+  int _extraerUsuarioId(Map u) {
+    final uid = _toInt(u['user_id']);
+    return uid > 0 ? uid : _toInt(u['id']);
+  }
+
   String _fmtFecha(String raw) {
     final limpio = raw.trim();
     if (limpio.isEmpty) return '-';
@@ -74,6 +80,7 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
     final resultados = await Future.wait([
       ApiService.obtenerTasaBcvActual(),
       ApiService.obtenerUsuariosMaster(masterId: _masterId, rol: 'gm_medico'),
+      ApiService.obtenerUsuariosMaster(masterId: _masterId, rol: 'gm_paciente'),
       ApiService.obtenerCobranzaPacientesMaster(
         masterId: _masterId,
         medicoId: _medicoFiltroId > 0 ? _medicoFiltroId : null,
@@ -84,7 +91,8 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
 
     final resTasa = resultados[0];
     final resMedicos = resultados[1];
-    final resCobranza = resultados[2];
+    final resPacientes = resultados[2];
+    final resCobranza = resultados[3];
 
     if (resTasa is Map && resTasa['status'] == 'success' && resTasa['data'] is Map) {
       final val = _toDouble(resTasa['data']['tasa_usd']);
@@ -98,7 +106,7 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
         _medicos = List.from(rawM);
         for (final raw in _medicos) {
           if (raw is Map) {
-            final mid = _toInt(raw['id']);
+            final mid = _extraerUsuarioId(raw);
             final nom = 'Dr(a). ${raw['nombre'] ?? ''} ${raw['apellido'] ?? ''}'.trim();
             if (mid > 0) mapaNombresMedicos[mid] = nom;
           }
@@ -106,7 +114,17 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
       }
     }
 
+    if (resPacientes is Map && resPacientes['status'] == 'success') {
+      final rawP = resPacientes['data'] ?? resPacientes['usuarios'] ?? [];
+      if (rawP is List) {
+        _pacientes = List.from(rawP);
+      }
+    }
+
     if (resCobranza is Map && resCobranza['status'] == 'success') {
+      final tasaBackend = _toDouble(resCobranza['tasa_bcv']);
+      if (tasaBackend > 0) _tasaBcv = tasaBackend;
+
       final rawCxc = resCobranza['cuentas_por_cobrar'] ?? resCobranza['data'] ?? [];
       final rawCitas = resCobranza['consultas_pendientes'] ?? [];
       final rawVerif = resCobranza['pagos_por_verificar'] ?? [];
@@ -121,12 +139,12 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
       final List verifConsolidado = [];
 
       final medicosAConsultar = _medicoFiltroId > 0
-          ? _medicos.where((m) => m is Map && _toInt(m['id']) == _medicoFiltroId).toList()
+          ? _medicos.where((m) => m is Map && _extraerUsuarioId(m) == _medicoFiltroId).toList()
           : _medicos;
 
       for (final rawMed in medicosAConsultar) {
         if (rawMed is! Map) continue;
-        final mid = _toInt(rawMed['id']);
+        final mid = _extraerUsuarioId(rawMed);
         if (mid <= 0) continue;
         final nomMedico = mapaNombresMedicos[mid] ?? 'Especialista #$mid';
 
@@ -224,6 +242,579 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
         .toLowerCase();
 
     return pac.contains(q) || ced.contains(q) || med.contains(q) || desc.contains(q);
+  }
+
+  // ===========================================================================
+  // MODAL GENERAL: REGISTRAR NUEVO PAGO / ABONO DESDE CAJA CENTRAL MASTER
+  // ===========================================================================
+  Future<void> _abrirModalNuevoPagoGeneral() async {
+    final tema = AppThemeController.instance;
+
+    if (_medicos.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No hay médicos registrados para acreditar el pago.'),
+        ),
+      );
+      return;
+    }
+
+    final primerMedico = _medicos.first as Map;
+    int medicoSeleccionadoId = _medicoFiltroId > 0 &&
+            _medicos.any((m) => m is Map && _extraerUsuarioId(m) == _medicoFiltroId)
+        ? _medicoFiltroId
+        : _extraerUsuarioId(primerMedico);
+
+    int pacienteSeleccionadoId = _pacientes.isNotEmpty
+        ? _extraerUsuarioId(_pacientes.first as Map)
+        : 0;
+
+    String tipoOperacion = 'pago_consulta'; // pago_consulta | abono_cxc
+    int cuentaSeleccionadaId = 0;
+    String moneda = 'USD';
+    String metodoPago = 'Efectivo USD';
+    final montoCtrl = TextEditingController();
+    final conceptoCtrl = TextEditingController(text: 'Consulta Médica');
+    final refCtrl = TextEditingController();
+    final notasCtrl = TextEditingController();
+    bool guardando = false;
+
+    String nombreMedicoPorId(int id) {
+      for (final raw in _medicos) {
+        if (raw is Map && _extraerUsuarioId(raw) == id) {
+          return 'Dr(a). ${raw['nombre'] ?? ''} ${raw['apellido'] ?? ''}'.trim();
+        }
+      }
+      return 'Especialista #$id';
+    }
+
+    String nombrePacientePorId(int id) {
+      for (final raw in _pacientes) {
+        if (raw is Map && _extraerUsuarioId(raw) == id) {
+          final ced = (raw['cedula'] ?? '').toString().trim();
+          final nom = '${raw['nombre'] ?? ''} ${raw['apellido'] ?? ''}'.trim();
+          return ced.isNotEmpty ? '$nom ($ced)' : nom;
+        }
+      }
+      return '';
+    }
+
+    await showDialog(
+      context: context,
+      barrierDismissible: !guardando,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final cuentasDisponibles = _cuentasPorCobrar.where((raw) {
+            if (raw is! Map) return false;
+            final mid = _toInt(raw['medico_id']);
+            final pid = _toInt(raw['paciente_id']);
+            final coincideMed = mid == medicoSeleccionadoId;
+            final coincidePac = pacienteSeleccionadoId <= 0 || pid == pacienteSeleccionadoId;
+            return coincideMed && coincidePac;
+          }).toList();
+
+          if (tipoOperacion == 'abono_cxc') {
+            if (cuentasDisponibles.isNotEmpty &&
+                !cuentasDisponibles.any((c) => _toInt((c as Map)['id'] ?? c['cuenta_id']) == cuentaSeleccionadaId)) {
+              final primera = cuentasDisponibles.first as Map;
+              cuentaSeleccionadaId = _toInt(primera['id'] ?? primera['cuenta_id']);
+            } else if (cuentasDisponibles.isEmpty) {
+              cuentaSeleccionadaId = 0;
+            }
+          }
+
+          final montoIngresado = _toDouble(montoCtrl.text);
+          final montoUsdFinal = moneda == 'USD'
+              ? montoIngresado
+              : (_tasaBcv > 0 ? montoIngresado / _tasaBcv : 0.0);
+          final montoBsFinal = moneda == 'BS'
+              ? montoIngresado
+              : (montoIngresado * _tasaBcv);
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: Row(
+              children: [
+                Icon(Icons.point_of_sale_rounded, color: tema.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Registrar Pago de Paciente (Caja Master)',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: tema.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 520,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: tema.primary.withValues(alpha: 0.07),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: tema.primary.withValues(alpha: 0.25)),
+                      ),
+                      child: Text(
+                        'El monto registrado se acreditará inmediatamente en el Libro Diario y cuentas del médico seleccionado.',
+                        style: TextStyle(fontSize: 12, color: tema.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // 1. MÉDICO BENEFICIARIO
+                    DropdownButtonFormField<int>(
+                      key: ValueKey('med_modal_$medicoSeleccionadoId'),
+                      initialValue: medicoSeleccionadoId,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: '1. Médico Tratante (Beneficiario) *',
+                        filled: true,
+                        fillColor: tema.background,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      items: _medicos.map((raw) {
+                        final m = raw as Map;
+                        final id = _extraerUsuarioId(m);
+                        final nom = 'Dr(a). ${m['nombre'] ?? ''} ${m['apellido'] ?? ''}'.trim();
+                        return DropdownMenuItem<int>(
+                          value: id,
+                          child: Text(nom, overflow: TextOverflow.ellipsis),
+                        );
+                      }).toList(),
+                      onChanged: guardando
+                          ? null
+                          : (v) {
+                              if (v == null) return;
+                              setModal(() {
+                                medicoSeleccionadoId = v;
+                                cuentaSeleccionadaId = 0;
+                              });
+                            },
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 2. PACIENTE
+                    DropdownButtonFormField<int>(
+                      key: ValueKey('pac_modal_$pacienteSeleccionadoId'),
+                      initialValue: pacienteSeleccionadoId,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: '2. Paciente *',
+                        filled: true,
+                        fillColor: tema.background,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      items: [
+                        const DropdownMenuItem<int>(
+                          value: 0,
+                          child: Text('Paciente general / Sin ficha vinculada'),
+                        ),
+                        ..._pacientes.map((raw) {
+                          final p = raw as Map;
+                          final id = _extraerUsuarioId(p);
+                          final ced = (p['cedula'] ?? '').toString().trim();
+                          final nom = '${p['nombre'] ?? ''} ${p['apellido'] ?? ''}'.trim();
+                          return DropdownMenuItem<int>(
+                            value: id,
+                            child: Text(
+                              ced.isNotEmpty ? '$nom · CI $ced' : nom,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }),
+                      ],
+                      onChanged: guardando
+                          ? null
+                          : (v) {
+                              if (v == null) return;
+                              setModal(() {
+                                pacienteSeleccionadoId = v;
+                                cuentaSeleccionadaId = 0;
+                              });
+                            },
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 3. TIPO DE OPERACIÓN
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('tipo_op_$tipoOperacion'),
+                      initialValue: tipoOperacion,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: '3. Tipo de Cobro *',
+                        filled: true,
+                        fillColor: tema.background,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'pago_consulta',
+                          child: Text('Pago de Consulta / Servicio de Contado'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'abono_cxc',
+                          child: Text('Abono a Cuenta por Cobrar (Financiamiento)'),
+                        ),
+                      ],
+                      onChanged: guardando
+                          ? null
+                          : (v) {
+                              if (v == null) return;
+                              setModal(() {
+                                tipoOperacion = v;
+                                if (tipoOperacion == 'pago_consulta' &&
+                                    conceptoCtrl.text.trim().isEmpty) {
+                                  conceptoCtrl.text = 'Consulta Médica';
+                                }
+                              });
+                            },
+                    ),
+
+                    if (tipoOperacion == 'abono_cxc') ...[
+                      const SizedBox(height: 12),
+                      if (cuentasDisponibles.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFF59E0B)),
+                          ),
+                          child: const Text(
+                            'Este médico/paciente no tiene cuentas por cobrar abiertas. Cambia a "Pago de Consulta / Servicio de Contado" para acreditarlo directo al Libro Diario del médico.',
+                            style: TextStyle(fontSize: 12, color: Color(0xFF92400E)),
+                          ),
+                        )
+                      else
+                        DropdownButtonFormField<int>(
+                          key: ValueKey('cta_modal_$cuentaSeleccionadaId'),
+                          initialValue: cuentaSeleccionadaId,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: 'Cuenta por Cobrar a Abonar *',
+                            filled: true,
+                            fillColor: tema.background,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          items: cuentasDisponibles.map((raw) {
+                            final c = raw as Map;
+                            final cid = _toInt(c['id'] ?? c['cuenta_id']);
+                            final desc = (c['descripcion'] ?? c['concepto'] ?? 'Cuenta').toString();
+                            final saldo = _toDouble(c['saldo_usd'] ?? c['saldo']);
+                            return DropdownMenuItem<int>(
+                              value: cid,
+                              child: Text(
+                                '$desc · Saldo: \$${saldo.toStringAsFixed(2)}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: guardando
+                              ? null
+                              : (v) {
+                                  if (v != null) {
+                                    setModal(() {
+                                      cuentaSeleccionadaId = v;
+                                      final sel = cuentasDisponibles.firstWhere(
+                                        (e) => _toInt((e as Map)['id'] ?? e['cuenta_id']) == v,
+                                      ) as Map;
+                                      final s = _toDouble(sel['saldo_usd'] ?? sel['saldo']);
+                                      montoCtrl.text = (moneda == 'USD' ? s : s * _tasaBcv)
+                                          .toStringAsFixed(2);
+                                    });
+                                  }
+                                },
+                        ),
+                    ],
+
+                    const SizedBox(height: 12),
+
+                    // 4. MONEDA Y MONTO
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: DropdownButtonFormField<String>(
+                            key: ValueKey('mon_modal_$moneda'),
+                            initialValue: moneda,
+                            decoration: InputDecoration(
+                              labelText: 'Moneda',
+                              filled: true,
+                              fillColor: tema.background,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            items: const [
+                              DropdownMenuItem(value: 'USD', child: Text('USD (\$)')),
+                              DropdownMenuItem(value: 'BS', child: Text('Bolívares (Bs.)')),
+                            ],
+                            onChanged: guardando
+                                ? null
+                                : (v) {
+                                    if (v == null || v == moneda) return;
+                                    setModal(() {
+                                      final actual = _toDouble(montoCtrl.text);
+                                      moneda = v;
+                                      if (actual > 0) {
+                                        montoCtrl.text = (moneda == 'BS'
+                                                ? actual * _tasaBcv
+                                                : (_tasaBcv > 0 ? actual / _tasaBcv : actual))
+                                            .toStringAsFixed(2);
+                                      }
+                                      metodoPago = moneda == 'BS'
+                                          ? 'Pago Móvil / Transferencia Bs'
+                                          : 'Efectivo USD';
+                                    });
+                                  },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: montoCtrl,
+                            enabled: !guardando,
+                            onChanged: (_) => setModal(() {}),
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'Monto Recibido *',
+                              hintText: '0.00',
+                              prefixText: moneda == 'USD' ? '\$ ' : 'Bs. ',
+                              filled: true,
+                              fillColor: tema.background,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Equivalente a acreditar: \$${montoUsdFinal.toStringAsFixed(2)} USD  |  Bs. ${montoBsFinal.toStringAsFixed(2)} (Tasa BCV: ${_tasaBcv.toStringAsFixed(2)})',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: tema.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 5. MÉTODO DE PAGO Y REFERENCIA
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: DropdownButtonFormField<String>(
+                            key: ValueKey('met_modal_$metodoPago'),
+                            initialValue: metodoPago,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: 'Método de Pago',
+                              filled: true,
+                              fillColor: tema.background,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            items: const [
+                              DropdownMenuItem(value: 'Efectivo USD', child: Text('Efectivo USD')),
+                              DropdownMenuItem(
+                                  value: 'Pago Móvil / Transferencia Bs',
+                                  child: Text('Pago Móvil / Transferencia Bs')),
+                              DropdownMenuItem(value: 'Zelle', child: Text('Zelle')),
+                              DropdownMenuItem(
+                                  value: 'Punto de Venta / Débito',
+                                  child: Text('Punto de Venta / Débito')),
+                            ],
+                            onChanged: guardando
+                                ? null
+                                : (v) {
+                                    if (v != null) setModal(() => metodoPago = v);
+                                  },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: refCtrl,
+                            enabled: !guardando,
+                            decoration: InputDecoration(
+                              labelText: 'N° Referencia',
+                              filled: true,
+                              fillColor: tema.background,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 6. CONCEPTO / SERVICIO
+                    TextField(
+                      controller: conceptoCtrl,
+                      enabled: !guardando,
+                      decoration: InputDecoration(
+                        labelText: 'Concepto / Servicio Cobrado *',
+                        hintText: 'Ej. Consulta Ginecológica + Eco Transvaginal',
+                        filled: true,
+                        fillColor: tema.background,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: notasCtrl,
+                      enabled: !guardando,
+                      decoration: InputDecoration(
+                        labelText: 'Observación adicional (opcional)',
+                        filled: true,
+                        fillColor: tema.background,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: guardando ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancelar'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: tema.primary,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: guardando
+                    ? null
+                    : () async {
+                        if (medicoSeleccionadoId <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Selecciona un médico tratante.')),
+                          );
+                          return;
+                        }
+                        if (montoUsdFinal <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Ingresa un monto mayor a cero.')),
+                          );
+                          return;
+                        }
+                        if (tipoOperacion == 'abono_cxc' && cuentaSeleccionadaId <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('No hay una cuenta por cobrar seleccionada para abonar.'),
+                            ),
+                          );
+                          return;
+                        }
+
+                        setModal(() => guardando = true);
+
+                        final pacNombre = nombrePacientePorId(pacienteSeleccionadoId);
+                        final medNombre = nombreMedicoPorId(medicoSeleccionadoId);
+                        final baseConcepto = conceptoCtrl.text.trim().isNotEmpty
+                            ? conceptoCtrl.text.trim()
+                            : (tipoOperacion == 'abono_cxc'
+                                ? 'Abono Cuenta por Cobrar'
+                                : 'Consulta Médica');
+                        final conceptoFinal =
+                            '$baseConcepto (Caja Master)${pacNombre.isNotEmpty ? ' - $pacNombre' : ''}'
+                            '${refCtrl.text.trim().isNotEmpty ? ' · Ref: ${refCtrl.text.trim()}' : ''}';
+
+                        dynamic res = await ApiService.registrarPagoPacienteMaster(
+                          masterId: _masterId,
+                          datos: {
+                            'tipo_operacion': tipoOperacion,
+                            if (cuentaSeleccionadaId > 0) 'cuenta_id': cuentaSeleccionadaId,
+                            if (cuentaSeleccionadaId > 0) 'id': cuentaSeleccionadaId,
+                            'medico_id': medicoSeleccionadoId,
+                            'paciente_id': pacienteSeleccionadoId,
+                            'monto_usd': double.parse(montoUsdFinal.toStringAsFixed(2)),
+                            'monto_bs': double.parse(montoBsFinal.toStringAsFixed(2)),
+                            'tasa_bcv': _tasaBcv,
+                            'moneda': moneda,
+                            'metodo_pago': metodoPago,
+                            'referencia': refCtrl.text.trim(),
+                            'concepto': conceptoFinal,
+                            'observaciones': notasCtrl.text.trim(),
+                          },
+                        );
+
+                        if (res is! Map || res['status'] != 'success') {
+                          if (tipoOperacion == 'abono_cxc' && cuentaSeleccionadaId > 0) {
+                            res = await ApiService.registrarAbonoCuentaPorCobrar({
+                              'cuenta_id': cuentaSeleccionadaId,
+                              'id': cuentaSeleccionadaId,
+                              'medico_id': medicoSeleccionadoId,
+                              'paciente_id': pacienteSeleccionadoId,
+                              'monto_usd': double.parse(montoUsdFinal.toStringAsFixed(2)),
+                              'monto_bs': double.parse(montoBsFinal.toStringAsFixed(2)),
+                              'tasa_bcv': _tasaBcv,
+                              'metodo_pago': metodoPago,
+                              'referencia': refCtrl.text.trim(),
+                              'concepto': conceptoFinal,
+                            });
+                          } else {
+                            res = await ApiService.registrarMovimientoFinanciero({
+                              'medico_id': medicoSeleccionadoId,
+                              'paciente_id': pacienteSeleccionadoId,
+                              'tipo': 'ingreso',
+                              'concepto': conceptoFinal,
+                              'metodo_pago': metodoPago,
+                              'referencia': refCtrl.text.trim(),
+                              'debe': double.parse(montoUsdFinal.toStringAsFixed(2)),
+                              'haber': 0.0,
+                              'debe_bs': double.parse(montoBsFinal.toStringAsFixed(2)),
+                              'haber_bs': 0.0,
+                              'tasa_bcv': _tasaBcv,
+                            });
+                          }
+                        }
+
+                        if (!mounted) return;
+                        setModal(() => guardando = false);
+
+                        final ok = res is Map && res['status'] == 'success';
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              (res is Map ? res['mensaje']?.toString() : null) ??
+                                  (ok
+                                      ? 'Pago registrado y acreditado en las finanzas de $medNombre.'
+                                      : 'No se pudo registrar el pago.'),
+                            ),
+                          ),
+                        );
+
+                        if (ok) {
+                          Navigator.pop(ctx);
+                          await _cargarTodo();
+                          widget.onActualizado?.call();
+                        }
+                      },
+                icon: const Icon(Icons.check_circle_outline, size: 18),
+                label: Text(guardando ? 'Registrando...' : 'Registrar y Acreditar al Médico'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    montoCtrl.dispose();
+    conceptoCtrl.dispose();
+    refCtrl.dispose();
+    notasCtrl.dispose();
   }
 
   // ===========================================================================
@@ -356,7 +947,8 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                         Expanded(
                           flex: 2,
                           child: DropdownButtonFormField<String>(
-                            value: moneda,
+                            key: ValueKey('mon_abono_$moneda'),
+                            initialValue: moneda,
                             decoration: InputDecoration(
                               labelText: 'Moneda',
                               filled: true,
@@ -415,7 +1007,8 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: metodoPago,
+                      key: ValueKey('met_abono_$metodoPago'),
+                      initialValue: metodoPago,
                       decoration: InputDecoration(
                         labelText: 'Método de Pago',
                         filled: true,
@@ -520,7 +1113,6 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                           },
                         );
 
-                        // Respaldo directo al endpoint de CxC del médico si el endpoint master aún no existe
                         if (res is! Map || res['status'] != 'success') {
                           res = await ApiService.registrarAbonoCuentaPorCobrar({
                             'cuenta_id': cuentaId,
@@ -669,7 +1261,8 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                         Expanded(
                           flex: 2,
                           child: DropdownButtonFormField<String>(
-                            value: moneda,
+                            key: ValueKey('mon_cita_$moneda'),
+                            initialValue: moneda,
                             decoration: InputDecoration(
                               labelText: 'Moneda',
                               filled: true,
@@ -728,7 +1321,8 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: metodoPago,
+                      key: ValueKey('met_cita_$metodoPago'),
+                      initialValue: metodoPago,
                       decoration: InputDecoration(
                         labelText: 'Método de Pago',
                         filled: true,
@@ -809,7 +1403,6 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                           },
                         );
 
-                        // Respaldo directo al Libro Diario (gm_finanzas) del médico
                         if (res is! Map || res['status'] != 'success') {
                           res = await ApiService.registrarMovimientoFinanciero({
                             'medico_id': medicoId,
@@ -921,7 +1514,7 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // CABECERA
+        // CABECERA CON BOTÓN PRINCIPAL DE REGISTRO DE PAGO
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -953,10 +1546,38 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                   ),
                 ],
               ),
-              OutlinedButton.icon(
-                onPressed: _cargando ? null : _cargarTodo,
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('Actualizar'),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: tema.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: _cargando ? null : _abrirModalNuevoPagoGeneral,
+                    icon: const Icon(Icons.add_card_rounded, size: 18),
+                    label: const Text(
+                      'Registrar Pago / Abono',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: _cargando ? null : _cargarTodo,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('Actualizar'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -1059,7 +1680,8 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                       SizedBox(
                         width: 240,
                         child: DropdownButtonFormField<int>(
-                          value: _medicoFiltroId,
+                          key: ValueKey('filtro_med_$_medicoFiltroId'),
+                          initialValue: _medicoFiltroId,
                           isExpanded: true,
                           decoration: InputDecoration(
                             labelText: 'Filtrar por Médico',
@@ -1075,7 +1697,7 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
                             ),
                             ..._medicos.map((raw) {
                               final m = raw as Map;
-                              final id = _toInt(m['id']);
+                              final id = _extraerUsuarioId(m);
                               final nom =
                                   'Dr(a). ${m['nombre'] ?? ''} ${m['apellido'] ?? ''}'.trim();
                               return DropdownMenuItem<int>(
@@ -1204,10 +1826,24 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: tema.borderSoft),
         ),
-        child: Text(
-          'No hay cuentas por cobrar de pacientes con saldo pendiente.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: tema.textSecondary),
+        child: Column(
+          children: [
+            Text(
+              'No hay cuentas por cobrar de pacientes con saldo pendiente.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: tema.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tema.primary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: _abrirModalNuevoPagoGeneral,
+              icon: const Icon(Icons.add_card_rounded, size: 18),
+              label: const Text('Registrar Pago Directo'),
+            ),
+          ],
         ),
       );
     }
@@ -1235,7 +1871,9 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(pac, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5)),
-                Text(med, style: TextStyle(fontSize: 12.5, color: tema.primary, fontWeight: FontWeight.w600)),
+                Text(med,
+                    style: TextStyle(
+                        fontSize: 12.5, color: tema.primary, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 4),
                 Text(desc, style: TextStyle(fontSize: 12.5, color: tema.textSecondary)),
                 Text(
@@ -1368,10 +2006,24 @@ class _FinanzasMasterTabState extends State<FinanzasMasterTab> {
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: tema.borderSoft),
         ),
-        child: Text(
-          'No hay consultas de contado pendientes por cobrar.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: tema.textSecondary),
+        child: Column(
+          children: [
+            Text(
+              'No hay consultas de contado pendientes por cobrar.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: tema.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: tema.primary,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: _abrirModalNuevoPagoGeneral,
+              icon: const Icon(Icons.add_card_rounded, size: 18),
+              label: const Text('Registrar Pago de Consulta'),
+            ),
+          ],
         ),
       );
     }
