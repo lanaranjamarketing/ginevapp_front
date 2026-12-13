@@ -1075,8 +1075,8 @@ class _HistoriaClinicaFormState extends State<HistoriaClinicaForm> {
       case 8:
         return _subcardTextoConVoz(
           tema,
-          '🔍 Examen Físico Mamario',
-          'Examen Físico Mamario',
+          '🔍 Examen Físico',
+          'Examen Físico',
           'examen_mamario',
           _exMamarioCtrl,
         );

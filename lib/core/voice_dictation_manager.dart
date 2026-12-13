@@ -14,6 +14,11 @@ class VoiceDictationManager extends ChangeNotifier {
   final SpeechToText _speech = SpeechToText();
   final NativeAudioRecorder _recorder = NativeAudioRecorder();
 
+  // Configuración de ventana extendida de espera ante pausas
+  static const Duration _duracionMaxEscucha = Duration(minutes: 10);
+  static const Duration _pausaSilencioNativa = Duration(seconds: 12);
+  static const Duration _ventanaGraciaPausa = Duration(seconds: 10);
+
   bool _speechInitialized = false;
   String? _activeFieldKey;
   bool _isListeningOnline = false;
@@ -23,6 +28,9 @@ class VoiceDictationManager extends ChangeNotifier {
   String _partialText = '';
   int _recordingSeconds = 0;
 
+  bool _userStoppedManually = false;
+  bool _restartingOnline = false;
+  Timer? _silenceGraceTimer;
   Timer? _recordTimer;
   String? _currentRecordingPath;
   TextEditingController? _activeController;
@@ -73,6 +81,7 @@ class VoiceDictationManager extends ChangeNotifier {
       return null;
     }
 
+    _userStoppedManually = false;
     _activeFieldKey = fieldKey;
     _activeController = controller;
     _activeOnOfflineAudioSaved = onOfflineAudioSaved;
@@ -102,6 +111,15 @@ class VoiceDictationManager extends ChangeNotifier {
     return null;
   }
 
+  void _reiniciarTemporizadorGracia() {
+    _silenceGraceTimer?.cancel();
+    _silenceGraceTimer = Timer(_ventanaGraciaPausa, () {
+      if (_isListeningOnline && !_userStoppedManually) {
+        stopCurrentSession();
+      }
+    });
+  }
+
   Future<bool> _iniciarDictadoOnline({
     required TextEditingController controller,
     ValueChanged<String>? onError,
@@ -110,18 +128,33 @@ class VoiceDictationManager extends ChangeNotifier {
       if (!_speechInitialized) {
         _speechInitialized = await _speech.initialize(
           onStatus: (status) {
-            if ((status == 'done' || status == 'notListening') && _isListeningOnline) {
+            if (!_isListeningOnline || _userStoppedManually || _restartingOnline) {
+              return;
+            }
+            if (status == 'done' || status == 'notListening') {
+              _baseTextBeforeDictation = _activeController?.text.trim() ?? '';
+              _partialText = '';
+              _reanudarEscuchaTrasPausa();
+            }
+          },
+          onError: (err) {
+            if (!_isListeningOnline || _userStoppedManually) return;
+            final msg = err.errorMsg.toLowerCase();
+            final esTimeoutSilencio = msg.contains('speech_timeout') ||
+                msg.contains('no_match') ||
+                !err.permanent;
+
+            if (esTimeoutSilencio) {
+              _baseTextBeforeDictation = _activeController?.text.trim() ?? '';
+              _partialText = '';
+              _reanudarEscuchaTrasPausa();
+            } else {
+              _silenceGraceTimer?.cancel();
               _isListeningOnline = false;
               _activeFieldKey = null;
               _partialText = '';
               notifyListeners();
             }
-          },
-          onError: (err) {
-            _isListeningOnline = false;
-            _activeFieldKey = null;
-            _partialText = '';
-            notifyListeners();
           },
         );
       }
@@ -133,41 +166,74 @@ class VoiceDictationManager extends ChangeNotifier {
       _baseTextBeforeDictation = controller.text.trim();
       _isListeningOnline = true;
       _partialText = '';
+      _reiniciarTemporizadorGracia();
       notifyListeners();
 
-      await _speech.listen(
-        localeId: 'es_ES',
-        listenOptions: SpeechListenOptions(
-          partialResults: true,
-          cancelOnError: false,
-          listenMode: ListenMode.dictation,
-        ),
-        onResult: (result) {
-          final palabras = result.recognizedWords.trim();
-          _partialText = palabras;
-
-          if (_activeController != null && palabras.isNotEmpty) {
-            final combinado = _baseTextBeforeDictation.isEmpty
-                ? palabras
-                : '$_baseTextBeforeDictation $palabras';
-            _activeController!.text = combinado;
-            _activeController!.selection = TextSelection.fromPosition(
-              TextPosition(offset: _activeController!.text.length),
-            );
-          }
-
-          if (result.finalResult) {
-            _baseTextBeforeDictation = _activeController?.text.trim() ?? '';
-            _partialText = '';
-          }
-          notifyListeners();
-        },
-      );
-
+      await _ejecutarListen();
       return true;
     } catch (_) {
+      _silenceGraceTimer?.cancel();
       _isListeningOnline = false;
       return false;
+    }
+  }
+
+  Future<void> _ejecutarListen() async {
+    await _speech.listen(
+      localeId: 'es_ES',
+      listenFor: _duracionMaxEscucha,
+      pauseFor: _pausaSilencioNativa,
+      listenOptions: SpeechListenOptions(
+        partialResults: true,
+        cancelOnError: false,
+        listenMode: ListenMode.dictation,
+      ),
+      onResult: (result) {
+        if (!_isListeningOnline || _userStoppedManually) return;
+
+        _reiniciarTemporizadorGracia();
+
+        final palabras = result.recognizedWords.trim();
+        _partialText = palabras;
+
+        if (_activeController != null && palabras.isNotEmpty) {
+          final combinado = _baseTextBeforeDictation.isEmpty
+              ? palabras
+              : '$_baseTextBeforeDictation $palabras';
+          _activeController!.text = combinado;
+          _activeController!.selection = TextSelection.fromPosition(
+            TextPosition(offset: _activeController!.text.length),
+          );
+        }
+
+        if (result.finalResult) {
+          _baseTextBeforeDictation = _activeController?.text.trim() ?? '';
+          _partialText = '';
+        }
+        notifyListeners();
+      },
+    );
+  }
+
+  Future<void> _reanudarEscuchaTrasPausa() async {
+    if (_restartingOnline ||
+        !_isListeningOnline ||
+        _userStoppedManually ||
+        _activeController == null) {
+      return;
+    }
+
+    _restartingOnline = true;
+    try {
+      await Future.delayed(const Duration(milliseconds: 220));
+      if (!_isListeningOnline || _userStoppedManually || _activeController == null) {
+        return;
+      }
+      await _ejecutarListen();
+    } catch (_) {
+      // Si el motor nativo no permite reabrir, el temporizador de gracia cerrará limpio
+    } finally {
+      _restartingOnline = false;
     }
   }
 
@@ -212,6 +278,9 @@ class VoiceDictationManager extends ChangeNotifier {
   }
 
   Future<String?> stopCurrentSession({bool notify = true}) async {
+    _userStoppedManually = true;
+    _silenceGraceTimer?.cancel();
+    _silenceGraceTimer = null;
     String? audioGuardado;
 
     if (_isListeningOnline) {
@@ -288,6 +357,7 @@ class VoiceDictationManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _silenceGraceTimer?.cancel();
     _recordTimer?.cancel();
     _recorder.dispose();
     super.dispose();
