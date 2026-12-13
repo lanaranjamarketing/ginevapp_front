@@ -8,6 +8,7 @@ import 'tabs/medicos_master_tab.dart';
 import 'tabs/pacientes_master_tab.dart';
 import 'tabs/apariencia_master_tab.dart';
 import 'tabs/planes_master_tab.dart';
+import 'tabs/finanzas_master_tab.dart';
 import 'tabs/ajustes_master_tab.dart';
 
 class MasterDashboardScreen extends StatefulWidget {
@@ -39,6 +40,7 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
     {'icono': Icons.medical_services_outlined, 'label': 'Médicos'},
     {'icono': Icons.people_outline, 'label': 'Pacientes'},
     {'icono': Icons.card_membership_outlined, 'label': 'Planes'},
+    {'icono': Icons.account_balance_wallet_outlined, 'label': 'Finanzas'},
     {'icono': Icons.mark_email_read_outlined, 'label': 'Notificaciones'},
     {'icono': Icons.palette_outlined, 'label': 'Apariencia'},
     {'icono': Icons.settings_outlined, 'label': 'Ajustes'},
@@ -332,16 +334,22 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
           usuario: _usuarioActual,
         );
       case 4:
+        return FinanzasMasterTab(
+          key: const ValueKey('tab-finanzas-master'),
+          usuario: _usuarioActual,
+          onActualizado: _cargarDatosGlobalesHome,
+        );
+      case 5:
         return NotificacionesMasterTab(
           key: const ValueKey('tab-notificaciones-master'),
           usuario: _usuarioActual,
         );
-      case 5:
+      case 6:
         return AparienciaMasterTab(
           key: const ValueKey('tab-apariencia-master'),
           usuario: _usuarioActual,
         );
-        case 6:
+      case 7:
         return AjustesMasterTab(
           key: const ValueKey('tab-ajustes-master'),
           usuario: _usuarioActual,
@@ -801,8 +809,8 @@ class _MasterDashboardScreenState extends State<MasterDashboardScreen> {
     final List acciones = [
       {'icono': Icons.person_add_alt_1_outlined, 'label': 'Gestionar Médicos', 'tab': 1},
       {'icono': Icons.people_outline, 'label': 'Directorio Pacientes', 'tab': 2},
+      {'icono': Icons.account_balance_wallet_outlined, 'label': 'Finanzas y Cobros', 'tab': 4},
       {'icono': Icons.card_membership_outlined, 'label': 'Planes y Suscripciones', 'tab': 3},
-      {'icono': Icons.mark_email_read_outlined, 'label': 'Correo y Plantillas HTML', 'tab': 4},
     ];
 
     return Container(

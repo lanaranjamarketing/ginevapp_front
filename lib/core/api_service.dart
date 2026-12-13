@@ -1702,6 +1702,70 @@ class ApiService {
     }
   }
 
+  // --- MÓDULO FINANZAS DEL MASTER ADMIN ---
+  static Future obtenerFinanzasMaster({
+    required int masterId,
+    String estatus = '',
+    String q = '',
+    String desde = '',
+    String hasta = '',
+  }) async {
+    try {
+      final query = {
+        'master_id': masterId.toString(),
+      };
+      if (estatus.trim().isNotEmpty) query['estatus'] = estatus.trim();
+      if (q.trim().isNotEmpty) query['q'] = q.trim();
+      if (desde.trim().isNotEmpty) query['desde'] = desde.trim();
+      if (hasta.trim().isNotEmpty) query['hasta'] = hasta.trim();
+
+      final uri =
+          Uri.parse('$baseUrl/master/finanzas').replace(queryParameters: query);
+      final response = await http.get(uri);
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future registrarIngresoManualMaster(int masterId, Map datos) async {
+    try {
+      final payload = Map.from(datos);
+      payload['master_id'] = masterId;
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/finanzas/ingreso'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
+  static Future verificarPagoSuscripcionMaster({
+    required int masterId,
+    required int id,
+    required String accion,
+    String motivo = '',
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/master/finanzas/verificar'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'master_id': masterId,
+          'id': id,
+          'accion': accion,
+          'motivo': motivo,
+        }),
+      );
+      return jsonDecode(response.body);
+    } catch (e) {
+      return {'status': 'error', 'mensaje': 'Error de conexión: $e'};
+    }
+  }
+
   static Future obtenerUbicacionesMaster(int masterId) async {
     try {
       final response = await http.get(
